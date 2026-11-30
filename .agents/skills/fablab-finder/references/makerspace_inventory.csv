@@ -1,0 +1,607 @@
+Location,Section,Row,Column,Item
+Active Components Cabinet,1.1 Upper Left Section,0,1,PUSH BUTTON PANEL MOUNT
+Active Components Cabinet,1.1 Upper Left Section,0,2,PUSH BUTTON PANEL MOUNT
+Active Components Cabinet,1.1 Upper Left Section,0,3,ENCODER ROTARY 24 PULSES W SWITCH
+Active Components Cabinet,1.1 Upper Left Section,1,1,DFROBOT PIR MOTION SENSOR
+Active Components Cabinet,1.1 Upper Left Section,1,3,GROVE MINI PIR MOTION SENSOR
+Active Components Cabinet,1.1 Upper Left Section,2,1,Pulse Oximeter Heart Rate Sensor
+Active Components Cabinet,1.1 Upper Left Section,2,2,LED DRIVER 12-CHAN BREAKOUT BOARD
+Active Components Cabinet,1.1 Upper Left Section,2,3,LINEAR SENSOR
+Active Components Cabinet,1.1 Upper Left Section,2,4,*(Unlabeled)*
+Active Components Cabinet,1.1 Upper Left Section,3,1,USB C BREAKOUT
+Active Components Cabinet,1.1 Upper Left Section,3,2,MICROPRESSURE SENSOR SPARKFUN SEN-16476
+Active Components Cabinet,1.1 Upper Left Section,3,3,FLEX SENSOR SHORT
+Active Components Cabinet,1.1 Upper Left Section,3,4,TTL SERIAL JPEG CAMERA NTSC 640x480 RS-232
+Active Components Cabinet,1.1 Upper Left Section,4,1,Motor Driver A4985
+Active Components Cabinet,1.1 Upper Left Section,4,2,DC / STEP MOTOR DRV 1.5A 1.8-6V LOAD
+Active Components Cabinet,1.1 Upper Left Section,4,3,Motor Driver A4982
+Active Components Cabinet,1.1 Upper Left Section,4,4,IC PWR RELAY 7NPN SMD SO-16 PACKAGE
+Active Components Cabinet,1.1 Upper Left Section,5,1,Bridge Rectifier SMD 100V 800mA
+Active Components Cabinet,1.1 Upper Left Section,5,2,Motor Driver DMOS IC MOTOR DRIVER 8V-40V 8SOIC
+Active Components Cabinet,1.1 Upper Left Section,5,3,*(Unlabeled)*
+Active Components Cabinet,1.1 Upper Left Section,5,4,STRAIN GAUGE LOAD CELL - 4 WIRES
+Active Components Cabinet,1.1 Upper Left Section,6,1,HALF-H DRVR QUAD 16-DIP DIGIKEY: 296-9911-5-ND
+Active Components Cabinet,1.1 Upper Left Section,6,2,MOTOR DRIVER DRV8428EP 35V 1A BIPOLAR STEPPER
+Active Components Cabinet,1.1 Upper Left Section,6,3,TOSHIBA TB67H451FNG EL MOTOR DRIVER SOIC-8 EP
+Active Components Cabinet,1.1 Upper Left Section,6,4,ALLEGRO A4953ELJTR-T MOTOR DRIVER SOIC-8 EP
+Active Components Cabinet,1.1 Upper Left Section,7,1,DISPLAY OLED I2C 128X32
+Active Components Cabinet,1.1 Upper Left Section,7,3,DISPLAY OLED I2C 128X64
+Active Components Cabinet,1.1 Upper Left Section,8,1,SENSOR DISTANCE TOF QWIIC VL53L4CD
+Active Components Cabinet,1.1 Upper Left Section,8,2,TOF MULTIZONE VL53L5CX QWIIC MODULE
+Active Components Cabinet,1.1 Upper Left Section,8,3,USB-C POWER DELIVERY BREAKOUT
+Active Components Cabinet,1.1 Upper Left Section,8,4,H-BRIDGE MOTOR DRIVER DRV8838DSGR 8WSON
+Active Components Cabinet,1.1 Upper Left Section,9,1,NEOPIXEL STRIP X8
+Active Components Cabinet,1.1 Upper Left Section,9,2,SINUSOIDAL BLDC BRUSHLESS MOTOR DRV
+Active Components Cabinet,1.1 Upper Left Section,9,3,PCF8523 Real Time Clock (RTC) Breakout
+Active Components Cabinet,1.1 Upper Left Section,10,1,IMU ACCEL 3 AXIS ADAFRUIT MSA311
+Active Components Cabinet,1.1 Upper Left Section,10,2,IMU ACCEL/MAG ADAFRUIT LSM303AGR
+Active Components Cabinet,1.1 Upper Left Section,10,3,6-AXIS ACCEL GYRO BREAKOUT LSM6DSOX
+Active Components Cabinet,1.1 Upper Left Section,10,4,IMU 6 DOF ACCEL/GYRO ADAFRUIT LSM6DS3TR
+Active Components Cabinet,1.1 Upper Left Section,11,1,SPH0645LM4H I2S MICROPHONE BOARD
+Active Components Cabinet,1.1 Upper Left Section,11,3,PCT2075 Temperature Sensor Breakout
+Active Components Cabinet,1.1 Upper Left Section,12,1,MAX98357A I2S AMP BREAKOUT
+Active Components Cabinet,1.1 Upper Left Section,12,3,IC SHIFT REGST 8BIT SMD SOIC-14 PACKAGE
+Active Components Cabinet,1.1 Upper Left Section,12,4,LOAD CELL AMP HX711
+Active Components Cabinet,1.2 Upper Center Section,0,NA,LORA WIO-SX1262
+Active Components Cabinet,1.2 Upper Center Section,1,1,FTDI FT230X SSOP-16 USB to FTDI chip
+Active Components Cabinet,1.2 Upper Center Section,1,2,ATTINY 1614 SOIC-14 MICROCONTROLLER
+Active Components Cabinet,1.2 Upper Center Section,1,3,ATTINY 412 SOIC-8 MICROCONTROLLER
+Active Components Cabinet,1.2 Upper Center Section,1,4,ATTINY 3216 SOIC-20 MICROCONTROLLER
+Active Components Cabinet,1.2 Upper Center Section,2,1,*(Unlabeled)*
+Active Components Cabinet,1.2 Upper Center Section,2,2,ATSAMD11C SOIC-14 MCU 32BIT 16KB FLASH
+Active Components Cabinet,1.2 Upper Center Section,2,3,ATSAMD21E TQFP-32 MCU 32BIT 128KB FLASH
+Active Components Cabinet,1.2 Upper Center Section,2,4,MCU STM32G041J6M6 32-Bit 64MHz 32KB Flash
+Active Components Cabinet,1.2 Upper Center Section,3,1,ATTINY 424 TSSOP-14 MICROCONTROLLER
+Active Components Cabinet,1.2 Upper Center Section,3,2,IC USB SERIAL UART FT232RL FTDI
+Active Components Cabinet,1.2 Upper Center Section,3,3,ATXMEGA32E5-AU IC MCU 8/16BIT 32KB FLASH 32TQFP
+Active Components Cabinet,1.2 Upper Center Section,3,4,AT SAM D11DE SOIC-20 MICROCONTROLLER
+Active Components Cabinet,1.2 Upper Center Section,4,1,IC FLASH 16MBIT SMD SOP-8 SPI/QUAD PROTOCOL
+Active Components Cabinet,1.2 Upper Center Section,4,2,AVR128DB TQFP-32 MCU 8BIT 128KB FLASH
+Active Components Cabinet,1.2 Upper Center Section,4,3,AVR128DB28T-I/SO MCU 8BIT 128KB SOIC-28
+Active Components Cabinet,1.2 Upper Center Section,4,4,AVR64DB28T-I/SO MCU 8BIT 64KB SOIC-28
+Active Components Cabinet,1.2 Upper Center Section,5,1,ATSAMD11D SOIC-20 MCU 32BIT 16KB FLASH
+Active Components Cabinet,1.2 Upper Center Section,5,2,ATTINY 3226 SOIC-20 MICROCONTROLLER
+Active Components Cabinet,1.2 Upper Center Section,5,3,ATTINY 826 SOIC-20 MICROCONTROLLER
+Active Components Cabinet,1.2 Upper Center Section,5,4,RELAY 500MA 0-60V AQY282EHA-ND
+Active Components Cabinet,1.2 Upper Center Section,6,1,Cristal 16MHZ
+Active Components Cabinet,1.2 Upper Center Section,6,2,ECS-184-18-5PX-TR CRYSTAL 18.4320MHZ 18PF SMD
+Active Components Cabinet,1.2 Upper Center Section,6,3,ISM Band Sub-GHz RF Transceiver IC RF TXRX ISM<1GHZ 16TSSOP
+Active Components Cabinet,1.2 Upper Center Section,6,4,CRYSTAL 12.2880MHZ 18PF
+Active Components Cabinet,1.2 Upper Center Section,7,1,DF PLAYER Mini MP3
+Active Components Cabinet,1.2 Upper Center Section,7,3,VS1053B MP3 PLAYER IC
+Active Components Cabinet,1.2 Upper Center Section,8,1,SWITCH ROCKER E-Switch RA1113112R
+Active Components Cabinet,1.2 Upper Center Section,8,2,SWITCH ROCKER PANEL MOUNT D20MM
+Active Components Cabinet,1.2 Upper Center Section,8,3,ROCKER SWITCHES SMALL PANEL MOUNT
+Active Components Cabinet,1.2 Upper Center Section,8,4,SWITCH W LED (RED) SMD DIGIKEY: GH7587CT-ND
+Active Components Cabinet,1.2 Upper Center Section,9,1,SWITCH ILLUMINATED SEALED IP66 RATED
+Active Components Cabinet,1.2 Upper Center Section,9,3,STANDARD SMD REED SWITCH
+Active Components Cabinet,1.2 Upper Center Section,9,4,SWITCH TOGGLE DPDT 0.2A 14V DIGIKEY: P15877SCT-ND
+Active Components Cabinet,1.2 Upper Center Section,10,1,LIMIT SWITCHES
+Active Components Cabinet,1.2 Upper Center Section,10,2,TEST CLIP SOIC 8
+Active Components Cabinet,1.2 Upper Center Section,10,3,CRYSTAL 20 MHZ
+Active Components Cabinet,1.2 Upper Center Section,10,4,CER RESONATOR 20 MHZ
+Active Components Cabinet,1.2 Upper Center Section,11,1,Attiny 328P AU
+Active Components Cabinet,1.2 Upper Center Section,11,3,"ATTINY45 THT 8-PDIP 8-BIT, FLASH, 20MHZ, CMOS"
+Active Components Cabinet,1.2 Upper Center Section,11,4,ATTINY 85
+Active Components Cabinet,1.2 Upper Center Section,12,1,ATTINY 84
+Active Components Cabinet,1.2 Upper Center Section,12,2,ATMEGA 328
+Active Components Cabinet,1.2 Upper Center Section,12,3,ATTINY 45
+Active Components Cabinet,1.2 Upper Center Section,12,4,ATTINY 44
+Active Components Cabinet,1.3 Upper Right Section,0,NA,PIMORONI MLX90640 THERMAL CAMERA BREAKOUT (x2)
+Active Components Cabinet,1.3 Upper Right Section,1,1,JST PH CONN SMD 2 POS HORIZONTAL
+Active Components Cabinet,1.3 Upper Right Section,1,2,JST PH CONN SMD 2 POS VERTICAL
+Active Components Cabinet,1.3 Upper Right Section,1,3,JST PH CONN SMD 3 POS HORIZONTAL
+Active Components Cabinet,1.3 Upper Right Section,1,4,JST PH CONN SMD 3 POS VERTICAL
+Active Components Cabinet,1.3 Upper Right Section,2,1,JST PH CONN SMD 4 POS VERTICAL
+Active Components Cabinet,1.3 Upper Right Section,2,2,JST PH CONN SMD 4 POS HORIZONTAL
+Active Components Cabinet,1.3 Upper Right Section,2,3,JST PH CONN THT 2 POS HORIZONTAL
+Active Components Cabinet,1.3 Upper Right Section,2,4,JST PH CONN THT 3 POS VERTICAL
+Active Components Cabinet,1.3 Upper Right Section,3,1,CONN JST SH SMD 4 POS VERTICAL
+Active Components Cabinet,1.3 Upper Right Section,3,2,CONN JST SH SMD 4 POS HORIZONTAL
+Active Components Cabinet,1.3 Upper Right Section,3,3,JST PH CONN THT 2 POS VERTICAL
+Active Components Cabinet,1.3 Upper Right Section,3,4,CONN JST SH THT 4 POS VERTICAL
+Active Components Cabinet,1.3 Upper Right Section,4,1,JST SH PLUG 1x03 CRIMPING
+Active Components Cabinet,1.3 Upper Right Section,4,2,JST SH SOCKET 1x03 HORIZONTAL
+Active Components Cabinet,1.3 Upper Right Section,4,3,*(Unlabeled/Obscured)*
+Active Components Cabinet,1.3 Upper Right Section,4,4,HEADER MALE ANGLED
+Active Components Cabinet,1.3 Upper Right Section,5,1,HEADER MALE MODI 2.54mm PITCH
+Active Components Cabinet,1.3 Upper Right Section,5,2,PIN SOCKET THT P2.54 HORIZ
+Active Components Cabinet,1.3 Upper Right Section,5,3,CONN HEADER SMD 2x4 POS P2.54mm
+Active Components Cabinet,1.3 Upper Right Section,5,4,CONN HEADER SMD 2x5 POS P2.54mm
+Active Components Cabinet,1.3 Upper Right Section,6,1,CONN PWR PLUG 2.1x5.5MM SOLDER
+Active Components Cabinet,1.3 Upper Right Section,6,2,CONN PWR JACK SMD InDia 0.7 OutDia 2.35mm
+Active Components Cabinet,1.3 Upper Right Section,6,3,CONN JST SH SMD 4 POS HORIZONTAL
+Active Components Cabinet,1.3 Upper Right Section,6,4,CONN PWR JACK 2X5.5MM SOLDER
+Active Components Cabinet,1.3 Upper Right Section,7,1,*(Unlabeled)*
+Active Components Cabinet,1.3 Upper Right Section,7,2,*(Unlabeled)*
+Active Components Cabinet,1.3 Upper Right Section,7,3,PHOTOTRANSISTOR NPN SMD DIGIKEY: 365-1162-1-ND
+Active Components Cabinet,1.3 Upper Right Section,7,4,HEADER RECEPTACLE SMD 2.54mm PITCH
+Active Components Cabinet,1.3 Upper Right Section,8,1,HALL EFFECT SENSOR 620-1402-1-ND
+Active Components Cabinet,1.3 Upper Right Section,8,2,SENSOR HALL EFFECT XYZ
+Active Components Cabinet,1.3 Upper Right Section,8,3,*(Unlabeled)*
+Active Components Cabinet,1.3 Upper Right Section,8,4,RGB COLOR SENSOR I2C INTERFACE
+Active Components Cabinet,1.3 Upper Right Section,9,1,Tarantino
+Active Components Cabinet,1.3 Upper Right Section,10,1,Prog UPDI D11C
+Active Components Cabinet,1.3 Upper Right Section,10,2,Hello D11C USB-C
+Active Components Cabinet,1.3 Upper Right Section,10,3,Prog SWD D11C
+Active Components Cabinet,1.3 Upper Right Section,10,4,Hello ATtiny412
+Active Components Cabinet,1.3 Upper Right Section,10,5,Hello D11C
+Active Components Cabinet,1.4 Center-Left Section,1,1,PHONO RCA SOCKET 3.2MM SMD RIGHTANGLE
+Active Components Cabinet,1.4 Center-Left Section,1,3,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,1,4,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,2,1,CONN UMC JACK STR SMD
+Active Components Cabinet,1.4 Center-Left Section,2,2,6 POS BOARD TO RIBBON CONNECTOR
+Active Components Cabinet,1.4 Center-Left Section,2,3,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,2,4,CONN MICRO SD CARD PUSH-PULL SMD
+Active Components Cabinet,1.4 Center-Left Section,3,1,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,3,2,SILICONE WIRE 24AWG
+Active Components Cabinet,1.4 Center-Left Section,3,3,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,3,4,10 PIN CONNECTOR
+Active Components Cabinet,1.4 Center-Left Section,4,1,PHONO RCA SOCKET 3.2mm InDia SHIELDED
+Active Components Cabinet,1.4 Center-Left Section,4,2,CONN PLUG STEREO 3.5MM 3COND
+Active Components Cabinet,1.4 Center-Left Section,4,3,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,4,4,RCA PLUG
+Active Components Cabinet,1.4 Center-Left Section,5,1,2.5MM STEREO SOCKET SMD RIGHTANGLE
+Active Components Cabinet,1.4 Center-Left Section,5,2,3.5MM STEREO SOCKET SMD RIGHTANGLE
+Active Components Cabinet,1.4 Center-Left Section,5,3,PHONO RCA PLUG 3.2mm InDia STRAINRELIEF
+Active Components Cabinet,1.4 Center-Left Section,5,4,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,6,1,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,6,2,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,6,3,COIN CELL BATTERY HOLDER CR2032
+Active Components Cabinet,1.4 Center-Left Section,7,NA,*(Empty Row)*
+Active Components Cabinet,1.4 Center-Left Section,8,NA,*(Empty Row)*
+Active Components Cabinet,1.4 Center-Left Section,9,NA,*(Empty Row)*
+Active Components Cabinet,1.4 Center-Left Section,10,1,PWR PLUG 0.7x2.35mm
+Active Components Cabinet,1.4 Center-Left Section,10,2,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,10,3,U.FL-LPHF6-066N1-A-35 Cable Assembly
+Active Components Cabinet,1.4 Center-Left Section,11,1,*(Unlabeled)*
+Active Components Cabinet,1.4 Center-Left Section,11,2,CONN PWR PLUG 1.X3.3x5.5MM
+Active Components Cabinet,1.4 Center-Left Section,11,3,CONN PWR JACK PANEL MNT 2.1x5.5MM
+Active Components Cabinet,1.5 Center-Center Section,1,1,ARDUINO NANO 33 IOT
+Active Components Cabinet,1.5 Center-Center Section,1,2,ARDUINO PRO MINI 5V
+Active Components Cabinet,1.5 Center-Center Section,1,3,ESP32-CAM DEV BOARD
+Active Components Cabinet,1.5 Center-Center Section,1,4,RN4871-V/RM118 SMD RX TXRX MOD BLUETOOTH
+Active Components Cabinet,1.5 Center-Center Section,2,1,STM32F411 BLACKPILL DEV
+Active Components Cabinet,1.5 Center-Center Section,2,2,*(Unlabeled)*
+Active Components Cabinet,1.5 Center-Center Section,2,3,ARDUINO MKR ZERO
+Active Components Cabinet,1.5 Center-Center Section,3,1,ARDUINO NANO SENSE
+Active Components Cabinet,1.5 Center-Center Section,3,2,ESP WROOM 02D RX TXRX WIFI MOD SMD
+Active Components Cabinet,1.5 Center-Center Section,3,3,*(Unlabeled)*
+Active Components Cabinet,1.5 Center-Center Section,3,4,TEENSY++ 2.0
+Active Components Cabinet,1.5 Center-Center Section,4,1,*(Unlabeled)*
+Active Components Cabinet,1.5 Center-Center Section,4,2,ARDUINO PRO MINI 3.3V
+Active Components Cabinet,1.5 Center-Center Section,4,3,TEENSY LC
+Active Components Cabinet,1.5 Center-Center Section,5,1,DC DC CONVERTER 5V 3A
+Active Components Cabinet,1.5 Center-Center Section,5,2,*(Unlabeled)*
+Active Components Cabinet,1.5 Center-Center Section,5,3,DC DC CONVERTER 3.3V 1A
+Active Components Cabinet,1.5 Center-Center Section,5,4,DC DC CONVERTER 5V 1A
+Active Components Cabinet,1.5 Center-Center Section,6,1,ESP32 DEV BOARDS
+Active Components Cabinet,1.5 Center-Center Section,6,3,MUX 8:1 28-TSSOP MUX36D08IPWR
+Active Components Cabinet,1.5 Center-Center Section,6,4,MUX 16:1 28-TSSOP MUX506IPWR
+Active Components Cabinet,1.5 Center-Center Section,7,1,CONN RCPT 4POS GOLD
+Active Components Cabinet,1.5 Center-Center Section,7,2,*(Unlabeled)*
+Active Components Cabinet,1.5 Center-Center Section,7,3,ADAFRUIT SEESAW I2C ADAPTER
+Active Components Cabinet,1.5 Center-Center Section,8,NA,*(Empty Row)*
+Active Components Cabinet,1.5 Center-Center Section,9,NA,*(Empty Row)*
+Active Components Cabinet,1.5 Center-Center Section,10,1,CONN RCPT VERT P1.27MM SMD
+Active Components Cabinet,1.5 Center-Center Section,10,3,*(Unlabeled)*
+Active Components Cabinet,1.5 Center-Center Section,10,4,*(Unlabeled)*
+Active Components Cabinet,1.5 Center-Center Section,11,1,HDR 10POS 2MM PITCH
+Active Components Cabinet,1.5 Center-Center Section,11,2,CONN RCPT 32POS IDC 28AWG GOLD P1.27
+Active Components Cabinet,1.5 Center-Center Section,11,3,PIN HEADER 2X3 THT
+Active Components Cabinet,1.5 Center-Center Section,11,4,PIN SOCKET 2x02 P2.54mm SMD / BALL PLUNGER M6
+Active Components Cabinet,1.6 Center-Right Section,0,NA,LORA WIO-SX1262
+Active Components Cabinet,1.6 Center-Right Section,1,1,CH9328 UART TO HID KEYBOARD MODULE
+Active Components Cabinet,1.6 Center-Right Section,1,2,ADDRESS LED RGB SERIAL NRZ (SHIFT REG)
+Active Components Cabinet,1.6 Center-Right Section,1,3,*(Unlabeled)*
+Active Components Cabinet,1.6 Center-Right Section,1,4,ADDRESS LED RGBW SERIAL (SHIFT REGISTER)
+Active Components Cabinet,1.6 Center-Right Section,2,1,VIBRATION MOTOR VL91022 LRA 3G
+Active Components Cabinet,1.6 Center-Right Section,2,2,HAPTICS USB HID EVAL BRD DRV2605L
+Active Components Cabinet,1.6 Center-Right Section,2,3,IC MOTOR DRIVER 2V-5.5V DRV2605L
+Active Components Cabinet,1.6 Center-Right Section,2,4,IC USB PERIPH/HOST CNTRL 32TQFP
+Active Components Cabinet,1.6 Center-Right Section,3,1,TEMPERATURE SENSOR RTD 1KOHM 0.3K 1206
+Active Components Cabinet,1.6 Center-Right Section,3,2,GPS SENSORS
+Active Components Cabinet,1.6 Center-Right Section,3,3,*(Unlabeled)*
+Active Components Cabinet,1.6 Center-Right Section,3,4,*(Unlabeled)*
+Active Components Cabinet,1.6 Center-Right Section,4,1,SPU0414HR5H-SB-7 MEMS MICROPHONE ANALOG
+Active Components Cabinet,1.6 Center-Right Section,4,2,DIGITAL MEMS MICROPHONE SPH0645LM4H-B
+Active Components Cabinet,1.6 Center-Right Section,4,3,THERMISTOR 10K
+Active Components Cabinet,1.6 Center-Right Section,4,4,*(Unlabeled)*
+Active Components Cabinet,1.6 Center-Right Section,5,1,ACCEL 2-16G I2C/SPI 14LGA ADXL343BCCZ-ND
+Active Components Cabinet,1.6 Center-Right Section,5,2,*(Unlabeled)*
+Active Components Cabinet,1.6 Center-Right Section,5,3,SENSOR OPTICAL 200CM VL53L0CXV0DH/1 I2C
+Active Components Cabinet,1.6 Center-Right Section,5,4,PRESSURE SENSOR DPS310XTSAICT-ND
+Active Components Cabinet,1.6 Center-Right Section,6,1,IC DAC 12BIT *(partially obscured)*
+Active Components Cabinet,1.6 Center-Right Section,6,2,555 TIMER 8-SOIC LMC555CMX/NOPBCT-ND
+Active Components Cabinet,1.6 Center-Right Section,6,3,LEVEL SHIFTER SOIC14 TEXAS TXB0104DR
+Active Components Cabinet,1.6 Center-Right Section,6,4,10 PIN HEADER
+Active Components Cabinet,1.6 Center-Right Section,7,1,IC MUX 8:1 130OHM SOIC-16
+Active Components Cabinet,1.6 Center-Right Section,7,2,IC MUX 16:1 280OHM SOIC-24
+Active Components Cabinet,1.6 Center-Right Section,7,3,IC REG STEP-UP 3.3-5.0V ADJ SOIC-8
+Active Components Cabinet,1.6 Center-Right Section,7,4,IC REG STEP-UP 3.3-5.0V ADJ DIP-8
+Active Components Cabinet,1.6 Center-Right Section,8,1,IC EEPROM 32KBIT I2C 8SOIC
+Active Components Cabinet,1.6 Center-Right Section,8,3,*(Unlabeled)*
+Active Components Cabinet,1.6 Center-Right Section,8,4,*(Unlabeled)*
+Active Components Cabinet,1.6 Center-Right Section,9,1,CALIPER BATTERIES LR44
+Active Components Cabinet,1.6 Center-Right Section,9,3,*(Unlabeled)*
+Active Components Cabinet,1.6 Center-Right Section,9,4,*(Unlabeled)*
+Active Components Cabinet,1.7 Lower Section (Blue Bins),1,1,DUPONT CONNECTOR KIT / JST MIXED CABLES / JST CRIMPING TOOL
+Active Components Cabinet,1.7 Lower Section (Blue Bins),1,2,DC MOTORS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),1,3,XIAO BOARDS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),1,4,JST PH CABLES
+Active Components Cabinet,1.7 Lower Section (Blue Bins),1,5,(Empty)
+Active Components Cabinet,1.7 Lower Section (Blue Bins),2,1,MOTOR DRIVER MODULES
+Active Components Cabinet,1.7 Lower Section (Blue Bins),2,2,PULLEYS / V-WHEELS / SHAFT COUPLERS / GEARS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),2,3,XIAO RELATED STUFF / GROVE NFC AND TAGS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),2,4,SPEAKERS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),2,5,JST SH / QWIIC CABLES
+Active Components Cabinet,1.7 Lower Section (Blue Bins),3,1,BEARINGS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),3,2,FR-2 SINGLE-SIDED PCB MATERIAL
+Active Components Cabinet,1.7 Lower Section (Blue Bins),3,3,MOTORS / SERVO / STEPPER
+Active Components Cabinet,1.7 Lower Section (Blue Bins),3,4,RASPBERRY PI
+Active Components Cabinet,1.7 Lower Section (Blue Bins),3,5,18650 BATTERY HOLDERS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),4,1,DC PUMPS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),4,2,FR-2 DOUBLE-SIDED PCB MATERIAL
+Active Components Cabinet,1.7 Lower Section (Blue Bins),4,3,PCB / CNC MILLING BITS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),4,4,LED STRIPS / NEOPIXELS / ETC
+Active Components Cabinet,1.7 Lower Section (Blue Bins),4,5,LINEAR GUIDE / LEAD SCREW
+Active Components Cabinet,1.7 Lower Section (Blue Bins),5,1,LABEL PRINTER / THERMAL PRINTER
+Active Components Cabinet,1.7 Lower Section (Blue Bins),5,2,STEPPER MOTORS
+Active Components Cabinet,1.7 Lower Section (Blue Bins),5,3,USB POWER
+Active Components Cabinet,1.7 Lower Section (Blue Bins),5,4,POWER SUPPLY
+Active Components Cabinet,1.7 Lower Section (Blue Bins),5,5,POWER CABLE
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",1,1,SWITCH SLIDE C&K AYZ0102AGRLC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",1,2,SWITCH SLIDE C&K JS102011JCQN
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",1,3,SWITCH TACTILE C&K PTS636 SM25F
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",1,4,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",2,1,SWITCH TACTILE E-SWITCH TL3315NF100Q
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",2,2,SWITCH TACTILE CUI Devices TS04-66
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",2,3,SWITCH SLIDE TOP GULL C&K
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",2,4,SWITCH TACTILE OMRON B3SN-3112P
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",3,1,HEADER MALE SMD 2.54mm PITCH
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",3,2,CONN HEADER SMD 2x3 POS 2.54mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",3,3,CONN HEADER SMD 2x2 POS P2.54mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",3,4,PIN HEADER THT P2.54 40 PINS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",4,1,PIN SOCKET 1x02 P2.54mm SMD HORIZ
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",4,2,PIN SOCKET 1x03 P2.54mm SMD HORIZ
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",4,3,PIN SOCKET 1x04 P2.54mm SMD HORIZ
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",4,4,PIN SOCKET 1x05 P2.54mm SMD HORIZ
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",4,5,PIN SOCKET 1x06 P2.54mm SMD HORIZ
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",5,1,PIN SOCKET 1x02 P2.54mm SMD
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",5,2,PIN SOCKET 1x03 P2.54mm SMD VERT
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",5,3,PIN SOCKET 1x04 P2.54mm SMD
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",5,4,PIN SOCKET 1x05 P2.54mm SMD
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",5,5,PIN SOCKET 2x04 P2.54mm SMD
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",6,1,CONN HEADER 4POS 1.27mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",6,2,CONN HEADER 10POS 1.27mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",6,3,CONN SOCKET IDC 2x5 POS P1.27mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",6,4,PIN SOCKET THT P2.54 VERT
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",7,1,CONN RCPT 2POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",7,2,CONN RCPT 3POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",7,3,CONN RCPT 4POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",7,4,CONN RCPT 5POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",7,5,CONN RCPT 6POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",8,1,STR REL 2POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",8,2,STR REL 3POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",8,3,STR REL 4POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",8,4,STR REL 5POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",8,5,STR REL 6POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",9,1,CONN RCPT 8POS IDC 28AWG TIN
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",9,2,T-HANDLE TOOL MTA-156
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",9,3,STR REL 8POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",9,4,CONN RCPT 8POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",10,1,CONN RCPT 4POS IDC 18-30AWG GOLD
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",10,2,CONN RCPT 6POS IDC 28-30AWG LIGHT
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",10,3,6 POS RECTANGULAR RECEPTACLE
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",10,4,CONN RCPT 10P GOLD
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",11,1,CONN RCPT 8POS IDC 28-30AWG DARK
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",11,2,STRAIN RELIEF CONN RCPT 6POS IDC
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",11,3,IC REG BOOST ADJ 3A SOT81
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",11,4,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",12,1,WIRE TO BOARD TERM THT 2 POS P3.5mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",12,2,WIRE TO BOARD TERM THT 3 POS P3.5mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",12,3,WIRE TO BOARD TERM THT 2 POS P5mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Top Section",12,4,TERM BLOCK 1POS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",1,1,HEATSHRINK 6.35mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",1,2,HEATSHRINK 12.70mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",2,1,M8 NUTS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",2,2,M8 WASHERS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",3,1,M8 35mm BOLTS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",3,2,M8 40mm BOLTS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",3,3,M8 50mm BOLTS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",4,1,M8 16mm BOLTS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",4,2,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",4,3,M3 40mm BOLTS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",5,1,M6 WING BOLT
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",5,2,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",5,3,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",6,1,"1/4"" SCREW WING NUT 1600"
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",6,2,M6 NUTS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",6,3,M8 NUTS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",7,1,METAL L BRACKETS
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",7,2,HEATSHRINK 4.75mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",8,1,LED 3W RED
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Center Section",8,2,LED 3W BLUE
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Bottom Section",1,1,HEATSHRINK 9.53mm
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Bottom Section",1,2,UP CORE KIT
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Bottom Section",2,1,LED THT ASSORTMENT
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Bottom Section",2,2,JUMPER CABLES
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Bottom Section",3,1,(Unlabeled/Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 1: Connectors, Switches & Hardware - Bottom Section",3,2,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",1,1,MICRO USB SOCKET
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",1,2,CONN RCPT USB-C PWR CHRG ONLY
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",1,3,CONN RCPT USB-C USB 2.0 24P SMD RA
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",2,1,MINI USB SOCKET
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",2,2,USB A PLUG SMT
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",2,3,USB A SOCKET SMT
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",3,1,CONN FFC 4POS
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",3,2,CABLE FFC L30MM
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",3,3,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",4,1,9V BATTERY CABLES PLAIN
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",4,2,9V BATTERY CABLE ASSORTMENT
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",5,1,BATT AAA CONTACT
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",5,2,BATT CR2032 RETNR
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",5,3,BATT 5.8MM RETNR
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",6,1,CROCODILE CLIPS
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",6,2,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Top Section",6,3,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",1,1,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",1,2,POTENTIOMETER RANDOM THT
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",2,1,TRIMMER 5K OHM 0.25W GW TOP ADJ
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",2,2,HEATSHRINK 1.4MM
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",3,1,T-CONNECTOR FOR SIL TUBING
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",3,2,TRANSISTOR THT RANDOM
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",4,1,SURFACE MOUNT SOLDERING TIPS
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",4,2,5V EL MAGNET 2.5 KG
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",5,1,ELECTROMAGNET 5V 25 KG HOLDING
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",5,2,6V AIR VALVE
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",5,3,ELECTROMAGNET 5V 5 KG HOLDING
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",6,1,PCB RIVETS 1/1.4MM
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",6,2,JEWELRY RELATED
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",6,3,2-SIDED PCB RIVET PUNCH TOOLS
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",7,1,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",7,2,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",7,3,IRON POWDER
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",8,1,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Center Section",8,2,2-SIDED PCB RIVETS 0.6/0.8mm
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",1,1,PCB FR1 2-SIDED 127x101mm
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",1,2,PCB FR1 1-SIDED 127x101mm
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",2,1,PROTOBOARD THT
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",2,2,LED CLEAR
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",3,1,LCD SCREENS
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",3,2,HIGH POWER LEDS SMD
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",3,3,WARM WHITE
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",4,1,CHOKE COIL 1.2UH
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",4,2,WIRE 26AWG
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",5,1,(Unlabeled/Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",5,2,MAGNET WIRE 28AWG
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",6,1,(Unlabeled/Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 2: USB, Cables, Electromagnets & PCB - Bottom Section",6,2,MAGNET WIRE 20AWG
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",1,1,INDUCTOR 1UH 1.44A 1210
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",1,2,INDUCTOR 10UH 900MA 1210
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",1,3,INDUCTOR 10UH 520MA
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",1,4,INDUCTOR 1MH 100MA
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",2,1,DIODE SCHOTTKY 100V 150MA SOD123
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",2,2,DIODE SCHOTTKY 100V 1A MINISMA
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",2,3,DIODE ZENER 3.3V 500MW SOD123
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",2,4,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",3,1,MOSFET N-CH 30V 5.2A SOT23-3
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",3,2,MOSFET N-CH 30V 90A TO252
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",3,3,MOSFET P-CH 20V 3.2A SOT23-3
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",3,4,PHOTOTRANSISTOR 940nm PT15-21C/TR8
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",4,1,LED RED CLEAR 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",4,2,LED GREEN CLEAR 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",4,3,LED ORANGE CLEAR 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",4,4,LED BLUE CLEAR 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",5,1,LED WHITE 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",5,2,LED IR 850NM 65MA 1206
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",5,3,LED IR 950NM 70mA 120° 2-PLCC
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",5,4,LED COOL WHITE 5000K 1206
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",6,1,LED RGB 4PLCC SMD CLV1A
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",6,2,LED RGB 4PLCC SMD C191A
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",6,3,LED IR 850NM PLCC-2 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",6,4,NOODLE LED
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",7,1,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",7,2,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",7,3,HEATSHRINK 3.18mm
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",8,1,IC REG LINEAR 5V 189MA SOT23-3
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",8,2,IC REG LINEAR 5V 1A SOT223
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",8,3,IC REG LINEAR 3.3V 100MA SOT23-3
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",8,4,IC REG LINEAR 3.3V 1A SOT223
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",9,1,REG LINEAR 6V 1.5A
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",9,2,REG LINEAR -6V 1A
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",9,3,IC REG LIN 5V 1.5A DDPAK
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",9,4,IC CONTROLLR LI-ION 4.2V
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",10,1,OP-AMP TEXAS TLV3690WVF
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",10,2,IC AMP LM386 THT DIP-8
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",10,3,IC AMP LM386 SMD SOIC-8
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",10,4,AMPLIFIER MONO 3W LM4871M
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",11,1,OPAMP SOT-23-5 ANALOG AD8605
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",11,2,OPAMP TSOT-23-5 ANALOG AD8615
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",11,3,OPAMP SOIC-8 TEXAS TL072
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Top Section",11,4,AMPLIFIER IC 1-CHANNEL
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",1,1,COIN CELL BATT 1.55V 5.8mm
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",1,2,PROTOBOARD 2.54mm PITCH 78x58mm
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",2,1,RES 0.1 OHM 5% 1W 1206
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",2,2,RES 120 OHM 5% 1/8W 0805
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",2,3,RES 10K OHM 1% 1/8W 0805
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",3,1,SWITCH TACTILE SPST-NO 0.05A 24V
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",3,2,0805SC224J4Z2A 50V 220nF X7R
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",3,3,RANDOM LED
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",4,1,CRCW0805560RFKEAC 1/8W 560OHMS
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",4,2,GCM219R71C204JA37J 0805 0.2UF 16V
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",5,1,865080142007 WCAP-ASLI 6.3V 100uF
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",5,2,GCM2195C2A100FA16D
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",6,1,LED SM 0603 3V WHITE
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",6,2,CC0805ZRY5V9BB104 100Fn 50V
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",6,3,DIY EL MAGS
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",7,1,XLR PLUG (VERTICAL)
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",7,2,95278-101A06LF
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",7,3,6.3mm MONO PLUG
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",8,1,RUBBER BANDS
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",8,2,BLADES
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Center Section",8,3,SN75176ADR IC DIFF-BUS TXRX
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",1,1,FTDI CABLE TTL UART 3.3V
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",1,2,FTDI CABLE TTL UART 5V
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",2,1,USB 3.0 EXTENSION 15CM
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",2,2,USB 3.0 EXTENSION 1M
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",3,1,AVR PROGRAMMER
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",3,2,USB Bluetooth Adapter
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",4,1,RANDOM AUDIO CONNECTORS
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",4,2,AC PLUGS N SOCKETS
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",5,1,TERMINAL CONN WIRE JOINERS
+Rotating Electrical Components Tower (Passive Components),"Side 3: Diodes, LEDs, ICs & Misc - Bottom Section",5,2,WHEELS FOR BOXES
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",1,1,RESISTOR 0.0 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",1,2,RES 0.1 OHM 1% 1/2W 1206
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",1,3,(Empty/Unreadable)
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",1,4,RESISTOR 1.00 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",2,1,RESISTOR 4.99 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",2,2,RESISTOR 10.0 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",2,3,RESISTOR 49.9 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",2,4,RESISTOR 100 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",3,1,RESISTOR 499 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",3,2,RESISTOR 1.00K 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",3,3,RESISTOR 4.99K 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",3,4,RESISTOR 10.0K 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",4,1,RESISTOR 49.9K 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",4,2,RESISTOR 100K 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",4,3,RESISTOR 499K 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",4,4,RESISTOR 1.00M 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",5,1,RESISTOR 4.99M 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",5,2,RESISTOR 10.0M 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",5,3,RES SMD 2.94K 1206
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",5,4,RES 20K 1% 1/4W SMD 1206
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",6,1,TRIMMER 1K OHM 0.25W
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",6,2,TRIMMER 10K OHM 0.25W
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",6,3,POT 1K OHM SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",6,4,POT 10K SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",7,1,RES 10 OHM 45W
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",7,2,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",7,3,RESISTOR 0.25 2010 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",7,4,CAPACITOR 10000PF 50V 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",8,1,CAPACITOR 1PF 50V 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",8,2,CAPACITOR 10PF 50V 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",8,3,CAPACITOR 100PF 50V 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",8,4,CAPACITOR 1000PF 1KV 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",9,1,CAP 0.1UF 100V 1206
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",9,2,CAPACITOR 0.1UF 250V 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",9,3,CAPACITOR 1UF 50V 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",9,4,CAPACITOR 10UF 35V 1206 SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",10,1,CAP ALUM 100uF SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",10,2,CAP LITH HYBRID 10F
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",10,3,CAP POLY 220uF SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",10,4,CAP CER 0.047UF 100V
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",11,1,CAP ALUM 10UF 20% 50V SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",11,2,CAP ALUM 10UF 20% 50V THT
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",11,3,CAP ALUM 3.3UF 20% 250V THT
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",11,4,CAP CER 18PF 50V SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",12,1,CAP SMD 330pF 1206
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",12,2,CAP CER 0.39UF 50V SMD 1206
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",12,3,CAP ALUM 3.3UF 20% 16V SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Top Section",12,4,EL. CAP 1µF
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",1,1,CAP SUPER 10F
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",1,2,EL. CAP 2.2µF
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",1,3,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",1,4,CAPACITOR 220uF
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",2,1,BIG LED 3W BLUE SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",2,2,BIG LED (1-3W) RED SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",2,3,BIG LED (1-3W) GREEN SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",2,4,BIG LED (1-3W) YELLOW SMD
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",3,1,XLR SOCKET CONNECTOR
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",3,2,COIN CELL BATT 3V 2032
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",3,3,POTENTIOMETER LIN 100K (DUAL)
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",4,1,RES THT 1-3 OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",4,2,RES THT 3-9 OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",4,3,RES THT 10-30 OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",5,1,RES THT 30-90 OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",5,2,RES THT 300-900 OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",5,3,RES THT 1-3 K OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",6,1,RES THT 100-300 OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",6,2,RES THT 3-9 K OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",6,3,RES THT 10-30 K OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",7,1,RES THT 30-90 K OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",7,2,RES THT 100-300 K OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",7,3,RES THT 300-900 K OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",8,1,RES THT 1-2 M OHM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",8,2,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Center Section",8,3,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",1,1,RANDOM SWITCHES PANEL MOUNT
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",1,2,BATTERY HOLDER 9V
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",2,1,BATTERIES RANDOM
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",2,2,(Unlabeled)
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",3,1,AAA BATTERY
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",3,2,AA BATTERY HOLDER
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",4,1,AA BATTERY
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",4,2,AAA BATTERY HOLDER
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",5,1,SOLAR CELL
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",5,2,(Empty)
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",6,1,WIRE PLAIN
+Rotating Electrical Components Tower (Passive Components),"Side 4: Resistors, Capacitors & Batteries - Bottom Section",6,2,MAGNETIC TAPE
+Motor & Mechanical Components Cabinet,,1,1,(Unlabeled)
+Motor & Mechanical Components Cabinet,,1,2,(Unlabeled)
+Motor & Mechanical Components Cabinet,,1,3,(Unlabeled)
+Motor & Mechanical Components Cabinet,,1,4,(Unlabeled)
+Motor & Mechanical Components Cabinet,,2,1,TIMING BELTS
+Motor & Mechanical Components Cabinet,,2,2,RANDOM (Grey Bin)
+Motor & Mechanical Components Cabinet,,2,3,(Unlabeled)
+Motor & Mechanical Components Cabinet,,2,4,(Unlabeled)
+Motor & Mechanical Components Cabinet,,3,1,MACHINE CONTROLLERS
+Motor & Mechanical Components Cabinet,,3,2,TUBES
+Motor & Mechanical Components Cabinet,,3,3,ALU PROFILE CONNECTORS
+Motor & Mechanical Components Cabinet,,3,4,PANEL MOUNT POWER ENTRY MODULES
+Motor & Mechanical Components Cabinet,,4,1,STEPPER MOTORS
+Motor & Mechanical Components Cabinet,,4,2,BRUSHED DC MOTORS
+Motor & Mechanical Components Cabinet,,4,3,BRUSHLESS MOTORS
+Motor & Mechanical Components Cabinet,,4,4,FANS
+Motor & Mechanical Components Cabinet,,4,5,SERVOS / SOLENOIDS / VALVES
+Motor & Mechanical Components Cabinet,,5,1,RANDOM
+Motor & Mechanical Components Cabinet,,5,2,SHAFTS / RAILS / THREADED RODS
+Motor & Mechanical Components Cabinet,,5,3,POWER SUPPLIES
+Motor & Mechanical Components Cabinet,,6,1,BATTERIES
+Motor & Mechanical Components Cabinet,,6,2,WIRE SLEEVES
+Motor & Mechanical Components Cabinet,,6,3,POWER CABLES
+Auxiliary Component Storage - Shelf Next to 3D Printers,,1,1,(Partially Obscured)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,1,2,(Empty)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,1,3,NEODYMIUM MAGNET D12.7 H3.18mm
+Auxiliary Component Storage - Shelf Next to 3D Printers,,2,1,METAL BOLTS M2x6
+Auxiliary Component Storage - Shelf Next to 3D Printers,,2,2,HEAT SINK
+Auxiliary Component Storage - Shelf Next to 3D Printers,,2,3,HEATSINK ALUM ANOD
+Auxiliary Component Storage - Shelf Next to 3D Printers,,3,1,LED DRIVER 16-CH 120mA HTSSOP-28
+Auxiliary Component Storage - Shelf Next to 3D Printers,,3,2,LED DRIVER 1-CH 750mA SOT-26
+Auxiliary Component Storage - Shelf Next to 3D Printers,,3,3,LED DRIVER 1-CH 550mA SOT23-6
+Auxiliary Component Storage - Shelf Next to 3D Printers,,3,4,(Empty)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,3,5,(Empty)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,4,1,M2x6 BOLT METAL PZ SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,4,2,M2 NUT METAL NON-LOCKING
+Auxiliary Component Storage - Shelf Next to 3D Printers,,4,3,M2x12 BOLT METAL PZ SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,4,4,(Empty)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,4,5,M2.5 NUT METAL NON-LOCKING
+Auxiliary Component Storage - Shelf Next to 3D Printers,,5,1,M2.5x6 BOLT METAL PZ SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,5,2,M2.5x6 BOLT NYLON SL SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,5,3,M2.5x6 BOLT NYLON PH SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,5,4,M2.5x10 BOLT NYLON PH SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,5,5,M2.5x12 BOLT NYLON SL SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,6,1,M2.5x16 BOLT NYLON SL SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,6,2,M2.5x16 BOLT NYLON PH SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,6,3,M2.5x20 BOLT NYLON PH SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,6,4,M2.5 WASHER NYLON
+Auxiliary Component Storage - Shelf Next to 3D Printers,,6,5,M2.5x20 BOLT METAL PZ SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,7,1,M2.5 NUT NYLON
+Auxiliary Component Storage - Shelf Next to 3D Printers,,7,2,M2.5 STANDOFF NYLON
+Auxiliary Component Storage - Shelf Next to 3D Printers,,7,3,THREAD LOCK GLUE
+Auxiliary Component Storage - Shelf Next to 3D Printers,,7,4,M2-M3 RANDOM TO-BE-SORTED
+Auxiliary Component Storage - Shelf Next to 3D Printers,,7,5,(Empty)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,8,1,M3x5 BOLT METAL HEX SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,8,2,M3x10 BOLT METAL HEX SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,8,3,M3x16 BOLT METAL HEX SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,8,4,M3x25 BOLT METAL HEX SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,9,1,M3 NUT METAL SELF-LOCKING
+Auxiliary Component Storage - Shelf Next to 3D Printers,,9,2,M3 METAL NUT NON-LOCKING
+Auxiliary Component Storage - Shelf Next to 3D Printers,,9,3,M3 WASHER METAL
+Auxiliary Component Storage - Shelf Next to 3D Printers,,9,4,M4x20 BOLT METAL HEX SOCKET
+Auxiliary Component Storage - Shelf Next to 3D Printers,,9,5,M4 NUT NYLON
+Auxiliary Component Storage - Shelf Next to 3D Printers,,10,1,(Empty)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,10,2,(Empty)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,10,3,(Empty)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,10,4,(Empty)
+Auxiliary Component Storage - Shelf Next to 3D Printers,,10,5,(Empty)

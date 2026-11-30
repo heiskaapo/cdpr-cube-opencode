@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CDPR 3D Rig Control</title>
+  <link rel="stylesheet" href="/dashboard.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="eyebrow">3D PHONE ORIENTATION</span>
+      <h1>Cable Rig &amp; Live Phone Pose</h1>
+    </div>
+
+    <div class="status-pills">
+      <span id="phonePill" class="pill pill-off">Phone: Offline</span>
+      <span id="imuPill" class="pill pill-off">IMU: Waiting</span>
+      <span id="ctrlImuPill" class="pill pill-off">Ctrl: Idle</span>
+      <span id="videoPill" class="pill pill-off">Video: Idle</span>
+      <span id="boardsPill" class="pill pill-off">Boards: Off</span>
+    </div>
+
+    <div class="top-controls">
+      <label class="top-speed-box" title="Maximum allowed motor speed">
+        <span>Max Speed: <strong id="topMaxRpmLabel">30 RPM</strong></span>
+        <input id="topMaxRpmRange" type="range" min="1" max="150" step="1" value="30">
+      </label>
+      <button id="quickHomeBtn" class="btn btn-primary" title="Automatically level the phone in the Z plane without intended X-Y movement">Level Z-Plane</button>
+      <button id="aiSettingsBtn" class="btn btn-ghost" title="Run AI alignment and view progress, cost, and settings">AI</button>
+      <button id="shortcutsBtn" class="btn btn-ghost" title="View keyboard hotkeys (?)">Shortcuts</button>
+      <button id="stopAiBtn" class="btn btn-stop-ai" title="Immediately stop AI control and halt all motors">Stop AI</button>
+      <button id="estopBtn" class="btn btn-estop" title="Space or Esc">STOP ALL</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Primary Hero: Interactive 3D Cage Model -->
+    <section class="card cage-card">
+      <div class="cage-toolbar">
+        <div class="cage-toolbar-left">
+          <div class="view-pills">
+            <button class="btn btn-chip active" data-view="iso">3D</button>
+            <button class="btn btn-chip" data-view="top">Top</button>
+            <button class="btn btn-chip" data-view="front">Front</button>
+            <button class="btn btn-chip" data-view="side">Side</button>
+          </div>
+          <button id="orthoToggleBtn" class="btn btn-chip" title="Toggle Orthographic (flat CAD) vs Perspective projection">Persp</button>
+          <button id="zeroImuBtn" class="btn btn-chip" title="Zero 3D phone orientation to current sensor reading">Zero Orientation</button>
+          <button id="resetPoseBtn" class="btn btn-chip" title="Reset estimated 3D phone position inside cage to Home">Reset Position</button>
+          <button id="hookSnapBtn" class="btn btn-chip active" title="Toggle between snapping dragged M1–M4 hooks to rails vs free placement">Hooks: Rail Snap</button>
+        </div>
+
+        <div class="cage-toolbar-right">
+          <div class="hud-readout">
+            <span class="hud-label">SENSOR ORIENTATION</span>
+            <strong id="hudAngles">P 0.0° · R 0.0° · Y 0.0°</strong>
+          </div>
+          <div class="hud-readout">
+            <span class="hud-label">CAGE POSITION</span>
+            <strong id="hudPose">X 0 · Y 0 · Z 220 mm</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="cage-stage">
+        <canvas id="cage3dCanvas"></canvas>
+
+        <!-- Bottom-Left Guidance -->
+        <div class="hud-bottomleft">
+          <span><strong>Drag phone</strong> to move · <strong>Drag M1–M4</strong> hooks (Shift+Drag Z) · <strong>Drag cage</strong> to orbit · <strong>WASD/Q-E</strong></span>
+        </div>
+
+        <!-- Bottom-Right Compact Hold-to-Move 3D Pad -->
+        <div class="hud-pad">
+          <div class="pad-head">
+            <span>Move</span>
+            <label class="pad-throttle">
+              <strong id="jogRpmLabel">60%</strong>
+              <input id="jogRpmRange" type="range" min="10" max="100" value="60">
+            </label>
+          </div>
+          <div class="maneuver-pad">
+            <button class="btn btn-pad" data-jog="raise" title="Hold Q">▲ +Z</button>
+            <button class="btn btn-pad" data-jog="front" title="Hold W / ↑">↑ +Y</button>
+            <button class="btn btn-pad" data-jog="lower" title="Hold E">▼ -Z</button>
+            <button class="btn btn-pad" data-jog="left" title="Hold A / ←">◀ -X</button>
+            <button class="btn btn-pad btn-pad-stop" data-jog="stop" title="Space">■</button>
+            <button class="btn btn-pad" data-jog="right" title="Hold D / →">+X ▶</button>
+            <span></span>
+            <button class="btn btn-pad" data-jog="back" title="Hold S / ↓">↓ -Y</button>
+            <span></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Compact Clean Sidebar -->
+    <aside class="sidebar">
+      <!-- Quick Connect Strip -->
+      <section class="card compact-card">
+        <div class="connect-strip">
+          <button id="connectBoardsBtn" class="btn btn-small btn-primary">Connect USB</button>
+          <button id="connectMockBtn" class="btn btn-small btn-ghost">Mock</button>
+          <button id="disconnectBoardsBtn" class="btn btn-small btn-ghost" disabled>Disconnect</button>
+          <button id="refreshPortsBtn" class="btn btn-small btn-ghost">Scan</button>
+        </div>
+        <div class="url-row">
+          <input id="phoneUrlInput" type="text" readonly>
+          <button id="copyUrlBtn" class="btn btn-small btn-ghost">Copy</button>
+          <a id="openPhoneLink" class="btn btn-small btn-ghost" href="/phone" target="_blank" rel="noopener">/phone</a>
+        </div>
+      </section>
+
+      <!-- Clean Tab Switcher -->
+      <section class="card sidebar-tabs-card">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="operate">Live &amp; Sensor</button>
+          <button class="tab-btn" data-tab="tools">Motors &amp; Scripts</button>
+          <button class="tab-btn" data-tab="setup">Cage &amp; USB</button>
+        </div>
+
+        <!-- TAB 1: Live Video + Sensor Readout -->
+        <div id="tab-operate" class="tab-panel active">
+          <div class="video-stage">
+            <video id="remoteVideo" autoplay playsinline muted></video>
+            <img id="relayImg" alt="Relay video stream" hidden>
+            <div id="videoPlaceholder" class="video-placeholder">
+              <span>Open <code>/phone</code> on the rig phone and tap Start.</span>
+            </div>
+            <div class="video-overlay">
+              <span id="fpsLabel" class="chip-mini">0 FPS</span>
+              <button id="refreshWebrtcBtn" class="btn btn-chip">Reconnect</button>
+            </div>
+            <div class="hud-horizon">
+              <div id="horizonLine" class="horizon-line"></div>
+            </div>
+          </div>
+
+          <div class="imu-stats">
+            <div class="stat"><span>Pitch (β)</span><strong id="valPitch">0.0°</strong></div>
+            <div class="stat"><span>Roll (γ)</span><strong id="valRoll">0.0°</strong></div>
+            <div class="stat"><span>Yaw (α)</span><strong id="valYaw">0.0°</strong></div>
+            <div class="stat"><span>|Accel|</span><strong id="valAccelMag">0.00 m/s²</strong></div>
+          </div>
+
+          <div class="imu-raw">
+            <span id="valAccelXYZ">Accel: 0.00, 0.00, 0.00</span>
+            <span id="valGyroXYZ">Gyro: 0.0, 0.0, 0.0 °/s</span>
+          </div>
+
+          <canvas id="imuChart" width="420" height="90"></canvas>
+        </div>
+
+        <!-- TAB 2: Individual Motors + Scripts + Log -->
+        <div id="tab-tools" class="tab-panel">
+          <div id="motorDeck" class="motor-deck"></div>
+
+          <div class="divider"></div>
+
+          <div class="head-inline">
+            <strong>Automation Script</strong>
+            <div class="head-actions">
+              <button id="runScriptBtn" class="btn btn-small btn-primary">Run</button>
+              <button id="abortScriptBtn" class="btn btn-small btn-danger" disabled>Abort</button>
+            </div>
+          </div>
+          <select id="scriptSelect"></select>
+          <p id="scriptDesc" class="muted"></p>
+          <textarea id="scriptParams" rows="4" spellcheck="false"></textarea>
+          <div id="profileBox" class="profile-box"></div>
+          <div id="logConsole" class="log-console"></div>
+        </div>
+
+        <!-- TAB 3: USB Ports & Cage Geometry -->
+        <div id="tab-setup" class="tab-panel">
+          <div class="port-row">
+            <label>
+              Board 1 (M1, M2)
+              <select id="portSamdSelect"><option value="">Auto-detect (Board 1)</option></select>
+            </label>
+            <label>
+              Board 2 (M3, M4)
+              <select id="portRpSelect"><option value="">Auto-detect (Board 2)</option></select>
+            </label>
+            <label>
+              µSteps
+              <select id="microstepSelect">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="4">4</option>
+                <option value="8" selected>8</option>
+                <option value="16">16</option>
+                <option value="32">32</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="cfg-speed-grid">
+            <label>Speed (mm/s)<input id="cfgMaxLinear" type="number" min="1" max="300" step="1" value="25"></label>
+            <label>Cap (RPM)<input id="cfgMaxRpm" type="number" min="1" max="150" step="1" value="30"></label>
+            <label>Spool Ø (mm)<input id="cfgSpoolMm" type="number" min="5" max="200" step="0.5" value="20"></label>
+          </div>
+
+          <div class="cfg-frame-grid">
+            <label>Cage X (mm)<input id="cfgFrameW" type="number" min="100" max="5000" step="10" value="500"></label>
+            <label>Cage Y (mm)<input id="cfgFrameD" type="number" min="100" max="5000" step="10" value="500"></label>
+            <label>Rail Z (mm)<input id="cfgFrameH" type="number" min="100" max="5000" step="10" value="450"></label>
+            <label>Inward (mm)<input id="cfgInwardMm" type="number" min="0" max="200" step="2" value="0"></label>
+          </div>
+
+          <div class="cfg-speed-grid">
+            <label>Home X (mm)<input id="cfgHomeX" type="number" step="5" value="0"></label>
+            <label>Home Y (mm)<input id="cfgHomeY" type="number" step="5" value="0"></label>
+            <label>Home Z (mm)<input id="cfgHomeZ" type="number" step="5" value="220"></label>
+          </div>
+
+          <div class="head-inline">
+            <button id="snapRailsBtn" class="btn btn-small btn-ghost">Snap Rails</button>
+            <button id="presetDiamondBtn" class="btn btn-small btn-ghost">Center</button>
+            <button id="presetCornersBtn" class="btn btn-small btn-ghost">Corners</button>
+            <button id="saveConfigBtn" class="btn btn-small btn-primary">Save Config</button>
+          </div>
+
+          <table class="pulley-table">
+            <thead>
+              <tr><th>Motor</th><th>Name</th><th>Rail</th><th>X</th><th>Y</th><th>Z</th><th>Wind</th></tr>
+            </thead>
+            <tbody id="pulleyTableBody"></tbody>
+          </table>
+          <canvas id="pulleyMap" width="220" height="220"></canvas>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- AI alignment session and OpenRouter settings -->
+  <div id="aiSettingsModal" class="modal-backdrop" hidden>
+    <div class="modal-card ai-modal-card" role="dialog" aria-modal="true" aria-labelledby="aiTitle">
+      <div class="modal-head">
+        <h3 id="aiTitle">AI · Level Z &amp; Align X–Y</h3>
+        <button id="closeAiSettingsBtn" class="btn btn-small btn-ghost">Close</button>
+      </div>
+      <p class="muted">Sends camera screenshots and short windows of live IMU samples to OpenRouter. Use Analyze only to check the view first. Run motor alignment only with verified cable routing and a mechanically supported payload.</p>
+      <div class="ai-session-actions">
+        <button id="aiAnalyzeBtn" class="btn btn-ghost">Analyze only</button>
+        <button id="aiAlignBtn" class="btn btn-primary">Align with motors</button>
+        <button id="aiCancelBtn" class="btn btn-estop" disabled>Stop session</button>
+      </div>
+      <p id="aiSessionStatus" role="status">No AI session yet.</p>
+      <p id="aiSessionError" class="muted" role="alert" hidden></p>
+      <p id="aiSessionCost" class="muted">Session cost: —</p>
+      <ol id="aiTranscript" class="ai-transcript" aria-label="Session progress and model outputs"></ol>
+      <details id="aiConfigDetails">
+      <summary>OpenRouter settings</summary>
+      <div class="ai-form">
+        <label>
+          <span>OpenRouter API Key <small id="aiKeyStatus" class="muted"></small></span>
+          <input id="aiApiKeyInput" type="password" placeholder="sk-or-v1-... (leave blank to keep current)">
+        </label>
+        <div class="ai-catalog-bar">
+          <input id="aiModelSearch" type="text" placeholder="Search OpenRouter catalog (e.g. gemini, gpt, claude)...">
+          <button id="refreshModelsBtn" class="btn btn-small btn-ghost">Refresh</button>
+        </div>
+        <label class="ai-check">
+          <input id="aiVisionOnly" type="checkbox" checked>
+          <span>Show vision-capable models only (recommended for camera analysis)</span>
+        </label>
+        <label>
+          <span>Selected Model <small id="aiCatalogCount" class="muted"></small></span>
+          <select id="aiModelSelect" size="7"></select>
+        </label>
+        <label>
+          <span>Or enter any OpenRouter Model ID</span>
+          <input id="aiModelCustom" type="text" placeholder="google/gemini-2.5-flash">
+        </label>
+        <div class="ai-actions">
+          <span id="aiSaveStatus" class="muted"></span>
+          <button id="saveAiSettingsBtn" class="btn btn-primary">Save AI Settings</button>
+        </div>
+      </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- Shortcuts Modal -->
+  <div id="shortcutsModal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Keyboard Shortcuts</h3>
+        <button id="closeShortcutsBtn" class="btn btn-small btn-ghost">Close</button>
+      </div>
+      <table class="shortcut-table">
+        <tbody>
+          <tr><td><kbd>1</kbd></td><td>Hold to spin M1 forward</td></tr>
+          <tr><td><kbd>2</kbd></td><td>Hold to spin M2 forward</td></tr>
+          <tr><td><kbd>3</kbd></td><td>Hold to spin M3 forward</td></tr>
+          <tr><td><kbd>4</kbd></td><td>Hold to spin M4 forward</td></tr>
+          <tr><td><kbd>Space</kbd> + <kbd>1</kbd>–<kbd>4</kbd></td><td>Hold Space with 1–4 to spin in REVERSE</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>Emergency STOP ALL</td></tr>
+          <tr><td><kbd>?</kbd></td><td>Toggle this Shortcuts window</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script src="/cage3d.js"></script>
+  <script src="/dashboard.js"></script>
+</body>
+</html>

@@ -1,0 +1,1133 @@
+{
+  "version": 2,
+  "preset": "photo",
+  "splitRails": false,
+  "showRails": false,
+  "showLabels": true,
+  "modules": [
+    {
+      "id": "U2",
+      "type": "xiao_rp2040",
+      "label": "U2 RP2040",
+      "board": "BB1",
+      "col": "c",
+      "row": 15,
+      "orientation": 180,
+      "note": "Black USB-C cable (COM7)"
+    },
+    {
+      "id": "A3",
+      "type": "tmc2208",
+      "label": "M3 edessä",
+      "board": "BB1",
+      "col": "d",
+      "row": 30,
+      "orientation": 0,
+      "note": "STEP=D1, DIR=D2, EN=D0",
+      "flipY": true,
+      "flipX": false
+    },
+    {
+      "id": "A4",
+      "type": "tmc2208",
+      "label": "M4 vasemmalla",
+      "board": "BB1",
+      "col": "d",
+      "row": 47,
+      "orientation": 0,
+      "note": "STEP=D8, DIR=D7, EN=D9",
+      "flipY": true,
+      "flipX": false
+    },
+    {
+      "id": "U1",
+      "type": "xiao_samd21",
+      "label": "U1 SAMD21",
+      "board": "BB2",
+      "col": "c",
+      "row": 13,
+      "orientation": 180,
+      "note": "White USB-C cable (COM4)"
+    },
+    {
+      "id": "A1",
+      "type": "tmc2208",
+      "label": "M1 oikea",
+      "board": "BB2",
+      "col": "d",
+      "row": 26,
+      "orientation": 0,
+      "note": "STEP=D1, DIR=D2, EN=D0",
+      "flipY": true,
+      "flipX": false
+    },
+    {
+      "id": "A2",
+      "type": "tmc2208",
+      "label": "M2 takana",
+      "board": "BB2",
+      "col": "d",
+      "row": 42,
+      "orientation": 0,
+      "note": "STEP=D8, DIR=D7, EN=D9",
+      "flipY": true,
+      "flipX": false
+    }
+  ],
+  "wires": [
+    {
+      "id": "W2",
+      "from": {
+        "board": "BB1",
+        "col": "a",
+        "row": 17
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "L-",
+        "row": 15
+      },
+      "color": "#1f2937",
+      "label": "U2 3V3 -> BB1 L+ (VIO)",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 26
+    },
+    {
+      "id": "W3",
+      "from": {
+        "board": "BB1",
+        "col": "a",
+        "row": 16
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "R-",
+        "row": 12
+      },
+      "color": "#e5e7eb",
+      "label": "BB1 GND bridge",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 32
+    },
+    {
+      "id": "W4",
+      "from": {
+        "board": "BB1",
+        "col": "i",
+        "row": 15
+      },
+      "to": {
+        "board": "BB1",
+        "col": "b",
+        "row": 30
+      },
+      "color": "#3b82f6",
+      "label": "D0 -> M3 EN",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 103
+    },
+    {
+      "id": "W5",
+      "from": {
+        "board": "BB1",
+        "col": "i",
+        "row": 17
+      },
+      "to": {
+        "board": "BB1",
+        "col": "b",
+        "row": 37
+      },
+      "color": "#a855f7",
+      "label": "D1 -> M3 STEP",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 40
+    },
+    {
+      "id": "W6",
+      "from": {
+        "board": "BB1",
+        "col": "i",
+        "row": 16
+      },
+      "to": {
+        "board": "BB1",
+        "col": "b",
+        "row": 36
+      },
+      "color": "#22c55e",
+      "label": "D2 -> M3 DIR",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 28
+    },
+    {
+      "id": "W7",
+      "from": {
+        "board": "BB1",
+        "col": "a",
+        "row": 19
+      },
+      "to": {
+        "board": "BB1",
+        "col": "c",
+        "row": 47
+      },
+      "color": "#a855f7",
+      "label": "D9 -> M4 EN",
+      "spliced": false,
+      "motorLead": false,
+      "curve": -44
+    },
+    {
+      "id": "W8",
+      "from": {
+        "board": "BB1",
+        "col": "a",
+        "row": 20
+      },
+      "to": {
+        "board": "BB1",
+        "col": "b",
+        "row": 53
+      },
+      "color": "#eab308",
+      "label": "D8 -> M4 STEP",
+      "spliced": false,
+      "motorLead": false,
+      "curve": -54
+    },
+    {
+      "id": "W9",
+      "from": {
+        "board": "BB1",
+        "col": "a",
+        "row": 21
+      },
+      "to": {
+        "board": "BB1",
+        "col": "c",
+        "row": 54
+      },
+      "color": "#22c55e",
+      "label": "D7 -> M4 DIR",
+      "spliced": false,
+      "motorLead": false,
+      "curve": -62
+    },
+    {
+      "id": "W10",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 31
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "R-",
+        "row": 27
+      },
+      "color": "#22c55e",
+      "label": "M3 VIO (3.3V from L+)",
+      "spliced": false,
+      "motorLead": false,
+      "curve": -36
+    },
+    {
+      "id": "W11",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 30
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "R+",
+        "row": 24
+      },
+      "color": "#eab308",
+      "label": "M3 Logic GND",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 18
+    },
+    {
+      "id": "W12",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 36
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "L-",
+        "row": 28
+      },
+      "color": "#3b82f6",
+      "label": "M3 Motor GND",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 18
+    },
+    {
+      "id": "W13",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 37
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "R-",
+        "row": 39
+      },
+      "color": "#ef4444",
+      "label": "M3 VM (12-24V)",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 18
+    },
+    {
+      "id": "W17",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 54
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "R-",
+        "row": 59
+      },
+      "color": "#ef4444",
+      "label": "M4 VM (12-24V)",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 27
+    },
+    {
+      "id": "W18",
+      "from": {
+        "board": "BB2",
+        "col": "b",
+        "row": 14
+      },
+      "to": {
+        "board": "BB2",
+        "rail": "R-",
+        "row": 9
+      },
+      "color": "#3b82f6",
+      "label": "U1 GND -> BB2 L-",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 18
+    },
+    {
+      "id": "W19",
+      "from": {
+        "board": "BB2",
+        "col": "b",
+        "row": 15
+      },
+      "to": {
+        "board": "BB2",
+        "rail": "L-",
+        "row": 5
+      },
+      "color": "#eab308",
+      "label": "U1 3V3 -> BB2 L+ (VIO)",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 26
+    },
+    {
+      "id": "W21",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 13
+      },
+      "to": {
+        "board": "BB2",
+        "col": "c",
+        "row": 26
+      },
+      "color": "#f97316",
+      "label": "D0 -> M1 EN",
+      "spliced": false,
+      "motorLead": false,
+      "curve": -36
+    },
+    {
+      "id": "W22",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 14
+      },
+      "to": {
+        "board": "BB2",
+        "col": "c",
+        "row": 33
+      },
+      "color": "#ef4444",
+      "label": "D1 -> M1 STEP",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 40
+    },
+    {
+      "id": "W23",
+      "from": {
+        "board": "BB2",
+        "col": "i",
+        "row": 15
+      },
+      "to": {
+        "board": "BB2",
+        "col": "c",
+        "row": 32
+      },
+      "color": "#eab308",
+      "label": "D2 -> M1 DIR",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 28
+    },
+    {
+      "id": "W24",
+      "from": {
+        "board": "BB2",
+        "col": "b",
+        "row": 17
+      },
+      "to": {
+        "board": "BB2",
+        "col": "c",
+        "row": 42
+      },
+      "color": "#3b82f6",
+      "label": "D9 -> M2 EN",
+      "spliced": false,
+      "motorLead": false,
+      "curve": -44
+    },
+    {
+      "id": "W25",
+      "from": {
+        "board": "BB2",
+        "col": "b",
+        "row": 18
+      },
+      "to": {
+        "board": "BB2",
+        "col": "c",
+        "row": 48
+      },
+      "color": "#e5e7eb",
+      "label": "D8 -> M2 STEP",
+      "spliced": false,
+      "motorLead": false,
+      "curve": -54
+    },
+    {
+      "id": "W26",
+      "from": {
+        "board": "BB2",
+        "col": "b",
+        "row": 19
+      },
+      "to": {
+        "board": "BB2",
+        "col": "c",
+        "row": 49
+      },
+      "color": "#e5e7eb",
+      "label": "D7 -> M2 DIR",
+      "spliced": false,
+      "motorLead": false,
+      "curve": -62
+    },
+    {
+      "id": "W27",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 27
+      },
+      "to": {
+        "board": "BB2",
+        "rail": "R-",
+        "row": 26
+      },
+      "color": "#eab308",
+      "label": "M1 VIO (3.3V from L+)",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 13
+    },
+    {
+      "id": "W28",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 26
+      },
+      "to": {
+        "board": "BB2",
+        "rail": "R+",
+        "row": 23
+      },
+      "color": "#22c55e",
+      "label": "M1 Logic GND",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 18
+    },
+    {
+      "id": "W30",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 33
+      },
+      "to": {
+        "board": "BB2",
+        "rail": "R-",
+        "row": 34
+      },
+      "color": "#22c55e",
+      "label": "M1 VM",
+      "spliced": false,
+      "motorLead": false,
+      "curve": -37
+    },
+    {
+      "id": "W31",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 43
+      },
+      "to": {
+        "board": "BB2",
+        "rail": "R-",
+        "row": 44
+      },
+      "color": "#a855f7",
+      "label": "M2 VIO (3.3V from L+)",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 24
+    },
+    {
+      "id": "W32",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 42
+      },
+      "to": {
+        "board": "BB2",
+        "rail": "R+",
+        "row": 42
+      },
+      "color": "#e5e7eb",
+      "label": "M2 Logic GND",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 18
+    },
+    {
+      "id": "W34",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 49
+      },
+      "to": {
+        "board": "BB2",
+        "rail": "R-",
+        "row": 52
+      },
+      "color": "#ef4444",
+      "label": "M2 VM",
+      "spliced": false,
+      "motorLead": false,
+      "curve": 18
+    },
+    {
+      "id": "W39",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 33
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M3",
+        "pin": 4,
+        "label": "M3 JST-4 (2A)",
+        "x": 178,
+        "y": 606
+      },
+      "color": "#eab308",
+      "label": "M3 1A -> JST-PH #1",
+      "spliced": false,
+      "motorLead": true,
+      "curve": -28
+    },
+    {
+      "id": "W40",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 32
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M3",
+        "pin": 6,
+        "label": "M3 JST-6 (2B)",
+        "x": 178,
+        "y": 638
+      },
+      "color": "#e5e7eb",
+      "label": "M3 1B -> JST-PH #3",
+      "spliced": false,
+      "motorLead": true,
+      "curve": -22
+    },
+    {
+      "id": "W41",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 34
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M3",
+        "pin": 3,
+        "label": "M3 JST-3 (1B)",
+        "x": 178,
+        "y": 590
+      },
+      "color": "#f97316",
+      "label": "M3 2A -> JST-PH #4",
+      "spliced": false,
+      "motorLead": true,
+      "curve": -18
+    },
+    {
+      "id": "W42",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 35
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M3",
+        "pin": 1,
+        "label": "M3 JST-1 (1A)",
+        "x": 178,
+        "y": 558
+      },
+      "color": "#ef4444",
+      "label": "M3 2B -> JST-PH #6",
+      "spliced": false,
+      "motorLead": true,
+      "curve": -14
+    },
+    {
+      "id": "W43",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 50
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M4",
+        "pin": 4,
+        "label": "M4 JST-4 (2A)",
+        "x": 129,
+        "y": 234
+      },
+      "color": "#3b82f6",
+      "label": "M4 1A -> JST-PH #1",
+      "spliced": false,
+      "motorLead": true,
+      "curve": -28
+    },
+    {
+      "id": "W44",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 49
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M4",
+        "pin": 6,
+        "label": "M4 JST-6 (2B)",
+        "x": 129,
+        "y": 266
+      },
+      "color": "#22c55e",
+      "label": "M4 1B -> JST-PH #3",
+      "spliced": false,
+      "motorLead": true,
+      "curve": -22
+    },
+    {
+      "id": "W45",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 51
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M4",
+        "pin": 3,
+        "label": "M4 JST-3 (1B)",
+        "x": 129,
+        "y": 218
+      },
+      "color": "#e5e7eb",
+      "label": "M4 2A -> JST-PH #4",
+      "spliced": false,
+      "motorLead": true,
+      "curve": -18
+    },
+    {
+      "id": "W46",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 52
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M4",
+        "pin": 1,
+        "label": "M4 JST-1 (1A)",
+        "x": 129,
+        "y": 186
+      },
+      "color": "#22c55e",
+      "label": "M4 2B -> JST-PH #6",
+      "spliced": false,
+      "motorLead": true,
+      "curve": -14
+    },
+    {
+      "id": "W47",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 31
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M1",
+        "pin": 1,
+        "label": "M1 JST-1 (1A)",
+        "x": 1284,
+        "y": 558
+      },
+      "color": "#e5e7eb",
+      "label": "M1 1A -> JST-PH #1",
+      "spliced": false,
+      "motorLead": true,
+      "curve": 18
+    },
+    {
+      "id": "W48",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 30
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M1",
+        "pin": 3,
+        "label": "M1 JST-3 (1B)",
+        "x": 1284,
+        "y": 590
+      },
+      "color": "#22c55e",
+      "label": "M1 1B -> JST-PH #3",
+      "spliced": false,
+      "motorLead": true,
+      "curve": 14
+    },
+    {
+      "id": "W49",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 29
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M1",
+        "pin": 4,
+        "label": "M1 JST-4 (2A)",
+        "x": 1284,
+        "y": 606
+      },
+      "color": "#a855f7",
+      "label": "M1 2A -> JST-PH #4",
+      "spliced": false,
+      "motorLead": true,
+      "curve": 10
+    },
+    {
+      "id": "W50",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 28
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M1",
+        "pin": 6,
+        "label": "M1 JST-6 (2B)",
+        "x": 1284,
+        "y": 638
+      },
+      "color": "#3b82f6",
+      "label": "M1 2B -> JST-PH #6",
+      "spliced": false,
+      "motorLead": true,
+      "curve": 6
+    },
+    {
+      "id": "W51",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 44
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M2",
+        "pin": 1,
+        "label": "M2 JST-1 (1A)",
+        "x": 1284,
+        "y": 273
+      },
+      "color": "#166534",
+      "label": "M2 1A -> JST-PH #1",
+      "spliced": false,
+      "motorLead": true,
+      "curve": 18
+    },
+    {
+      "id": "W52",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 46
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M2",
+        "pin": 3,
+        "label": "M2 JST-3 (1B)",
+        "x": 1284,
+        "y": 305
+      },
+      "color": "#166534",
+      "label": "M2 1B -> JST-PH #3",
+      "spliced": false,
+      "motorLead": true,
+      "curve": 14
+    },
+    {
+      "id": "W53",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 47
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M2",
+        "pin": 6,
+        "label": "M2 JST-6 (2B)",
+        "x": 1284,
+        "y": 353
+      },
+      "color": "#e5e7eb",
+      "label": "M2 2A -> JST-PH #4",
+      "spliced": false,
+      "motorLead": true,
+      "curve": 10
+    },
+    {
+      "id": "W54",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 45
+      },
+      "to": {
+        "board": "MOTOR",
+        "motor": "M2",
+        "pin": 4,
+        "label": "M2 JST-4 (2A)",
+        "x": 1284,
+        "y": 321
+      },
+      "color": "#e5e7eb",
+      "label": "M2 2B -> JST-PH #6",
+      "spliced": false,
+      "motorLead": true,
+      "curve": 6
+    },
+    {
+      "id": "Wmwzd1xbe",
+      "from": {
+        "board": "BB2",
+        "col": "h",
+        "row": 32
+      },
+      "to": {
+        "board": "BB2",
+        "rail": "L-",
+        "row": 30
+      },
+      "color": "#eab308",
+      "label": "BB2 I30 -> BB2 R- r36",
+      "motorLead": false,
+      "curve": -8
+    },
+    {
+      "id": "Wmwzdxagv",
+      "from": {
+        "board": "BB2",
+        "rail": "L-",
+        "row": 38
+      },
+      "to": {
+        "board": "BB2",
+        "col": "h",
+        "row": 48
+      },
+      "color": "#a855f7",
+      "label": "BB2 L+ r32 -> BB2 I48",
+      "motorLead": false,
+      "curve": 20
+    },
+    {
+      "id": "Wmwzem4t3",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 47
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "R+",
+        "row": 42
+      },
+      "color": "#ef4444",
+      "label": "BB1 I42 -> BB1 R+ r36",
+      "motorLead": false,
+      "curve": 20
+    },
+    {
+      "id": "Wmwzemvi4",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 48
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "R-",
+        "row": 50
+      },
+      "color": "#3b82f6",
+      "label": "BB1 I43 -> BB1 R- r42",
+      "motorLead": false,
+      "curve": 20
+    },
+    {
+      "id": "Wmwzeosy8",
+      "from": {
+        "board": "BB1",
+        "col": "j",
+        "row": 53
+      },
+      "to": {
+        "board": "BB1",
+        "rail": "L-",
+        "row": 41
+      },
+      "color": "#22c55e",
+      "label": "BB1 I48 -> BB1 L- r35",
+      "motorLead": false,
+      "curve": 20
+    },
+    {
+      "id": "Wmwzfiqr7",
+      "from": {
+        "board": "BB1",
+        "rail": "R-",
+        "row": 2
+      },
+      "to": {
+        "board": "PSU",
+        "rail": "GND",
+        "pin": 1,
+        "label": "PSU GND #1",
+        "x": 757,
+        "y": 1193
+      },
+      "color": "#e5e7eb",
+      "label": "BB1 R- r62 -> PSU GND #1",
+      "motorLead": false,
+      "curve": 20
+    },
+    {
+      "id": "Wmwzfr3kv",
+      "from": {
+        "board": "BB2",
+        "rail": "R-",
+        "row": 2
+      },
+      "to": {
+        "board": "PSU",
+        "rail": "GND",
+        "pin": 2,
+        "label": "PSU GND #2",
+        "x": 787,
+        "y": 1193
+      },
+      "color": "#e5e7eb",
+      "label": "BB2 R- r62 -> PSU GND #2",
+      "motorLead": false,
+      "curve": 20
+    },
+    {
+      "id": "Wmwzfwew6",
+      "from": {
+        "board": "BB1",
+        "rail": "R+",
+        "row": 60
+      },
+      "to": {
+        "board": "PSU_TOP",
+        "rail": "12V",
+        "pin": 1,
+        "label": "PSU Top +12V #1",
+        "x": 613,
+        "y": 46
+      },
+      "color": "#ef4444",
+      "label": "BB1 R+ r4 -> PSU Top +12V #1",
+      "motorLead": false,
+      "curve": 20
+    },
+    {
+      "id": "Wmwzfwluz",
+      "from": {
+        "board": "BB2",
+        "rail": "R+",
+        "row": 60
+      },
+      "to": {
+        "board": "PSU_TOP",
+        "rail": "12V",
+        "pin": 4,
+        "label": "PSU Top +12V #4",
+        "x": 709,
+        "y": 60
+      },
+      "color": "#ef4444",
+      "label": "BB2 R+ r4 -> PSU Top +12V #2",
+      "motorLead": false,
+      "curve": 20
+    }
+  ],
+  "_tmcFlipYMigrated": true,
+  "motors": [
+    {
+      "id": "M4",
+      "driverId": "A4",
+      "label": "M4 vasemmalla",
+      "sub": "NEMA 17 · RP2040",
+      "side": "left",
+      "x": -19,
+      "y": 158,
+      "w": 126,
+      "h": 136
+    },
+    {
+      "id": "M3",
+      "driverId": "A3",
+      "label": "M3 edessä",
+      "sub": "NEMA 17 · RP2040",
+      "side": "left",
+      "x": -42,
+      "y": 657,
+      "w": 126,
+      "h": 136
+    },
+    {
+      "id": "M2",
+      "driverId": "A2",
+      "label": "M2 takana",
+      "sub": "NEMA 17 · SAMD21",
+      "side": "right",
+      "x": 1357,
+      "y": 100,
+      "w": 126,
+      "h": 136
+    },
+    {
+      "id": "M1",
+      "driverId": "A1",
+      "label": "M1 oikea",
+      "sub": "NEMA 17 · SAMD21",
+      "side": "right",
+      "x": 1315,
+      "y": 584,
+      "w": 126,
+      "h": 136
+    }
+  ],
+  "_boardSwapMigrated": true,
+  "psu": {
+    "x": 585,
+    "y": 1175,
+    "w": 308,
+    "h": 102,
+    "label": "12V DC PSU",
+    "voltage": "12V",
+    "currentCap": "No Current Cap"
+  },
+  "psuTop": {
+    "x": 585,
+    "y": -22,
+    "w": 308,
+    "h": 102,
+    "label": "12V DC PSU (Top)",
+    "voltage": "12V",
+    "currentCap": "No Current Cap"
+  },
+  "_chipWidthMigrated": true
+}

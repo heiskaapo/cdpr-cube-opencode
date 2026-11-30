@@ -1,0 +1,45 @@
+{
+  "updatedAt": "2026-11-28T16:25:21.269Z",
+  "imuZero": {
+    "alpha": 90.2,
+    "beta": 13.5,
+    "gamma": 2.9
+  },
+  "motorMap": [
+    {
+      "motor": 1,
+      "label": "oikea",
+      "dPitch": 0,
+      "dRoll": -0.1,
+      "peakDeltaAccel": 0
+    },
+    {
+      "motor": 2,
+      "label": "takana",
+      "dPitch": 0,
+      "dRoll": 0,
+      "peakDeltaAccel": 0
+    },
+    {
+      "motor": 3,
+      "label": "edessä",
+      "dPitch": 0,
+      "dRoll": 0,
+      "peakDeltaAccel": 0.224
+    },
+    {
+      "motor": 4,
+      "label": "vasemmalla",
+      "dPitch": 0,
+      "dRoll": 0,
+      "peakDeltaAccel": 0.1
+    }
+  ],
+  "noise": {
+    "sampleCount": 45,
+    "betaStd": 0,
+    "gammaStd": 0,
+    "accelMagMean": 0,
+    "accelMagStd": 0
+  }
+}

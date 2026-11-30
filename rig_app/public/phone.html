@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>CDPR Rig-Phone Streamer</title>
+  <link rel="stylesheet" href="/phone.css">
+</head>
+<body>
+  <main class="phone-shell">
+    <header class="top-bar">
+      <div>
+        <span class="eyebrow">LAYER 1 · OPERATOR / RIG PHONE</span>
+        <h1>Camera + Gyro/Accel Streamer</h1>
+      </div>
+      <div id="connBadge" class="badge badge-off">Disconnected</div>
+    </header>
+
+    <section class="preview-card">
+      <video id="localVideo" autoplay playsinline muted></video>
+      <div class="preview-overlay">
+        <span id="modeBadge" class="pill">Idle</span>
+        <span id="rateBadge" class="pill">IMU 0 Hz</span>
+      </div>
+    </section>
+
+    <section class="controls-card">
+      <div class="row">
+        <label>
+          Camera
+          <select id="facingSelect">
+            <option value="environment">Rear (Environment)</option>
+            <option value="user">Front (Selfie)</option>
+          </select>
+        </label>
+        <label>
+          Transport
+          <select id="transportSelect">
+            <option value="relay" selected>Low-Latency WS Stream (Recommended)</option>
+            <option value="webrtc">WebRTC P2P (Single Dashboard)</option>
+            <option value="auto">Auto (WebRTC → WS)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="actions">
+        <button id="startBtn" class="btn btn-primary">Start Video + Gyro Stream</button>
+        <button id="flipBtn" class="btn btn-secondary" disabled>Flip Cam</button>
+        <button id="stopBtn" class="btn btn-danger" disabled>Stop</button>
+      </div>
+      <p id="statusText" class="status-text">
+        Tap <strong>Start Video + Gyro Stream</strong>. Requires HTTPS when accessed from outside localhost.
+      </p>
+    </section>
+
+    <section class="telemetry-card">
+      <div class="telem-grid">
+        <div class="telem-box">
+          <span class="label">Orientation (deg)</span>
+          <strong id="orientVal">α — · β — · γ —</strong>
+        </div>
+        <div class="telem-box">
+          <span class="label">Accel (m/s²)</span>
+          <strong id="accelVal">x — · y — · z —</strong>
+        </div>
+        <div class="telem-box">
+          <span class="label">Gyro Rate (°/s)</span>
+          <strong id="gyroVal">α — · β — · γ —</strong>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <canvas id="relayCanvas" hidden></canvas>
+  <script src="/phone.js"></script>
+</body>
+</html>

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>CDPR Tilt Camera Teleop</title>
+  <link rel="stylesheet" href="/teleop.css">
+</head>
+<body>
+  <!-- Full-screen live camera stream from rig phone (or bench-test background) -->
+  <div id="fpvStage" class="fpv-stage">
+    <video id="remoteVideo" autoplay playsinline muted hidden></video>
+    <img id="relayImg" alt="Live rig camera" hidden>
+    <div id="videoPlaceholder" class="fpv-placeholder">
+      No rig camera stream — ready for Bench Test (weight in cage) or open /phone on the rig phone.
+    </div>
+  </div>
+
+  <!-- Minimal Top HUD -->
+  <header class="teleop-bar">
+    <div class="pills">
+      <span id="boardsPill" class="pill pill-off">Boards: Off</span>
+      <span id="rigImuPill" class="pill pill-off">Mode: Bench</span>
+    </div>
+    <div class="bar-actions">
+      <select id="modeSelect" class="mode-select" title="Control mode">
+        <option value="auto" selected>Auto</option>
+        <option value="bench">Bench Test (Weight)</option>
+        <option value="closed_loop">Rig-Phone Sync</option>
+      </select>
+      <label class="speed-pill" title="Max motor RPM">
+        <span id="speedLabel">15 RPM</span>
+        <input id="speedRange" type="range" min="3" max="40" step="1" value="15">
+      </label>
+      <button id="stopBtn" class="btn btn-stop">STOP</button>
+    </div>
+  </header>
+
+  <!-- Simple Bottom Controls: Zero-Plane + Tilt-to-Aim Toggle -->
+  <footer class="bottom-dock">
+    <div id="aimReadout" class="aim-pill">Tap Start Tilt Aim, then tilt your phone (or drag screen)</div>
+    <div class="dock-buttons">
+      <button id="zeroPlaneBtn" class="btn btn-secondary">Zero-Plane</button>
+      <button id="tiltToggleBtn" class="btn btn-primary">Start Tilt Aim</button>
+    </div>
+  </footer>
+
+  <script src="/teleop.js"></script>
+</body>
+</html>

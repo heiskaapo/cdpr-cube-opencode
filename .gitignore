@@ -1,0 +1,14 @@
+# Local credentials and tunnel state
+.env
+.env.*
+!.env.example
+/rig_app/openrouter.json
+/rig_app/.tunnel_url
+
+# Runtime output and generated backups
+*.log
+/last_speed_test.json
+__pycache__/
+*.py[cod]
+*.FCBak
+node_modules/

@@ -1,0 +1,54 @@
+{
+  "frame": {
+    "widthMm": 500,
+    "depthMm": 500,
+    "heightMm": 450,
+    "inwardOffsetMm": 0
+  },
+  "spoolDrumMm": 20,
+  "maxLinearSpeedMmS": 25,
+  "maxMotorRpm": 40,
+  "homePosMm": {
+    "x": 0,
+    "y": 0,
+    "z": 220
+  },
+  "pulleys": [
+    {
+      "motor": 1,
+      "label": "oikea-takana",
+      "rail": "+X",
+      "x": 250,
+      "y": -250,
+      "z": 450,
+      "windSign": 1
+    },
+    {
+      "motor": 2,
+      "label": "oikea-edessä",
+      "rail": "+X",
+      "x": 250,
+      "y": 250,
+      "z": 450,
+      "windSign": 1
+    },
+    {
+      "motor": 3,
+      "label": "vasen-takana",
+      "rail": "-Y",
+      "x": -250,
+      "y": -250,
+      "z": 450,
+      "windSign": 1
+    },
+    {
+      "motor": 4,
+      "label": "vasen-edessä",
+      "rail": "-X",
+      "x": -250,
+      "y": 250,
+      "z": 450,
+      "windSign": 1
+    }
+  ]
+}

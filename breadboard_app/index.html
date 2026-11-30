@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CDPR Cube — Interactive Breadboard Designer &amp; Diagnostics</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <div class="brand-title">CDPR Cube — Breadboard Studio</div>
+      <div class="brand-sub">2&times; Seeed XIAO &middot; 4&times; TMC2208</div>
+    </div>
+
+    <div class="toolbar">
+      <div class="tool-group" role="group" aria-label="Preset">
+        <select id="presetSelect" title="Switch layout preset">
+          <option value="photo">Current Breadboard (photo + firmware)</option>
+          <option value="improved">Recommended Safe Breadboard</option>
+        </select>
+      </div>
+
+      <div class="tool-group" role="group" aria-label="Edit mode">
+        <button class="tool-btn active" data-mode="select" title="Select, drag modules &amp; wire ends, drag empty space to pan (V)">Select</button>
+        <button class="tool-btn" data-mode="wire" title="Click two holes to draw a jumper wire (W)">+ Wire</button>
+        <button class="tool-btn" data-mode="pan" title="Drag anywhere to pan the canvas (H or hold Space)">Pan</button>
+        <button class="tool-btn" data-mode="delete" title="Click a wire or added part to delete (D)">Delete</button>
+      </div>
+
+      <div class="tool-group colors" id="colorPalette" aria-label="Wire color"></div>
+
+      <div class="tool-group" role="group" aria-label="Add parts">
+        <button class="action-btn" id="addPsu12vBtn" title="Add an individual Dupont cable from PSU +12V">+ 12V Lead</button>
+        <button class="action-btn" id="addPsuGndBtn" title="Add an individual Dupont cable from PSU GND">+ GND Lead</button>
+        <button class="action-btn" id="addCapBulkBtn" title="Place a 100 uF electrolytic bulk capacitor">+ 100&mu;F</button>
+        <button class="action-btn" id="addCapCerBtn" title="Place a 100 nF ceramic decoupling capacitor">+ 100nF</button>
+        <button class="action-btn" id="addResBtn" title="Place a 10 kOhm pull-up resistor">+ 10k&Omega;</button>
+      </div>
+
+      <div class="tool-group" role="group" aria-label="Persistence">
+        <button class="action-btn" id="undoBtn" title="Undo (Ctrl+Z)">Undo</button>
+        <button class="action-btn" id="resetBtn" title="Reset to selected preset">Reset</button>
+        <button class="action-btn primary" id="saveDiskBtn" title="Save layout JSON to disk">Save</button>
+        <button class="action-btn" id="exportJsonBtn" title="Download breadboard JSON">Export</button>
+        <label class="action-btn file-btn" title="Load breadboard JSON">
+          Import
+          <input type="file" id="importJsonInput" accept=".json,application/json" hidden />
+        </label>
+      </div>
+
+      <div class="tool-group" role="group" aria-label="Workspace layout">
+        <button class="action-btn" id="toggleSidebarBtn" title="Collapse or expand side panel (Tab)">Hide Panel</button>
+        <button class="action-btn" id="fullscreenBtn" title="Toggle fullscreen workspace (F)">Fullscreen</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <section class="canvas-pane" id="canvasPane">
+      <div class="canvas-hud">
+        <div class="jump-bar" id="jumpBar" role="group" aria-label="Quick zoom focus">
+          <span class="hud-label">Focus:</span>
+          <button class="mini-btn jump-btn" data-focus="all" title="Fit both breadboards (0)">All</button>
+          <button class="mini-btn jump-btn" data-focus="BB1" title="Zoom to Left Breadboard (RP2040 · M3 + M4)">Left BB</button>
+          <button class="mini-btn jump-btn" data-focus="BB2" title="Zoom to Right Breadboard (SAMD21 · M1 + M2)">Right BB</button>
+          <button class="mini-btn jump-btn" data-focus="U2" title="Zoom to XIAO RP2040 (Left BB)">U2</button>
+          <button class="mini-btn jump-btn" data-focus="A3" title="Zoom to M3 edessä (Left BB down)">M3</button>
+          <button class="mini-btn jump-btn" data-focus="A4" title="Zoom to M4 vasemmalla (Left BB above)">M4</button>
+          <button class="mini-btn jump-btn" data-focus="U1" title="Zoom to XIAO SAMD21 (Right BB)">U1</button>
+          <button class="mini-btn jump-btn" data-focus="A1" title="Zoom to M1 oikea (Right BB down)">M1</button>
+          <button class="mini-btn jump-btn" data-focus="A2" title="Zoom to M2 takana (Right BB above)">M2</button>
+          <button class="mini-btn jump-btn" data-focus="PSU_TOP" title="Zoom to PSU 2 (Top 12V Power Supply)">PSU 2</button>
+          <button class="mini-btn jump-btn" data-focus="PSU" title="Zoom to PSU 1 (Bottom 12V Power Supply)">PSU 1</button>
+        </div>
+
+        <div class="zoom-controls">
+          <label class="toggle-chip">
+            <input type="checkbox" id="toggleRails" checked />
+            <span>3030</span>
+          </label>
+          <label class="toggle-chip" title="Simulate 830-point breadboards with split middle power rails">
+            <input type="checkbox" id="toggleSplitRails" />
+            <span>Split Rails</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="toggleLabels" checked />
+            <span>Labels</span>
+          </label>
+          <button class="mini-btn" id="zoomOutBtn" title="Zoom out (-)">&minus;</button>
+          <span id="zoomReadout" class="mono">100%</span>
+          <button class="mini-btn" id="zoomInBtn" title="Zoom in (+)">+</button>
+          <button class="mini-btn" id="zoomResetBtn" title="Fit all (0)">Fit</button>
+          <button class="mini-btn" id="canvasMaxBtn" title="Toggle fullscreen organizer area (F)">&#x26F6;</button>
+        </div>
+      </div>
+
+      <div class="svg-viewport" id="svgViewport">
+        <svg id="boardSvg" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <filter id="shadow" x="-10%" y="-10%" width="125%" height="125%">
+              <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000" flood-opacity="0.35" />
+            </filter>
+            <filter id="wireShadow" x="-10%" y="-10%" width="130%" height="130%">
+              <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#000" flood-opacity="0.45" />
+            </filter>
+            <pattern id="alumPattern" width="40" height="40" patternUnits="userSpaceOnUse">
+              <rect width="40" height="40" fill="#232832" />
+              <path d="M0 0 H40 M0 20 H40" stroke="#2c3340" stroke-width="1" />
+            </pattern>
+            <pattern id="bgGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1b2331" stroke-width="1" />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#bgGrid)" pointer-events="none" />
+          <g id="cameraGroup">
+            <g id="layerFrame"></g>
+            <g id="layerBoards"></g>
+            <g id="layerHighlights"></g>
+            <g id="layerModules"></g>
+            <g id="layerWires"></g>
+            <g id="layerHandles"></g>
+            <g id="layerAnnotations"></g>
+            <g id="layerTempWire"></g>
+          </g>
+        </svg>
+
+        <div class="floating-status" id="statusHint">
+          Scroll to zoom toward cursor &middot; Drag empty space (or Space+drag) to pan &middot; Double-click any module to zoom in
+        </div>
+
+        <div class="floating-quickbar hidden" id="quickWireBar"></div>
+        <div class="cursor-tooltip hidden" id="cursorTooltip"></div>
+      </div>
+    </section>
+
+    <div class="splitter" id="sidebarSplitter" title="Drag to resize panel"></div>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="inspector">Inspector</button>
+        <button class="tab-btn" data-tab="diagnostics">
+          Issues <span class="badge" id="issueCountBadge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="netlist">Netlist</button>
+      </div>
+
+      <div class="tab-panel active" id="tab-inspector">
+        <div id="inspectorContent" class="panel-scroll"></div>
+      </div>
+
+      <div class="tab-panel" id="tab-diagnostics">
+        <div id="diagnosticsContent" class="panel-scroll"></div>
+      </div>
+
+      <div class="tab-panel" id="tab-netlist">
+        <div id="netlistContent" class="panel-scroll"></div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>
