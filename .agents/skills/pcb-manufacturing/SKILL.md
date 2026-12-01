@@ -1,90 +1,45 @@
 ---
 name: pcb-manufacturing
 description: >-
-  End-to-end PCB manufacturing workflow for Aalto FabLab using KiCad,
-  EasyTrace5000 (EasyCAM5000), and the xTool F2 Ultra UV laser on FR2
-  copper-clad boards. Use when the user asks how to manufacture, engrave,
-  laser-cut, or fabricate a PCB at FabLab, export KiCad Gerbers/drills for UV
-  laser engraving, convert Gerbers to SVG in EasyTrace5000, configure xTool
-  Studio presets (FR2 Traces/Cut/Silkscreen), or troubleshoot the xTool F2 Ultra
-  UV setup (E-stop, VPN, focus, placement, air filter).
+  End-to-end PCB manufacturing and soldering workflow for Aalto FabLab covering
+  xTool F2 Ultra UV laser engraving (KiCad → EasyTrace5000 → xTool Studio on
+  FR2), xTool F2 Ultra 60W MOPA PCB engraving, CNC PCB milling on Roland SRM-20,
+  Roland MDX-40, and Bungard CCD / CCD2 (with CopperCAM and RoutePro3000), and
+  Aalto FabLab soldering stations. Use when the user asks how to manufacture,
+  engrave, mill, laser-cut, fabricate, or solder a PCB at Aalto FabLab, export
+  KiCad Gerbers/drills, configure EasyTrace5000/CopperCAM/xTool Studio, or
+  troubleshoot any FabLab PCB machine.
 ---
 
-# PCB Manufacturing (xTool F2 Ultra UV — Aalto FabLab)
+# PCB Manufacturing & Soldering (Aalto FabLab)
 
-Guided runbook for fabricating FR2 PCBs from KiCad designs on the Aalto FabLab **xTool F2 Ultra UV** laser. Detailed reference, troubleshooting, and exact UI labels are in [xtool-f2-ultra-uv-guide.md](./references/xtool-f2-ultra-uv-guide.md).
+Guided runbook for fabricating and soldering PCBs at Aalto FabLab across UV/MOPA laser engravers and CNC PCB mills. Read the relevant machine reference file before giving detailed machine-specific parameters.
 
-## Safety Rules (Always Enforce)
+## Machine & Reference Index
 
-Include these warnings whenever guiding a live laser run:
+| Method / Machine | Reference | Toolchain |
+|---|---|---|
+| **xTool F2 Ultra UV Laser** *(fastest / default)* | [xtool-f2-ultra-uv-guide.md](./references/xtool-f2-ultra-uv-guide.md) | KiCad → EasyTrace5000 → xTool Studio (`FR2 Traces`, `FR2 Cut`, `FR2 Silkscreen`) |
+| **xTool F2 Ultra 60W MOPA Laser** | [xtool-f2-ultra-mopa-pcb.md](./references/xtool-f2-ultra-mopa-pcb.md) | Source bitmaps/vectors → xTool Studio (scoring + engraving settings) |
+| **Roland SRM-20 & MDX-40 CNC Mills** | [roland-srm20-mdx40-pcb.md](./references/roland-srm20-mdx40-pcb.md) | Gerbers → CopperCAM → VPanel (XY/Z zeroing, bit swaps) |
+| **Bungard CCD & CCD2 PCB Mills** | [bungard-ccd-pcb.md](./references/bungard-ccd-pcb.md) | Gerbers → CopperCAM → RoutePro3000 |
+| **Soldering at Aalto FabLab** | [soldering-fablab.md](./references/soldering-fablab.md) | Permanent workbenches, ad-hoc classroom, special soldering gear & consumables |
 
-- **Laser hazard:** Keep the enclosure properly closed before and during processing. Never open it while running.
-- **Supervision:** Never leave the machine unattended while processing. Press the **Emergency Stop** only in an actual emergency (never as a power switch).
-- **Pre-run interlocks:** Air filter must be running (speed ~20) and the machine **safety key** must be inserted (ask FabLab staff if missing).
-- **Optics protection:** After measuring focus in the center, always move the FR2 board slightly **off-center toward the exhaust** before engraving/cutting so the reflective copper does not bounce the UV beam back into the optics.
+## Mandatory Safety Rules (All PCB Machines)
 
-## End-to-End Workflow
+- **FR2 ONLY — NEVER mill FR3 or FR4:** Fiberglass (FR4/FR3) dust is hazardous. Use **only FR2** copper-clad stock on FabLab PCB mills and lasers (note: in Bungard CopperCAM settings you may select the FR4 profile in software, but **never physically mill FR4—load FR2 only**).
+- **Laser safety (xTool F2 Ultra UV / MOPA):** Keep the enclosure fully closed during processing, never leave the machine unattended, ensure the **air filter** is running (speed ~20) and the **safety key** is inserted, and use the Emergency Stop only in emergencies (never as a power switch).
+- **UV optics protection:** After auto-measuring focus in the center on the xTool F2 Ultra UV, always move the FR2 board slightly **off-center toward the exhaust** before engraving/cutting so reflective copper does not damage the optics.
+- **Special soldering equipment:** Ask Aalto FabLab staff to be present when using special soldering equipment (reflow/hot-air/specialized stations).
 
-### 1. Export Gerbers & Drills from KiCad
+## Primary Workflow: xTool F2 Ultra UV PCB Engraving
 
-In KiCad PCB Editor (**File → Plot**):
+1. **KiCad Export (`File → Plot`):** Format `Gerber`, Include Layers `F.Cu` and `Edge.Cuts` (plus optional `F.Silkscreen`), leave **Plot on All Layers** unchecked → **Plot**; if holes exist, **Generate Drill Files → Generate**.
+2. **EasyTrace5000 (`https://cam.eltryus.design/` or local `EasyCAM5000`):** **Start with Laser → Select UV**. Map `F.Cu` → Isolation Routing, `Edge.Cuts` → Board Cutout, `.drl` → Drilling, optional `F.Silkscreen` → Copper Clearing → **Process Files**. Under **Machine Settings**, set **SVG Grouping = Colour** (and unique Clearing colour if using silkscreen). Generate paths for each operation → **Export Manager** → check **Export as single file** → **Export Files** (`.svg`).
+3. **xTool Studio Prep:** Power on with silver button (if E-stop red LED is lit: twist E-stop clockwise → press reset on top of black bar until green LED lights → press silver button). **Disconnect Aalto VPN** in the Cisco tray client so xTool Studio shows **Ready**. Turn **Auto mode** OFF, set **Process on flat surface**, Material = **FR2**. Place FR2 in center under blue dot → close enclosure → **Auto-measure**. Reposition board slightly **off-center toward exhaust** → close enclosure → **Refresh background**.
+4. **Assign Presets & Run:** Import `.svg`, position away from dead center, open **Layer and object list**, assign Traces → Engrave `FR2 Traces`, Cutout/Holes → Cut `FR2 Cut`, optional Silkscreen → Engrave `FR2 Silkscreen Dark` / `FR2 Silkscreen Light`. Review overview → **Process → Start** → turn on air filter (speed ~20) → verify safety key + closed enclosure → press the **orange xTool button** and stay by the machine until finished. Clean debris between the black fins and power off via the silver button.
 
-- **Plot format:** `Gerber`
-- **Include Layers:** `F.Cu` and `Edge.Cuts` (plus `F.Silkscreen` if engraving silkscreen)
-- **Plot on All Layers:** leave **everything unchecked**
-- Click **Plot** to export Gerbers.
-- If the board has holes: click **Generate Drill Files** → **Generate**.
+## Alternative PCB Milling Workflows (Summary)
 
-> If automating from a `.kicad_pcb` in the repo with `kicad-cli` installed, you can export `F.Cu,Edge.Cuts` (and optionally `F.Silkscreen`) via `kicad-cli pcb export gerbers` and drills via `kicad-cli pcb export drill`, then verify the output directory contains the `.gbr` and `.drl` files before handing them to EasyTrace5000.
-
-### 2. Generate Colour-Grouped SVG in EasyTrace5000
-
-1. Open [https://cam.eltryus.design/](https://cam.eltryus.design/) and launch **EasyTrace5000** (or run locally from `https://github.com/RicardoJCMarques/EasyCAM5000` with `python3 -m http.server`).
-2. Click **Start with Laser** → **Select UV**.
-3. Assign KiCad files to operations and click **Process Files**:
-   - `F.Cu` Gerber → **Isolation Routing**
-   - `Edge.Cuts` Gerber → **Board Cutout**
-   - Drill file (`.drl`) → **Drilling**
-   - `F.Silkscreen` Gerber (optional) → **Copper Clearing**
-4. Under **Machine Settings** (right panel): set **SVG Grouping** to **Colour**. If engraving silkscreen, set **Clearing** under **Layer Colours** to a unique colour.
-5. Generate laser paths for each operation:
-   - **Isolation Routing:** set an appropriate **Isolation Width** for the board → **Generate Laser Paths**
-   - **Drilling** (if applicable): **Generate Drill Marks**
-   - **Board Cutout:** **Generate Laser Cut Path**
-   - **Copper Clearing** (optional silkscreen): **Generate Laser Paths**
-6. Open **Export Manager**, name the output, check **Export as single file**, and click **Export Files** to save the `.svg`.
-
-### 3. Prepare the xTool F2 Ultra UV & xTool Studio
-
-1. **Power on** with the silver power button (light ring illuminates). If it will not turn on and the red LED is lit, release the E-stop by twisting clockwise, press the **reset** button at the top of the black bar until the green LED lights up, then press the silver power button.
-2. Open **xTool Studio** on the FabLab PC and create a new project.
-3. **Disconnect Aalto VPN** (Cisco VPN client in the taskbar tray → **Disconnect**). Confirm xTool Studio shows **Ready** (if not, re-check VPN or use **Connect device → Connect**).
-4. Turn **Auto mode** off and set mode to **Process on flat surface**.
-5. Select material: click **Unknown Material** → choose **FR2** → **Apply**.
-6. **Focus:** place the FR2 board in the center so the blue laser dot lands on it, close the enclosure, and click **Auto-measure**.
-7. **Reposition off-center:** open the enclosure, move the FR2 board slightly off-center toward the exhaust (avoid dead center to prevent optics reflection damage; avoid too far back so cuts go through), close the enclosure, and click **Refresh background**.
-
-### 4. Configure Layers & Run the Job
-
-1. Click **Import** and load the `.svg` from EasyTrace5000; position it on the board in the camera view (away from dead center).
-2. Open **Layer and object list** (bottom-left) and assign presets by colour layer:
-   - Traces → **Engrave** → `FR2 Traces`
-   - Board cutout & drill holes → **Cut** → `FR2 Cut`
-   - Silkscreen (optional) → **Engrave** → `FR2 Silkscreen Dark` or `FR2 Silkscreen Light` (can also be overridden per individual object/text)
-3. Deselect all objects (`◀️` or click empty canvas) to verify the layer settings overview.
-4. Click **Process** → optionally **Preview Processing Path** → click **Start** to send the job to the machine.
-5. **Turn on the air filter** via remote (`+` to check; if `--` appears press Power; if `AU` appears press `+` again; set speed to ~`20`).
-6. Confirm the **4-point pre-run checklist**: air filter running, enclosure fully closed, safety key present, operator staying at the machine.
-7. Press the **orange xTool button** on the controller to start engraving/cutting and stay by the machine until it beeps and xTool Studio reports finished.
-
-### 5. Post-Run Cleanup & Shutdown
-
-- Remove the board and wipe it clean.
-- Clear debris/bits left between the black bed fins.
-- Power off using the **silver power button** (never the E-stop).
-
-## How to Assist the User
-
-- **Design-to-fab check:** When the user has a KiCad project in the workspace, check layer readiness (`F.Cu`, `Edge.Cuts`, optional `F.Silkscreen`, drill holes) and offer exact export steps or `kicad-cli` export if available.
-- **Step-by-step guidance:** Walk through one stage at a time (KiCad → EasyTrace5000 → xTool Studio → Run) if the user is at the machine, always surfacing the off-center placement and air-filter/enclosure safety checks before they press Start.
-- **Troubleshooting:** Consult [references/xtool-f2-ultra-uv-guide.md](./references/xtool-f2-ultra-uv-guide.md) for E-stop recovery, VPN connection issues, incomplete cuts, and air filter remote states.
+- **Roland SRM-20 / MDX-40:** Generate toolpaths in **CopperCAM**, secure FR2 flat on the bed, install milling bit, set XY and Z origins (when swapping bits between traces and outline/drills, **reset Z-origin only—never reset XY-origin**). See [roland-srm20-mdx40-pcb.md](./references/roland-srm20-mdx40-pcb.md).
+- **Bungard CCD / CCD2:** Generate toolpaths in **CopperCAM**, remove the spindle safety pin before installing bits, load FR2 stock, and run via **RoutePro3000**. See [bungard-ccd-pcb.md](./references/bungard-ccd-pcb.md).
