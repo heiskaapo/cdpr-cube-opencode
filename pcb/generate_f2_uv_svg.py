@@ -240,6 +240,7 @@ def main() -> None:
 
     # 2b. Footprint THT pads (copper on B.Cu / *.Cu) and NPTH mounting holes
     pad_count = 0
+    npth_holes: list[tuple[float, float, float]] = []
     for fp in child_nodes(tree, "footprint"):
         at_n = child_node(fp, "at")
         assert at_n
@@ -256,6 +257,7 @@ def main() -> None:
             ply = child_node(pad, "layers")
             pnet = child_node(pad, "net")
             prr = child_node(pad, "roundrect_rratio")
+            pdrl = child_node(pad, "drill")
             assert pat and psz and ply
             lx, ly = float(pat[1]), float(pat[2])
             pa = float(pat[3]) if len(pat) > 3 else 0.0
@@ -266,7 +268,10 @@ def main() -> None:
 
             layers = ply[1:]
             has_bcu = ("B.Cu" in layers) or ("*.Cu" in layers)
-            if pad_type == "thru_hole" and has_bcu:
+            if pad_type == "np_thru_hole":
+                dia = float(pdrl[1]) if pdrl and len(pdrl) > 1 else float(psz[1])
+                npth_holes.append((wx, wy, dia))
+            elif pad_type == "thru_hole" and has_bcu:
                 sx, sy = float(psz[1]), float(psz[2])
                 rratio = float(prr[1]) if prr else 0.2
                 net_name = str(pnet[1]) if pnet else f"__UNCONNECTED_{pad_count}"
@@ -312,13 +317,47 @@ def main() -> None:
             assert dist > 0.30, f"Copper clearance violation between {n1} and {n2}: {dist:.4f} mm"
             min_gap = min(min_gap, dist)
 
-    # 5. Build copper union & isolation ablation region (board interior minus all B.Cu copper)
+    # 5. Build copper union & isolation ablation region (board interior minus all B.Cu copper),
+    #    then strip the outer edge margin and NPTH corner mounting holes so FR2 Cut cuts them
+    #    straight through without wasting UV laser engraving time on board edges or waste slugs.
     copper_union = unary_union(list(net_unions.values())).buffer(0)
-    isolation_region = board_poly.difference(copper_union).buffer(0)
+    raw_isolation = board_poly.difference(copper_union).buffer(0)
+    raw_polys = list(raw_isolation.geoms) if isinstance(raw_isolation, MultiPolygon) else [raw_isolation]
+    kept_iso = []
+    skipped_border = 0
+    skipped_npth = 0
+    for poly in raw_polys:
+        if poly.is_empty or poly.area < 1e-6:
+            continue
+        # Skip the outer perimeter margin (GND pour runs cleanly to the FR2 Cut edge)
+        if poly.distance(board_poly.boundary) < 0.05:
+            skipped_border += 1
+            continue
+        # Skip NPTH corner mounting-hole clearance disks (FR2 Cut cuts straight through)
+        c_pt = poly.centroid
+        if any(math.hypot(c_pt.x - hx, c_pt.y - hy) < (dia / 2.0 + 0.6) and poly.area < math.pi * (dia / 2.0 + 0.6) ** 2 for hx, hy, dia in npth_holes):
+            skipped_npth += 1
+            continue
+        kept_iso.append(poly)
+    isolation_region = unary_union(kept_iso).buffer(0)
+    effective_copper = board_poly.difference(isolation_region).buffer(0)
 
-    # Sanity: isolation region must not clip any net's copper
+    # Sanity: isolation region must not clip any net's copper, and effective copper must preserve
+    # every single non-GND net as an isolated island with zero shorts to GND or other nets!
     overlap_area = isolation_region.intersection(copper_union).area
     assert overlap_area < 1e-4, f"Isolation overlaps copper by {overlap_area:.4f} mm^2"
+    eff_islands = list(effective_copper.geoms) if isinstance(effective_copper, MultiPolygon) else [effective_copper]
+    for n1 in net_names:
+        g1 = net_unions[n1]
+        if n1 == "/GND":
+            continue
+        # Every non-GND net must only touch its own island(s) and never bridge to GND or another net
+        matching = [isl for isl in eff_islands if isl.intersects(g1)]
+        assert matching, f"Net {n1} missing from effective copper!"
+        for isl in matching:
+            for n2 in net_names:
+                if n2 != n1:
+                    assert not isl.intersects(net_unions[n2]), f"SHORT after border/hole strip: {n1} bridged to {n2}!"
 
     # 6. Write exact xTool Studio colour-grouped SVG (pre-mirrored horizontally!)
     svg_w = BOARD_W + 2 * PADDING
@@ -361,11 +400,9 @@ def main() -> None:
     def to_px(coords):
         return [(((BOARD_W - x) + PADDING) * scale, (y + PADDING) * scale) for x, y in coords]
 
-    # Draw copper substrate (gold-amber) for the board interior, then red isolation, then kept copper back on top
-    draw.polygon(to_px(outline_pts), fill=(216, 138, 61))
-    # Draw isolation region in red by painting red over board and then re-painting copper in gold!
+    # Draw copper substrate (gold-amber) for effective kept copper, red ONLY where isolation_region engraves!
     draw.polygon(to_px(outline_pts), fill=(254, 0, 2))
-    cu_polys = list(copper_union.geoms) if isinstance(copper_union, MultiPolygon) else [copper_union]
+    cu_polys = list(effective_copper.geoms) if isinstance(effective_copper, MultiPolygon) else [effective_copper]
     for poly in cu_polys:
         draw.polygon(to_px(poly.exterior.coords), fill=(216, 138, 61))
         for hole in poly.interiors:
@@ -387,10 +424,11 @@ def main() -> None:
 
     print(
         f"SUCCESS: wrote {SVG_OUT} ({SVG_OUT.stat().st_size} bytes)\n"
-        f"  Parsed: {track_count} B.Cu tracks, {pad_count} THT pads, {zone_poly_count} B.Cu zone polygons, {len(drills)} drills\n"
+        f"  Parsed: {track_count} B.Cu tracks, {pad_count} THT pads, {zone_poly_count} B.Cu zone polygons, {len(drills)} drills ({len(npth_holes)} NPTH)\n"
+        f"  Stripped border polygons: {skipped_border} | Stripped NPTH hole etch disks: {skipped_npth}\n"
         f"  Drill alignment max error: {max_drill_err:.5f} mm\n"
-        f"  Minimum net-to-net copper clearance: {min_gap:.4f} mm (0 shorts)\n"
-        f"  Copper kept: {copper_union.area:.1f} mm^2 | Isolation engraved (#FE0002): {isolation_region.area:.1f} mm^2\n"
+        f"  Minimum net-to-net copper clearance: {min_gap:.4f} mm (0 shorts verified on effective copper)\n"
+        f"  Copper kept: {effective_copper.area:.1f} mm^2 | Isolation engraved (#FE0002): {isolation_region.area:.1f} mm^2\n"
         f"  Preview saved to: {preview_path}"
     )
 

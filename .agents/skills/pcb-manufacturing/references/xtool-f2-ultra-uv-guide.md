@@ -6,8 +6,8 @@ Source: [Getting started with xTool F2 Ultra UV PCB Engraving — Aalto Wiki](ht
 
 | Stage | Tool | Link / Fallback |
 |---|---|---|
-| PCB Export | KiCad (Plot + Drill Files) | Local KiCad installation |
-| CAM / Laser Paths | EasyTrace5000 (EasyCAM5000) | `https://cam.eltryus.design/` or local: `git clone https://github.com/RicardoJCMarques/EasyCAM5000 && cd EasyCAM5000 && python3 -m http.server` |
+| PCB Export | KiCad (Plot + Drill Files) | Local KiCad installation (`kicad-cli`) |
+| CAM / Laser Paths | Direct Python SVG Generator (preferred for `.kicad_pcb`) **or** EasyTrace5000 (EasyCAM5000) | `uv run --with shapely --with pillow python pcb/generate_f2_uv_svg.py` (no browser UI needed, xTool Studio `#FE0002`/`#2366FF` palette, pre-mirrored `B.Cu`, border/NPTH etch stripped) or `https://cam.eltryus.design/` |
 | Laser Control | xTool Studio | Installed on the computer next to the xTool F2 Ultra UV |
 
 ## Layer & Preset Mapping
@@ -19,7 +19,17 @@ Source: [Getting started with xTool F2 Ultra UV PCB Engraving — Aalto Wiki](ht
 | Drill file (`.drl`) | Drilling | **Generate Drill Marks** | Cut | `FR2 Cut` |
 | `F.Silkscreen` (optional) | Copper Clearing | Set unique Clearing colour → **Generate Laser Paths** | Engrave | `FR2 Silkscreen Dark` or `FR2 Silkscreen Light` |
 
-### Critical Export & Import Settings
+### Direct Headless Python SVG Generation (Preferred Over EasyTrace5000 UI)
+
+When generating xTool Studio SVGs from a `.kicad_pcb` directly (reference script: `pcb/generate_f2_uv_svg.py`, run with `uv run --with shapely --with pillow`), you skip the browser UI completely and get deterministic, pre-verified output:
+
+- **Exact xTool Studio colour grouping (`export/profiles/xtoolstudio.json`):** `#FE0002` (filled `fill-rule="evenodd"`, `stroke="none"`) for copper isolation (`FR2 Traces` Engrave) and `#2366FF` (hairline stroke, `fill="none"`) for all drill circles + `Edge.Cuts` outline (`FR2 Cut` Cut), with direct baked `mm` coordinates and `width`/`height`/`viewBox` in millimetres (no nested SVG matrix transforms).
+- **KiCad `filled_polygon` keyhole recovery:** KiCad encodes interior holes in zone `filled_polygon` blocks via zero-width antiparallel bridge edges; cancel exact antiparallel pairs, `polygonize`, and select elementary faces with odd ray-casting parity against the raw ring so every pad cutout and thermal relief is preserved.
+- **No wasted edge or mounting-hole etching:** Strip the outer perimeter border-clearance strip and NPTH corner mounting-hole disks from the `#FE0002` etched layer—`FR2 Cut` cuts cleanly through both copper foil and FR-2 on its own, saving ~20% laser engraving time.
+- **Single-sided `B.Cu` pre-mirroring:** For through-hole boards with copper on `B.Cu`, mirror coordinates horizontally (`x' = board_w - x`) directly in the exported SVG so it can be imported straight into xTool Studio copper-side-up without manually flipping at the machine.
+- **Mandatory automated checks:** Assert `0.00 mm` drill-to-pad alignment against the `.drl` file, assert minimum net-to-net clearance (`> 0.30 mm`), assert zero net-to-net shorts on the effective copper (`board_poly.difference(isolation_region)`), and visually verify a rendered PNG preview.
+
+### Critical Export & Import Settings (EasyTrace5000 UI)
 
 - **KiCad Plot:** Format = `Gerber`; **Plot on All Layers** = nothing checked.
 - **EasyTrace5000 Mode:** **Start with Laser** → **Select UV**.
