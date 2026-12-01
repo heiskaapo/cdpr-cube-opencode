@@ -10,7 +10,7 @@ This guide explains how to build the **Rev 2.0 (2026-11-28)** single-sided, all-
 
 | Parameter | Specification |
 |---|---|
-| **Board Size** | `120.0 × 92.0 mm` with `2.5 mm` corner chamfers (fits fablab `127 × 101 mm` 1-sided FR1 blank) |
+| **Board Size** | `120.0 × 92.0 mm` with `2.5 mm` corner chamfers (fits FabLab FR2 / `127 × 101 mm` 1-sided blank for xTool F2 Ultra UV) |
 | **Copper Layers** | **Single-sided (`B.Cu` only)** — `0` vias, `0` `F.Cu` tracks/zones, `0` SMD parts |
 | **Mounting Holes** | 4× M3 (`3.2 mm` NPTH) at `110 × 82 mm` pitch (`5 mm` from edges) |
 | **Microcontrollers** | 2× Seeed XIAO RP2040 (`U1` Board 1 `COM11` for M1/M2; `U2` Board 2 `COM7` for M3/M4; drop-in SAMD21 compatible) |
@@ -191,11 +191,46 @@ Select **`B.Cu`** as the active layer and route in this exact order (45° bends 
 
 ---
 
-## 7. Step 6 — Manufacturing & Assembly
+## 7. Step 6 — Manufacturing (Aalto FabLab xTool F2 Ultra UV) & Assembly
 
-- **CNC Milling (Fablab 127 × 101 mm 1-sided FR1 blank):** Export **File → Fabrication Outputs → Gerbers** (`B.Cu` and `Edge.Cuts`) + **Generate Drill Files** (Excellon, mm, NPTH + PTH). Load into FlatCAM/CopperCAM for bottom isolation milling (`0.4 mm` min gap), `0.8 / 0.9 / 1.0 / 1.3 / 3.2 mm` drills, and outer cutout.
-- **PCB Fab House (JLCPCB / PCBWay):** Export `F.Cu` (empty), `B.Cu`, `F.Mask`, `B.Mask`, `F.Silkscreen`, `B.Silkscreen`, `Edge.Cuts`, plus Excellon drill files, and zip them.
-- **Soldering & Safety Checklist:**
-  1. Solder low-profile parts first: `JP1`–`JP7` (22 AWG wire jumpers) → `R1`–`R4` → `C5`–`C10` → 2.54 mm female sockets for `U1`/`U2` and `A1`–`A4` → `J1`–`J4` → `C1`–`C4` (check polarity!) → `J5`.
-  2. Insert `U1`/`U2` with **USB-C facing the bottom edge** and `A1`–`A4` with **VMOT/GND_M facing the top edge** (trimpot toward bottom-right).
-  3. **Power safety:** Connect only **one** 12 V PSU to `J5` (`Pin 1 = +12V`, `Pin 2 = GND`). Never tie two independent 12 V PSU `+` rails together at `J5`.
+Follow the Aalto FabLab **xTool F2 Ultra UV** laser workflow on **FR2** copper-clad boards (see `.agents/skills/pcb-manufacturing/SKILL.md`):
+
+### A. Export Gerbers & Drills from KiCad
+1. In the PCB Editor, open **File → Plot…**:
+   - **Plot format:** `Gerber`
+   - **Include Layers:** `B.Cu` and `Edge.Cuts` *(this single-sided THT design places all copper on `B.Cu` so components mount on the top and solder on the bottom; if engraving optional silkscreen on the copper side, include `B.Silkscreen`)*
+   - **Plot on All Layers:** leave **everything unchecked**
+   - Click **Plot**.
+2. Click **Generate Drill Files…** → **Generate** to create the `.drl` drill file.
+
+### B. Convert Gerbers to Colour-Grouped SVG in EasyTrace5000
+1. Open [https://cam.eltryus.design/](https://cam.eltryus.design/) (EasyTrace5000 / EasyCAM5000) → **Start with Laser** → **Select UV**.
+2. Assign the exported KiCad files and click **Process Files**:
+   - `B.Cu` Gerber → **Isolation Routing**
+   - `Edge.Cuts` Gerber → **Board Cutout**
+   - `.drl` file → **Drilling**
+   - Optional silkscreen Gerber → **Copper Clearing**
+3. Under **Machine Settings**, set **SVG Grouping** to **Colour** (and assign a unique colour to **Clearing** if used).
+4. Generate paths for each operation: set **Isolation Width** (e.g., `0.4 mm` clearance-safe width) → **Generate Laser Paths**, **Generate Drill Marks**, and **Generate Laser Cut Path**.
+5. Open **Export Manager**, check **Export as single file**, and click **Export Files** to save the `.svg`.
+
+### C. Engrave & Cut on the xTool F2 Ultra UV (xTool Studio)
+1. **Power on** with the silver power button (if the red LED is on, twist the E-stop clockwise, press the reset button at the top of the black bar until the green LED lights up, then press the silver power button).
+2. Open **xTool Studio**, create a new project, and **disconnect Aalto VPN** (Cisco VPN client in the taskbar tray → **Disconnect**) until xTool Studio shows **Ready**.
+3. Turn **Auto mode** OFF, set mode to **Process on flat surface**, and select Material → **FR2** → **Apply**.
+4. **Focus & off-center placement (optics protection):** Place the FR2 board in the center so the blue laser dot lands on it, close the enclosure, and click **Auto-measure**. Open the enclosure, move the FR2 board **slightly off-center toward the exhaust** (never lase reflective copper at dead center, and not too far back so cuts go through), close the enclosure, and click **Refresh background**.
+5. Click **Import** to load the `.svg`, **mirror it horizontally** (required because `B.Cu` is viewed through the board from the top in KiCad and engraved copper-side-up on the laser bed), and position it on the board away from dead center.
+6. In **Layer and object list**, assign presets by colour:
+   - Traces → **Engrave** → `FR2 Traces`
+   - Board cutout & drill holes → **Cut** → `FR2 Cut`
+   - Silkscreen (optional) → **Engrave** → `FR2 Silkscreen Dark` or `FR2 Silkscreen Light`
+7. **Safety & Run:** Turn on the **air filter** via remote (speed ~`20`; press Power if `--`, press `+` again if `AU`), verify all four interlocks (**air filter running**, **enclosure fully closed**, **safety key inserted**, **operator stays at machine — never leave unattended**), click **Process → Start**, and press the **orange xTool button**.
+8. **Cleanup & shutdown:** Wipe the board clean, clear debris from between the black bed fins, and power off using the **silver power button** (never the E-stop).
+
+### D. External PCB Fab House (Optional Alternative)
+- Export `F.Cu` (empty), `B.Cu`, `F.Mask`, `B.Mask`, `F.Silkscreen`, `B.Silkscreen`, `Edge.Cuts`, plus Excellon drill files, and zip them for JLCPCB / PCBWay.
+
+### E. Soldering & Power-Up Safety Checklist
+1. Solder low-profile parts first: `JP1`–`JP7` (22 AWG wire jumpers) → `R1`–`R4` → `C5`–`C10` → 2.54 mm female sockets for `U1`/`U2` and `A1`–`A4` → `J1`–`J4` → `C1`–`C4` (check polarity!) → `J5`.
+2. Insert `U1`/`U2` with **USB-C facing the bottom edge** and `A1`–`A4` with **VMOT/GND_M facing the top edge** (trimpot toward bottom-right).
+3. **Power safety:** Connect only **one** 12 V PSU to `J5` (`Pin 1 = +12V`, `Pin 2 = GND`). Never tie two independent 12 V PSU `+` rails together at `J5`.
