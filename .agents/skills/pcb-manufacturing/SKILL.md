@@ -1,19 +1,35 @@
 ---
 name: pcb-manufacturing
 description: >-
-  End-to-end PCB manufacturing and soldering workflow for Aalto FabLab covering
-  xTool F2 Ultra UV laser engraving (KiCad → EasyTrace5000 → xTool Studio on
-  FR2), xTool F2 Ultra 60W MOPA PCB engraving, CNC PCB milling on Roland SRM-20,
-  Roland MDX-40, and Bungard CCD / CCD2 (with CopperCAM and RoutePro3000), and
-  Aalto FabLab soldering stations. Use when the user asks how to manufacture,
-  engrave, mill, laser-cut, fabricate, or solder a PCB at Aalto FabLab, export
-  KiCad Gerbers/drills, configure EasyTrace5000/CopperCAM/xTool Studio, or
-  troubleshoot any FabLab PCB machine.
+  End-to-end PCB creation, 3D visualization, manufacturing, and soldering
+  workflow for Aalto FabLab covering KiCad schematic/PCB design, populated 3D
+  board presentation, headless xTool F2 Ultra UV SVG export on FR2 (or
+  EasyTrace5000 → xTool Studio), xTool F2 Ultra 60W MOPA PCB engraving, CNC PCB
+  milling on Roland SRM-20, Roland MDX-40, and Bungard CCD / CCD2 (with
+  CopperCAM and RoutePro3000), and Aalto FabLab soldering stations. Use whenever
+  the user asks to create, design, manufacture, engrave, mill, laser-cut,
+  fabricate, or solder a PCB at Aalto FabLab, export KiCad Gerbers/drills/SVGs,
+  or troubleshoot any FabLab PCB machine.
 ---
 
 # PCB Manufacturing & Soldering (Aalto FabLab)
 
 Guided runbook for fabricating and soldering PCBs at Aalto FabLab across UV/MOPA laser engravers and CNC PCB mills. Read the relevant machine reference file before giving detailed machine-specific parameters.
+
+## Default Deliverables When Asked to Create a PCB
+
+Whenever the user asks to **create or design a PCB** (for Aalto FabLab), always deliver all three stages end-to-end unless told otherwise:
+
+1. **KiCad Schematic & PCB (`*.kicad_sch`, `*.kicad_pcb`, `*.kicad_pro`):**
+   - Cross-check required components and FR2 stock against FabLab inventory (`fablab-finder` skill) and flag any substitutions upfront.
+   - Verify **0 ERC and 0 DRC violations** in both `cad` and local stable `kicad-cli`; if `cad` writes `10.99` nightly syntax, convert version headers (`20260101` / `10.0`), footprint `(transform ...)` → `(at X Y R)`, and strip `exclude_from_sim` so the project opens cleanly in local stable KiCad (`10.0+`).
+   - Serve both schematic and PCB live in the `cad` viewer (`CAD_UPDATE_CHECK=0` on the foreground daemon so it stays running).
+2. **Populated 3D Visual Presentation:**
+   - Build a `build123d` 3D assembly of the manufactured and populated PCB at exact footprint coordinates (`cad run <board>_3d.py`) and share its live interactive `cad` 3D viewer link.
+   - Render studio isometric and top views (`cad model snapshot --preview`) plus a KiCad raytraced copper-side render (`kicad-cli pcb render --side bottom --quality high`) and present them in a visual presentation artifact.
+3. **USB-Ready FabLab xTool F2 Ultra UV `.svg`:**
+   - Export Gerbers and metric `.drl` via `kicad-cli`, then generate the single colour-grouped `mm`-unit `.svg` directly via headless Python (`uv run --with shapely --with pillow`, reference: `pcb/generate_f2_uv_svg.py`)—no EasyTrace5000 browser UI needed.
+   - Use xTool Studio's exact palette (`#FE0002` filled `evenodd` for `FR2 Traces` Engrave; `#2366FF` hairline stroke for drills + `Edge.Cuts` `FR2 Cut` Cut), recover KiCad `filled_polygon` holes via keyhole cancellation + odd ray-casting parity, pre-mirror horizontally for single-sided `B.Cu`, strip outer border and NPTH mounting-hole etching, assert `0.00 mm` drill alignment and zero shorts, and visually verify a PNG preview so the user can copy that one `.svg` straight onto a USB stick for the FabLab PC.
 
 ## Machine & Reference Index
 
