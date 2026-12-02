@@ -1,8 +1,8 @@
 # KiCad Build Guide — CDPR Cube 4× TMC2208 Driver Board (Rev 2.0)
 
-This guide explains how to build the **Rev 2.0 (2026-11-28)** single-sided, all-through-hole (THT) **CDPR Cube 4× TMC2208 Driver Board** in KiCad (KiCad 8/9 or KiCad Nightly), matching the verified project files in this folder (`cdpr_driver_board.kicad_sch`, `cdpr_driver_board.kicad_pcb`, `parts.kicad_sym`, and `parts.pretty/`).
+This guide explains how to build the **Rev 2.0 (2026-11-28)** single-sided, all-through-hole (THT) **CDPR Cube 4× TMC2208 Driver Board** in KiCad (KiCad 8/9 or KiCad 10), matching the verified project files in `pcb/kicad/` (`cdpr_driver_board.kicad_sch`, `cdpr_driver_board.kicad_pcb`, `parts.kicad_sym`, and `parts.pretty/`).
 
-> **Note on existing files:** The project files in `pcb/` (`cdpr_driver_board.kicad_pro`, `cdpr_driver_board.kicad_sch`, `cdpr_driver_board.kicad_pcb`, `parts.kicad_sym`, and `parts.pretty/`) are saved in **KiCad 10.0** format and open directly in **KiCad 10.0.8** (as well as the live `cad` viewer). Follow the steps below if you also want to understand or recreate the design from scratch.
+> **Note on existing files:** The project files in `pcb/kicad/` (`cdpr_driver_board.kicad_pro`, `cdpr_driver_board.kicad_sch`, `cdpr_driver_board.kicad_pcb`, `parts.kicad_sym`, and `parts.pretty/`) are saved in **KiCad 10.0** format and open directly in **KiCad 10.0.8** (as well as the live `cad` viewer). See [`README.md`](./README.md) for a plain-English map of every folder and fabrication file in `pcb/`. Follow the steps below if you also want to understand or recreate the design from scratch.
 
 ---
 

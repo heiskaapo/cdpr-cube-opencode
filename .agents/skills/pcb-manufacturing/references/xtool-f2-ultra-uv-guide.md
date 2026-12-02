@@ -7,7 +7,7 @@ Source: [Getting started with xTool F2 Ultra UV PCB Engraving — Aalto Wiki](ht
 | Stage | Tool | Link / Fallback |
 |---|---|---|
 | PCB Export | KiCad (Plot + Drill Files) | Local KiCad installation (`kicad-cli`) |
-| CAM / Laser Paths | Direct Python SVG Generator (preferred for `.kicad_pcb`) **or** EasyTrace5000 (EasyCAM5000) | `uv run --with shapely --with pillow python pcb/generate_f2_uv_svg.py` (no browser UI needed, xTool Studio `#FE0002`/`#2366FF` palette, pre-mirrored `B.Cu`, border/NPTH etch stripped) or `https://cam.eltryus.design/` |
+| CAM / Laser Paths | Direct Python SVG Generator (preferred for `.kicad_pcb`) **or** EasyTrace5000 (EasyCAM5000) | `uv run --with shapely --with pillow python pcb/scripts/generate_f2_uv_svg.py` (no browser UI needed, xTool Studio `#FE0002`/`#2366FF` palette, pre-mirrored `B.Cu`, border/NPTH etch stripped) or `https://cam.eltryus.design/` |
 | Laser Control | xTool Studio | Installed on the computer next to the xTool F2 Ultra UV |
 
 ## Layer & Preset Mapping
@@ -21,7 +21,7 @@ Source: [Getting started with xTool F2 Ultra UV PCB Engraving — Aalto Wiki](ht
 
 ### Direct Headless Python SVG Generation (Preferred Over EasyTrace5000 UI)
 
-When generating xTool Studio SVGs from a `.kicad_pcb` directly (reference script: `pcb/generate_f2_uv_svg.py`, run with `uv run --with shapely --with pillow`), you skip the browser UI completely and get deterministic, pre-verified output:
+When generating xTool Studio SVGs from a `.kicad_pcb` directly (reference script: `pcb/scripts/generate_f2_uv_svg.py`, run with `uv run --with shapely --with pillow`), you skip the browser UI completely and get deterministic, pre-verified output:
 
 - **Exact xTool Studio colour grouping (`export/profiles/xtoolstudio.json`):** `#FE0002` (filled `fill-rule="evenodd"`, `stroke="none"`) for copper isolation (`FR2 Traces` Engrave) and `#2366FF` (hairline stroke, `fill="none"`) for all drill circles + `Edge.Cuts` outline (`FR2 Cut` Cut), with direct baked `mm` coordinates and `width`/`height`/`viewBox` in millimetres (no nested SVG matrix transforms).
 - **KiCad `filled_polygon` keyhole recovery:** KiCad encodes interior holes in zone `filled_polygon` blocks via zero-width antiparallel bridge edges; cancel exact antiparallel pairs, `polygonize`, and select elementary faces with odd ray-casting parity against the raw ring so every pad cutout and thermal relief is preserved.

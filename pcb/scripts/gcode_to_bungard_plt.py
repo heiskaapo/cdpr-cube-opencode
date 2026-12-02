@@ -168,7 +168,7 @@ def write_hpgl(polylines: list[list[tuple[float, float]]], out_path: Path, pen: 
 
 
 def main() -> None:
-    base = Path("pcb/bungard_cam")
+    base = Path(__file__).resolve().parent.parent / "fab" / "bungard_ccd2"
 
     # 1. pcb2gcode outputs (already mirrored for BACK side and SW-zeroed by --zero-start=1)
     p2g_dir = base / "pcb2gcode"

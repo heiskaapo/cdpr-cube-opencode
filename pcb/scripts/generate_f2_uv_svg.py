@@ -3,10 +3,10 @@ Aalto FabLab xTool F2 Ultra UV laser directly from cdpr_driver_board.kicad_pcb
 and cdpr_driver_board.drl.
 
 Run with:
-    uv run --with shapely --with pillow python pcb/generate_f2_uv_svg.py
+    uv run --with shapely --with pillow python pcb/scripts/generate_f2_uv_svg.py
 
 Output:
-    pcb/fab_f2_uv/cdpr_driver_board_f2_uv.svg
+    pcb/fab/xtool_f2_uv/cdpr_driver_board_f2_uv.svg
         - #FE0002 (Red, filled evenodd): B.Cu copper isolation trenches -> xTool Studio "Engrave" (FR2 Traces)
         - #2366FF (Blue, hairline stroke): 156 drill holes + chamfered 120x92mm cutout -> xTool Studio "Cut" (FR2 Cut)
         - Already horizontally mirrored (x' = 120.0 - x) for copper-side-up B.Cu laser engraving!
@@ -14,6 +14,7 @@ Output:
 
 from __future__ import annotations
 
+import argparse
 import math
 import pathlib
 import re
@@ -75,10 +76,10 @@ def parse_kicad_keyhole_polygon(coords: list[tuple[float, float]]) -> Polygon | 
             kept.append(f)
     return unary_union(kept).buffer(0) if kept else Polygon()
 
-ROOT = pathlib.Path(__file__).resolve().parent
-PCB_PATH = ROOT / "cdpr_driver_board.kicad_pcb"
-DRL_PATH = ROOT / "fab_f2_uv" / "gerbers" / "cdpr_driver_board.drl"
-SVG_OUT = ROOT / "fab_f2_uv" / "cdpr_driver_board_f2_uv.svg"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PCB_PATH = ROOT / "kicad" / "cdpr_driver_board.kicad_pcb"
+DRL_PATH = ROOT / "fab" / "gerbers" / "cdpr_driver_board.drl"
+SVG_OUT = ROOT / "fab" / "xtool_f2_uv" / "cdpr_driver_board_f2_uv.svg"
 
 BOARD_W = 120.0
 BOARD_H = 92.0
@@ -196,6 +197,15 @@ def geom_to_svg_path_d(geom, mirror_w: float, pad: float) -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate xTool F2 Ultra UV SVG from KiCad PCB.")
+    parser.add_argument(
+        "--preview",
+        type=pathlib.Path,
+        default=None,
+        help="Optional path to save a high-res PNG verification preview.",
+    )
+    args = parser.parse_args()
+
     tree = parse_sexp(PCB_PATH.read_text(encoding="utf-8"))
 
     # 1. Board outline polygon (120 x 92 mm chamfered)
@@ -392,35 +402,36 @@ def main() -> None:
     SVG_OUT.parent.mkdir(parents=True, exist_ok=True)
     SVG_OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    # 7. Render a crisp high-res PNG verification preview (white=FR2 copper kept, red=laser ablated, blue=drills+cutout)
-    scale = 16.0  # px per mm -> 2080 x 1632 px
-    img = Image.new("RGB", (int(round(svg_w * scale)), int(round(svg_h * scale))), (245, 245, 245))
-    draw = ImageDraw.Draw(img)
+    preview_msg = ""
+    if args.preview is not None:
+        # 7. Render a crisp high-res PNG verification preview (gold=copper kept, red=laser ablated, blue=drills+cutout)
+        scale = 16.0  # px per mm -> 2080 x 1632 px
+        img = Image.new("RGB", (int(round(svg_w * scale)), int(round(svg_h * scale))), (245, 245, 245))
+        draw = ImageDraw.Draw(img)
 
-    def to_px(coords):
-        return [(((BOARD_W - x) + PADDING) * scale, (y + PADDING) * scale) for x, y in coords]
+        def to_px(coords):
+            return [(((BOARD_W - x) + PADDING) * scale, (y + PADDING) * scale) for x, y in coords]
 
-    # Draw copper substrate (gold-amber) for effective kept copper, red ONLY where isolation_region engraves!
-    draw.polygon(to_px(outline_pts), fill=(254, 0, 2))
-    cu_polys = list(effective_copper.geoms) if isinstance(effective_copper, MultiPolygon) else [effective_copper]
-    for poly in cu_polys:
-        draw.polygon(to_px(poly.exterior.coords), fill=(216, 138, 61))
-        for hole in poly.interiors:
-            draw.polygon(to_px(hole.coords), fill=(254, 0, 2))
+        # Draw copper substrate (gold-amber) for effective kept copper, red ONLY where isolation_region engraves!
+        draw.polygon(to_px(outline_pts), fill=(254, 0, 2))
+        cu_polys = list(effective_copper.geoms) if isinstance(effective_copper, MultiPolygon) else [effective_copper]
+        for poly in cu_polys:
+            draw.polygon(to_px(poly.exterior.coords), fill=(216, 138, 61))
+            for hole in poly.interiors:
+                draw.polygon(to_px(hole.coords), fill=(254, 0, 2))
 
-    # Draw drills and cutout in crisp blue
-    for dx, dy, dia in drills:
-        mx = ((BOARD_W - dx) + PADDING) * scale
-        my = (dy + PADDING) * scale
-        r = (dia / 2.0) * scale
-        draw.ellipse((mx - r, my - r, mx + r, my + r), fill=(255, 255, 255), outline=(35, 102, 255), width=2)
-    cut_px = to_px(outline_pts + [outline_pts[0]])
-    draw.line(cut_px, fill=(35, 102, 255), width=3)
+        # Draw drills and cutout in crisp blue
+        for dx, dy, dia in drills:
+            mx = ((BOARD_W - dx) + PADDING) * scale
+            my = (dy + PADDING) * scale
+            r = (dia / 2.0) * scale
+            draw.ellipse((mx - r, my - r, mx + r, my + r), fill=(255, 255, 255), outline=(35, 102, 255), width=2)
+        cut_px = to_px(outline_pts + [outline_pts[0]])
+        draw.line(cut_px, fill=(35, 102, 255), width=3)
 
-    preview_path = pathlib.Path(
-        r"C:\Users\aapoh\.gemini\antigravity\brain\61f2286c-e8dd-4d56-8a9d-9664f36fd897\scratch\f2_uv_svg_preview.png"
-    )
-    img.save(preview_path)
+        args.preview.parent.mkdir(parents=True, exist_ok=True)
+        img.save(args.preview)
+        preview_msg = f"\n  Preview saved to: {args.preview}"
 
     print(
         f"SUCCESS: wrote {SVG_OUT} ({SVG_OUT.stat().st_size} bytes)\n"
@@ -428,8 +439,8 @@ def main() -> None:
         f"  Stripped border polygons: {skipped_border} | Stripped NPTH hole etch disks: {skipped_npth}\n"
         f"  Drill alignment max error: {max_drill_err:.5f} mm\n"
         f"  Minimum net-to-net copper clearance: {min_gap:.4f} mm (0 shorts verified on effective copper)\n"
-        f"  Copper kept: {effective_copper.area:.1f} mm^2 | Isolation engraved (#FE0002): {isolation_region.area:.1f} mm^2\n"
-        f"  Preview saved to: {preview_path}"
+        f"  Copper kept: {effective_copper.area:.1f} mm^2 | Isolation engraved (#FE0002): {isolation_region.area:.1f} mm^2"
+        f"{preview_msg}"
     )
 
 

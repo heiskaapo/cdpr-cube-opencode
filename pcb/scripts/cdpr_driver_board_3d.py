@@ -1,7 +1,7 @@
 """3D Visual Assembly of the CDPR Cube 4x TMC2208 Single-Sided THT Driver Board (Rev 2.0).
 
 Run with:
-    cad run pcb/cdpr_driver_board_3d.py
+    cad run pcb/scripts/cdpr_driver_board_3d.py
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ BOARD_T = 1.6
 CHAMFER = 2.5
 
 DX = 58.0
-PCB_FILE = pathlib.Path(__file__).with_name("cdpr_driver_board.kicad_pcb")
+PCB_FILE = pathlib.Path(__file__).resolve().parent.parent / "kicad" / "cdpr_driver_board.kicad_pcb"
 
 
 def kxy(x_mm: float, y_mm: float) -> tuple[float, float]:
