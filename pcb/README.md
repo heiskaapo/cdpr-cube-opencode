@@ -80,3 +80,17 @@ Two smaller-area layouts using the exact same THT components, pinouts, and Aalto
 - **View Compact 1-Sided 3D:** `cad run pcb/compact_1sided/scripts/cdpr_driver_compact_1s_3d.py`
 - **View Compact 2-Sided 3D:** `cad run pcb/compact_2sided/scripts/cdpr_driver_compact_2s_3d.py`
 - **Double-sided FR-2 flip procedure (Compact 2-Sided):** Tape double-sided FR-2 down (off-center toward exhaust after center auto-focus), run `side1_top_FCu.svg` (`#FE0002` `FR2 Traces` + `#2366FF` `FR2 Cut` outline only) so the taped waste frame forms a precision pocket, flip the cutout PCB left↔right back into the pocket, and run `side2_bot_BCu.svg` (`#FE0002` `FR2 Traces` + `#2366FF` `FR2 Cut` all drills) at the exact same canvas origin. Solder the 26 open `1.8/0.9 mm` wire-vias flush first, then solder all 29 THT components strictly on `B.Cu` (zero `F.Cu` tracks terminate on shrouded socket/terminal/electrolytic pads).
+
+---
+
+## Modular 8-Motor Architecture (Arduino Nano ESP32 + 2× 4-Channel Driver Boards, Single-Sided FR2)
+
+Two single-sided (`B.Cu` only, `0` vias, all-THT) boards sized strictly under Aalto FabLab's `< 95 × 70 mm` FR-2 safe window for the xTool F2 Ultra UV laser. Fabricate **1× Controller Board** and **2× identical Driver Boards** (Bank A = M1–M4, Bank B = M5–M8), linked by two straight-through `2×6` (12-pin) `2.54 mm` IDC ribbon cables:
+
+| Board | Folder | Size | Copper / Jumpers / Vias | USB-Ready xTool F2 Ultra UV SVG | 3D Assembly Command |
+|---|---|---|---:|---|---|
+| **Arduino Nano ESP32 8-Ch Controller** (`ABX00083`) | `pcb/esp32s3_controller_1s/` | `78.0 × 60.0 mm` | `B.Cu` only · 6 jumpers · 0 vias | [`cdpr_esp32s3_controller_1s_f2_uv.svg`](./esp32s3_controller_1s/fab/xtool_f2_uv/cdpr_esp32s3_controller_1s_f2_uv.svg) | `cad run pcb/esp32s3_controller_1s/scripts/cdpr_esp32s3_controller_1s_3d.py` |
+| **4-Channel TMC2208 Driver Board** *(make 2×)* | `pcb/driver_4ch_1s/` | `94.6 × 66.0 mm` | `B.Cu` only · 14 jumpers · 0 vias | [`cdpr_driver_4ch_1s_f2_uv.svg`](./driver_4ch_1s/fab/xtool_f2_uv/cdpr_driver_4ch_1s_f2_uv.svg) | `cad run pcb/driver_4ch_1s/scripts/cdpr_driver_4ch_1s_3d.py` |
+
+- **Zero ESP32-S3 strapping pins used:** All 18 motor control lines (`8× STEP`, `8× DIR`, `2× per-bank EN`) avoid `B0` (`GPIO46`), `B1` (`GPIO0`), and `A2` (`GPIO3`), while leaving `D0/RX`, `D1/TX` (`J3`), and `D11/GPIO38` (`J4` E-Stop) broken out as auxiliary headers.
+- **Verified 0 ERC / 0 DRC / 0 unconnected** in both KiCad 10.0 and `cad`, with `0.00000 mm` drill alignment and `>= 0.425 mm` minimum net-to-net copper clearance verified on both laser SVGs.
