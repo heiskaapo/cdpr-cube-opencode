@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>PCB Current &amp; Subpath Tracer</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div class="brand-text">
+        <span class="brand-title">PCB Current Tracer</span>
+        <span class="brand-sub" id="boardSubtitle">Loading board…</span>
+      </div>
+    </div>
+
+    <div class="board-picker">
+      <select id="boardSelect" title="Select KiCad PCB"></select>
+      <button class="icon-btn" id="reloadBtn" title="Reload KiCad files from disk">↻</button>
+      <label class="icon-btn file-btn" title="Open any .kicad_pcb file">
+        📂
+        <input type="file" id="fileInput" accept=".kicad_pcb" hidden />
+      </label>
+    </div>
+
+    <div class="toolbar-actions">
+      <button class="pill-btn" id="flipBtn" title="Flip between Component Side (Top) and Copper Side (Bottom Mirrored)">
+        <span class="btn-ico">⇄</span> <span id="flipLabel">Top View</span>
+      </button>
+      <button class="pill-btn active" id="traceModeBtn" title="Switch between Full Current Path (across jumpers) and Single Copper Subpath">
+        <span id="traceModeLabel">Full Path</span>
+      </button>
+      <button class="pill-btn active" id="flowAnimBtn" title="Animate current flow direction">
+        ⚡ Flow
+      </button>
+      <button class="pill-btn" id="multiPinBtn" title="Pin multiple paths simultaneously for comparison">
+        ＋ Compare
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="sidebar-left" id="sidebarLeft">
+      <div class="panel-header">
+        <input type="search" id="searchInput" placeholder="Search net, pin, jumper, M1…" autocomplete="off" />
+        <div class="cat-filters" id="catFilters">
+          <button class="cat-chip active" data-cat="all">All</button>
+          <button class="cat-chip" data-cat="power">Power</button>
+          <button class="cat-chip" data-cat="motor_coil">Coils</button>
+          <button class="cat-chip" data-cat="signal">Signals</button>
+          <button class="cat-chip" data-cat="gnd">GND</button>
+        </div>
+      </div>
+      <div class="path-list" id="pathList"></div>
+    </aside>
+
+    <section class="canvas-stage" id="canvasStage">
+      <div class="layer-bar" id="layerBar">
+        <button class="layer-pill active" data-layer="B.Cu" id="toggleBCu">B.Cu</button>
+        <button class="layer-pill active" data-layer="F.Cu" id="toggleFCu">F.Cu</button>
+        <button class="layer-pill active" data-layer="jumpers" id="toggleJumpers">Jumpers</button>
+        <button class="layer-pill active" data-layer="zones" id="toggleZones">GND Pour</button>
+        <button class="layer-pill active" data-layer="components" id="toggleComponents">Parts</button>
+        <button class="layer-pill active" data-layer="callouts" id="toggleCallouts">Pin Tags</button>
+      </div>
+
+      <div class="pinned-banner hidden" id="pinnedBanner">
+        <span id="pinnedText">Pinned: VMOT</span>
+        <button id="clearPinsBtn">Clear (Esc)</button>
+      </div>
+
+      <svg id="boardSvg" class="board-svg" xmlns="http://www.w3.org/2000/svg" touch-action="none">
+        <defs>
+          <filter id="glowStrong" filterUnits="userSpaceOnUse" x="-100" y="-100" width="400" height="400">
+            <feGaussianBlur stdDeviation="0.65" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id="glowSoft" filterUnits="userSpaceOnUse" x="-100" y="-100" width="400" height="400">
+            <feGaussianBlur stdDeviation="0.38" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+        <g id="viewportGroup">
+          <g id="boardFlipGroup">
+            <g id="layerSubstrate"></g>
+            <g id="layerZones"></g>
+            <g id="layerBCu"></g>
+            <g id="layerFCu"></g>
+            <g id="layerVias"></g>
+            <g id="layerPads"></g>
+            <g id="layerJumpers"></g>
+            <g id="layerComponents"></g>
+            <g id="layerFlowOverlay"></g>
+            <g id="layerHitTargets"></g>
+            <g id="layerBeacons"></g>
+            <g id="layerCallouts"></g>
+          </g>
+        </g>
+      </svg>
+
+      <div class="floating-tooltip hidden" id="floatingTooltip"></div>
+
+      <div class="canvas-footer">
+        <div class="zoom-controls">
+          <button id="zoomInBtn" title="Zoom in">＋</button>
+          <button id="zoomOutBtn" title="Zoom out">－</button>
+          <button id="fitBtn" title="Fit board to view">Fit</button>
+        </div>
+        <div class="status-hint" id="statusHint">
+          Hover or touch any trace, pad, or jumper to trace current · Tap to lock
+        </div>
+      </div>
+
+      <div class="drop-overlay hidden" id="dropOverlay">
+        <div class="drop-box">Drop any <code>.kicad_pcb</code> file to inspect its current paths</div>
+      </div>
+    </section>
+
+    <aside class="sidebar-right" id="sidebarRight">
+      <div class="inspector-body" id="inspectorBody"></div>
+    </aside>
+  </main>
+
+  <script src="/parser.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
