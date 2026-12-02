@@ -46,6 +46,7 @@ struct MotorChannel {
   uint32_t currentRate;
   uint32_t intervalUs;
   uint32_t nextEdgeUs;
+  uint32_t stepCount;
 };
 
 MotorChannel ch[2];
@@ -54,6 +55,16 @@ size_t lineLength = 0;
 bool overflow = false;
 bool liveActive = false;
 uint32_t lastLiveMs = 0;
+
+void updateStatusLed() {
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  // XIAO RP2040 onboard RGB LEDs are active-low: Green = safe idle (EN HIGH), Blue = active stepping.
+  const bool active = ch[0].mode != MODE_IDLE || ch[1].mode != MODE_IDLE;
+  digitalWrite(PIN_LED_R, HIGH);
+  digitalWrite(PIN_LED_G, active ? HIGH : LOW);
+  digitalWrite(PIN_LED_B, active ? LOW : HIGH);
+#endif
+}
 
 inline void stepSetHigh(const MotorChannel& m) {
 #if defined(ARDUINO_ARCH_SAMD)
@@ -90,6 +101,7 @@ void stopChannel(int idx) {
   m.mode = MODE_IDLE;
   m.stepHigh = false;
   m.currentRate = 0;
+  updateStatusLed();
 }
 
 void stopAll() {
@@ -123,6 +135,7 @@ void startJog(int idx, long signedRate, uint32_t durationMs) {
   m.currentRate = min(m.endRate, 150UL);
   m.intervalUs = rateToIntervalUs(m.currentRate);
   m.nextEdgeUs = micros() + 500;
+  updateStatusLed();
 }
 
 void startRamp(int idx, long startSigned, long endSigned, uint32_t durationMs, bool quad, uint32_t nowMs, uint32_t nowUs) {
@@ -142,6 +155,7 @@ void startRamp(int idx, long startSigned, long endSigned, uint32_t durationMs, b
   m.currentRate = m.startRate;
   m.intervalUs = rateToIntervalUs(m.currentRate);
   m.nextEdgeUs = nowUs + 500;
+  updateStatusLed();
 }
 
 void setContinuous(int idx, long signedRate) {
@@ -164,6 +178,88 @@ void setContinuous(int idx, long signedRate) {
     m.stepHigh = false;
     m.nextEdgeUs = micros() + 500;
   }
+  updateStatusLed();
+}
+
+void printStatus() {
+  Serial.print("STATUS en1=");
+  Serial.print(digitalRead(MOTORS[0].enable) ? 1 : 0);
+  Serial.print(" dir1=");
+  Serial.print(digitalRead(MOTORS[0].dir) ? 1 : 0);
+  Serial.print(" rate1=");
+  Serial.print(ch[0].currentRate);
+  Serial.print(" steps1=");
+  Serial.print(ch[0].stepCount);
+  Serial.print(" en2=");
+  Serial.print(digitalRead(MOTORS[1].enable) ? 1 : 0);
+  Serial.print(" dir2=");
+  Serial.print(digitalRead(MOTORS[1].dir) ? 1 : 0);
+  Serial.print(" rate2=");
+  Serial.print(ch[1].currentRate);
+  Serial.print(" steps2=");
+  Serial.print(ch[1].stepCount);
+  Serial.print(" live=");
+  Serial.println(liveActive ? 1 : 0);
+}
+
+const char* probePinHealth(int pin, bool restoreHigh) {
+  pinMode(pin, INPUT_PULLUP);
+  delayMicroseconds(200);
+  const int pu = digitalRead(pin) ? 1 : 0;
+
+  pinMode(pin, INPUT_PULLDOWN);
+  delayMicroseconds(200);
+  const int pd = digitalRead(pin) ? 1 : 0;
+
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  pinMode(pin, OUTPUT_2MA);
+#else
+  pinMode(pin, OUTPUT);
+#endif
+  digitalWrite(pin, HIGH);
+  delayMicroseconds(200);
+  const int oh = digitalRead(pin) ? 1 : 0;
+
+  digitalWrite(pin, LOW);
+  delayMicroseconds(200);
+  const int ol = digitalRead(pin) ? 1 : 0;
+
+  if (oh == 0 && ol == 0) {
+    // Hard short to GND: park high-Z so GPIO never drives HIGH into GND.
+    pinMode(pin, INPUT);
+    return "SHORT_GND";
+  }
+  if (oh == 1 && ol == 1) {
+    // Hard short to VCC: park high-Z so GPIO never sinks LOW from VCC.
+    pinMode(pin, INPUT);
+    return "SHORT_VCC";
+  }
+
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  pinMode(pin, OUTPUT);
+#endif
+  digitalWrite(pin, restoreHigh ? HIGH : LOW);
+
+  if (oh == 1 && ol == 0) {
+    if (pu == 1 && pd == 1) return "PULLUP_OK";
+    if (pu == 0 && pd == 0) return "PULLDN_OK";
+    return "OK";
+  }
+  return "FAULT";
+}
+
+void printPinTest() {
+  if (anyActive()) {
+    Serial.println("ERR motor busy");
+    return;
+  }
+  Serial.print("PINTEST");
+  Serial.print(" en1=");   Serial.print(probePinHealth(MOTORS[0].enable, true));
+  Serial.print(" step1="); Serial.print(probePinHealth(MOTORS[0].step, false));
+  Serial.print(" dir1=");  Serial.print(probePinHealth(MOTORS[0].dir, false));
+  Serial.print(" en2=");   Serial.print(probePinHealth(MOTORS[1].enable, true));
+  Serial.print(" step2="); Serial.print(probePinHealth(MOTORS[1].step, false));
+  Serial.print(" dir2=");  Serial.println(probePinHealth(MOTORS[1].dir, false));
 }
 
 void handleCommand(char* input) {
@@ -173,6 +269,14 @@ void handleCommand(char* input) {
   }
   if (!strcmp(input, "PING")) {
     Serial.println("READY STEPPER1");
+    return;
+  }
+  if (!strcmp(input, "STATUS")) {
+    printStatus();
+    return;
+  }
+  if (!strcmp(input, "PINTEST")) {
+    printPinTest();
     return;
   }
   if (!strcmp(input, "STOP")) {
@@ -342,6 +446,7 @@ void updateMotion() {
         m.nextEdgeUs = nowUs + (m.intervalUs - PULSE_US);
       } else {
         stepSetHigh(m);
+        m.stepCount++;
         m.nextEdgeUs = nowUs + PULSE_US;
       }
       m.stepHigh = !m.stepHigh;
@@ -356,13 +461,22 @@ void updateMotion() {
 void setup() {
   for (int i = 0; i < 2; ++i) {
     const MotorPins& pins = MOTORS[i];
-    // Keep drivers disabled (active-low -> HIGH) at power-on so motors stay loose until commanded.
+    // Keep drivers disabled (active-low -> HIGH) at power-on with zero LOW glitch.
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+    gpio_init(pins.enable);
+    gpio_put(pins.enable, true);
+    gpio_set_dir(pins.enable, true);
+    // Protect GPIO if an unused pin is externally shorted to VCC or GND.
+    probePinHealth(pins.step, false);
+    probePinHealth(pins.dir, false);
+#else
     digitalWrite(pins.enable, HIGH);
     pinMode(pins.enable, OUTPUT);
     pinMode(pins.step, OUTPUT);
     digitalWrite(pins.step, LOW);
     pinMode(pins.dir, OUTPUT);
     digitalWrite(pins.dir, LOW);
+#endif
 
 #if defined(ARDUINO_ARCH_SAMD)
     ch[i].stepPort = g_APinDescription[pins.step].ulPort;
@@ -372,7 +486,14 @@ void setup() {
 #endif
     ch[i].mode = MODE_IDLE;
     ch[i].stepHigh = false;
+    ch[i].stepCount = 0;
   }
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  pinMode(PIN_LED_R, OUTPUT);
+  pinMode(PIN_LED_G, OUTPUT);
+  pinMode(PIN_LED_B, OUTPUT);
+  updateStatusLed();
+#endif
   Serial.begin(115200);
 }
 
