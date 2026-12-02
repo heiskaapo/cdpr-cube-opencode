@@ -10,6 +10,12 @@ Source: [Getting started with xTool F2 Ultra UV PCB Engraving — Aalto Wiki](ht
 | CAM / Laser Paths | Direct Python SVG Generator (preferred for `.kicad_pcb`) **or** EasyTrace5000 (EasyCAM5000) | `uv run --with shapely --with pillow python pcb/scripts/generate_f2_uv_svg.py` (no browser UI needed, xTool Studio `#FE0002`/`#2366FF` palette, pre-mirrored `B.Cu`, border/NPTH etch stripped) or `https://cam.eltryus.design/` |
 | Laser Control | xTool Studio | Installed on the computer next to the xTool F2 Ultra UV |
 
+## FR2 Stock Size & Board Footprint Constraint
+
+- **FabLab single-sided FR2 blank size:** `100 × 75 mm`.
+- **Design target:** Keep PCB outlines **under `95 × 70 mm`** whenever possible (leaving ~2.5 mm margin on every side of the `100 × 75 mm` sheet).
+- **Why the margin matters on the xTool F2 Ultra UV:** Because the FR2 sheet must be placed off-center (toward the edge/exhaust) so specular copper reflections do not hit the optics, the galvo UV beam strikes the board at a slight angle. Keeping the outline inside `95 × 70 mm` provides room for beam-angle parallax/offset and camera-alignment tolerance so traces, drills, and `Edge.Cuts` stay safely inside the copper-clad blank.
+
 ## Layer & Preset Mapping
 
 | KiCad Layer | EasyTrace5000 Operation | EasyTrace5000 Action | xTool Studio Mode | xTool Studio Preset |

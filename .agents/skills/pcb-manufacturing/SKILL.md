@@ -22,6 +22,7 @@ Whenever the user asks to **create or design a PCB** (for Aalto FabLab), always 
 
 1. **KiCad Schematic & PCB (`*.kicad_sch`, `*.kicad_pcb`, `*.kicad_pro`):**
    - Cross-check required components and FR2 stock against FabLab inventory (`fablab-finder` skill) and flag any substitutions upfront.
+   - **Target board size under `95 × 70 mm` whenever possible:** Aalto FabLab single-sided FR2 blanks are `100 × 75 mm`, and because the xTool F2 Ultra UV positions boards off-center where the galvo beam arrives at a slight angle, keeping the board outline `< 95 × 70 mm` leaves essential edge margin (~2.5 mm/side) for beam-angle offset and alignment. If a design cannot fit within `95 × 70 mm`, explicitly flag the tradeoff to the user before finalizing the layout.
    - Verify **0 ERC and 0 DRC violations** in both `cad` and local stable `kicad-cli`; if `cad` writes `10.99` nightly syntax, convert version headers (`20260101` / `10.0`), footprint `(transform ...)` → `(at X Y R)`, and strip `exclude_from_sim` so the project opens cleanly in local stable KiCad (`10.0+`).
    - Serve both schematic and PCB live in the `cad` viewer (`CAD_UPDATE_CHECK=0` on the foreground daemon so it stays running).
 2. **Populated 3D Visual Presentation:**
