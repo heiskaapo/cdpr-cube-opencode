@@ -94,3 +94,15 @@ Two single-sided (`B.Cu` only, `0` vias, all-THT) boards sized strictly under Aa
 
 - **Zero ESP32-S3 strapping pins used:** All 18 motor control lines (`8× STEP`, `8× DIR`, `2× per-bank EN`) avoid `B0` (`GPIO46`), `B1` (`GPIO0`), and `A2` (`GPIO3`), while leaving `D0/RX`, `D1/TX` (`J3`), and `D11/GPIO38` (`J4` E-Stop) broken out as auxiliary headers.
 - **Verified 0 ERC / 0 DRC / 0 unconnected** in both KiCad 10.0 and `cad`, with `0.00000 mm` drill alignment and `>= 0.425 mm` minimum net-to-net copper clearance verified on both laser SVGs.
+
+---
+
+## Modular 2-Motor XIAO Unit (4× Units via 4-Port USB Hub = 8 Motors, Single-Sided FR2)
+
+A self-contained single-sided (`B.Cu` only, `0` vias, all-THT) **`70.0 × 68.0 mm`** board combining **1× Seeed XIAO RP2040** and **2× TMC2208 StepStick drivers (mirrored components-up footprint `TMC2208_StepStick_DIP16_CompUp`)**. Fabricate **4× identical units** and connect them to a **4-port laptop USB hub** to control all 8 motors directly with `stepper_control/stepper_control.ino` (`M1: STEP=D1, DIR=D2, EN=D0`; `M2: STEP=D8, DIR=D7, EN=D9`):
+
+| Board | Folder | Size | Copper / Jumpers / Vias | USB-Ready xTool F2 Ultra UV SVG | 3D Assembly Command |
+|---|---|---|---:|---|---|
+| **Modular XIAO RP2040 + 2× TMC2208 Unit** *(make 4×)* | `pcb/xiao_2ch_1s/` | `70.0 × 68.0 mm` | `B.Cu` only · 4 jumpers · 0 vias | [`cdpr_xiao_2ch_1s_f2_uv.svg`](./xiao_2ch_1s/fab/xtool_f2_uv/cdpr_xiao_2ch_1s_f2_uv.svg) | `cad run pcb/xiao_2ch_1s/scripts/cdpr_xiao_2ch_1s_3d.py` |
+
+- **Verified 0 ERC / 0 DRC / 0 unconnected** in both KiCad 10.0 and `cad`, with `0.00000 mm` drill alignment and `0.5005 mm` minimum net-to-net copper clearance on the pre-mirrored laser SVG.
