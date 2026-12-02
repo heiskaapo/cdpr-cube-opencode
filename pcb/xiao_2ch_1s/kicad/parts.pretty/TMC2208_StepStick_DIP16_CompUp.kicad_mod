@@ -13,7 +13,7 @@
   (fp_text user "COMP-UP" (at 0 0 90) (layer "F.SilkS") (effects (font (size 0.9 0.9) (thickness 0.15))))
   (fp_text user "EN" (at -3.9 8.89 90) (layer "F.SilkS") (effects (font (size 0.9 0.9) (thickness 0.15))))
   (fp_text user "VM" (at 3.9 8.89 90) (layer "F.SilkS") (effects (font (size 0.9 0.9) (thickness 0.15))))
-  (fp_rect (start -8.2 -10.8) (end 8.2 10.8) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_rect (start -8.1 -10.7) (end 8.1 10.7) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
   (pad "8" thru_hole oval (at -6.35 -8.89) (size 2.0 1.75) (drill 1.0) (layers "*.Cu" "*.Mask"))
   (pad "7" thru_hole oval (at -6.35 -6.35) (size 2.0 1.75) (drill 1.0) (layers "*.Cu" "*.Mask"))
   (pad "6" thru_hole oval (at -6.35 -3.81) (size 2.0 1.75) (drill 1.0) (layers "*.Cu" "*.Mask"))

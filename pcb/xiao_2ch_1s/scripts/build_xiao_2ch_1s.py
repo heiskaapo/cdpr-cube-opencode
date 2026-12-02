@@ -1,6 +1,6 @@
-"""Generate the native KiCad 10.0 project for the CDPR Cube Modular 2-Channel
-Seeed XIAO RP2040 + 2x TMC2208 Single-Sided FR2 THT Unit (70.0 x 68.0 mm,
-B.Cu only, 0 vias, 3 top-side 3.3 V logic wire jumpers).
+"""Generate the native KiCad 10.0 project for the Ultra-Compact CDPR Cube Modular
+2-Channel Seeed XIAO RP2040 + 2x TMC2208 Single-Sided FR2 THT Unit
+(56.0 x 60.0 mm, 3,360 mm^2, B.Cu only, 0 vias, 4 top-side 3.3 V logic jumpers).
 
 Four identical units plug into a 4-port laptop USB hub to drive all 8 CDPR
 motors (2 motors per XIAO RP2040), matching stepper_control/stepper_control.ino:
@@ -27,8 +27,8 @@ KICAD_DIR = ROOT / "kicad"
 FP_DIR = KICAD_DIR / "parts.pretty"
 REF_DIR = ROOT.parent / "driver_4ch_1s" / "kicad"
 
-BOARD_W = 70.0
-BOARD_H = 68.0
+BOARD_W = 56.0
+BOARD_H = 60.0
 CHAMFER = 2.5
 
 _NS = uuid.UUID("7b4e1c2a-9d3f-48a1-b6e2-5c8a1f0e3d91")
@@ -56,7 +56,7 @@ TMC2208_COMPUP_MOD = """(footprint "TMC2208_StepStick_DIP16_CompUp"
   (fp_text user "COMP-UP" (at 0 0 90) (layer "F.SilkS") (effects (font (size 0.9 0.9) (thickness 0.15))))
   (fp_text user "EN" (at -3.9 8.89 90) (layer "F.SilkS") (effects (font (size 0.9 0.9) (thickness 0.15))))
   (fp_text user "VM" (at 3.9 8.89 90) (layer "F.SilkS") (effects (font (size 0.9 0.9) (thickness 0.15))))
-  (fp_rect (start -8.2 -10.8) (end 8.2 10.8) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_rect (start -8.1 -10.7) (end 8.1 10.7) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
   (pad "8" thru_hole oval (at -6.35 -8.89) (size 2.0 1.75) (drill 1.0) (layers "*.Cu" "*.Mask"))
   (pad "7" thru_hole oval (at -6.35 -6.35) (size 2.0 1.75) (drill 1.0) (layers "*.Cu" "*.Mask"))
   (pad "6" thru_hole oval (at -6.35 -3.81) (size 2.0 1.75) (drill 1.0) (layers "*.Cu" "*.Mask"))
@@ -83,13 +83,13 @@ SEEED_XIAO_MOD = """(footprint "Seeed_XIAO_DIP14"
   (layer "F.Cu")
   (descr "Seeed Studio XIAO RP2040 / SAMD21 14-pin 2.54mm DIP footprint, 15.24mm (0.6 in) row spacing, single-sided THT pads")
   (attr through_hole)
-  (property "Reference" "REF**" (at 0 11.6 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Reference" "REF**" (at 0 8.8 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
   (property "Value" "Seeed_XIAO" (at 0 -12.6 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
-  (fp_rect (start -9.0 -10.5) (end 9.0 10.5) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
-  (fp_rect (start -4.5 -10.5) (end 4.5 -5.5) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
-  (fp_text user "USB-C" (at 0 -8.0 0) (layer "F.SilkS") (effects (font (size 1.0 1.0) (thickness 0.15))))
-  (fp_circle (center -9.9 -7.62) (end -9.5 -7.62) (stroke (width 0.25) (type solid)) (fill solid) (layer "F.SilkS"))
-  (fp_rect (start -9.5 -11.8) (end 9.5 11.0) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_rect (start -8.9 -10.2) (end 8.9 10.2) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
+  (fp_rect (start -4.5 -10.2) (end 4.5 -5.5) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
+  (fp_text user "USB-C" (at 0 -7.8 0) (layer "F.SilkS") (effects (font (size 1.0 1.0) (thickness 0.15))))
+  (fp_circle (center -9.6 -7.62) (end -9.2 -7.62) (stroke (width 0.25) (type solid)) (fill solid) (layer "F.SilkS"))
+  (fp_rect (start -9.3 -10.5) (end 9.3 10.5) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
   (pad "1" thru_hole roundrect (at -7.62 -7.62) (size 2.0 1.75) (drill 1.0) (roundrect_rratio 0.2) (layers "*.Cu" "*.Mask"))
   (pad "2" thru_hole oval (at -7.62 -5.08) (size 2.0 1.75) (drill 1.0) (layers "*.Cu" "*.Mask"))
   (pad "3" thru_hole oval (at -7.62 -2.54) (size 2.0 1.75) (drill 1.0) (layers "*.Cu" "*.Mask"))
@@ -114,11 +114,11 @@ CONN_1X04_MOD = """(footprint "Conn_1x04_P2.54mm"
   (layer "F.Cu")
   (descr "4-pin 2.54mm THT motor header (1B, 1A, 2A, 2B)")
   (attr through_hole)
-  (property "Reference" "REF**" (at 0 -3.2 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
-  (property "Value" "Conn_1x04" (at 0 3.2 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
-  (fp_rect (start -5.3 -1.5) (end 5.3 1.5) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
-  (fp_circle (center -5.85 0) (end -5.55 0) (stroke (width 0.25) (type solid)) (fill solid) (layer "F.SilkS"))
-  (fp_rect (start -5.6 -1.8) (end 5.6 1.8) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (property "Reference" "REF**" (at 0 -2.6 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Value" "Conn_1x04" (at 0 2.6 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+  (fp_rect (start -5.2 -1.4) (end 5.2 1.4) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
+  (fp_circle (center -5.75 0) (end -5.45 0) (stroke (width 0.25) (type solid)) (fill solid) (layer "F.SilkS"))
+  (fp_rect (start -5.5 -1.7) (end 5.5 1.7) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
   (pad "1" thru_hole roundrect (at -3.81 0) (size 1.75 1.95) (drill 1.0) (roundrect_rratio 0.2) (layers "*.Cu" "*.Mask"))
   (pad "2" thru_hole oval (at -1.27 0) (size 1.75 1.95) (drill 1.0) (layers "*.Cu" "*.Mask"))
   (pad "3" thru_hole oval (at 1.27 0) (size 1.75 1.95) (drill 1.0) (layers "*.Cu" "*.Mask"))
@@ -133,12 +133,12 @@ TERMINAL_1X02_MOD = """(footprint "TerminalBlock_1x02_P5.00mm"
   (layer "F.Cu")
   (descr "2-pin 5.0mm pitch THT screw terminal block for 12V VMOT input")
   (attr through_hole)
-  (property "Reference" "REF**" (at 0 -5.2 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
-  (property "Value" "VMOT_12V" (at 0 5.2 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Reference" "REF**" (at 0 -4.8 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Value" "VMOT_12V" (at 0 4.8 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
   (fp_rect (start -5.0 -3.8) (end 5.0 3.8) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
   (fp_text user "+" (at -2.5 -2.6 0) (layer "F.SilkS") (effects (font (size 0.9 0.9) (thickness 0.15))))
   (fp_text user "-" (at 2.5 -2.6 0) (layer "F.SilkS") (effects (font (size 0.9 0.9) (thickness 0.15))))
-  (fp_rect (start -5.3 -4.1) (end 5.3 4.1) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_rect (start -5.2 -4.0) (end 5.2 4.0) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
   (pad "1" thru_hole roundrect (at -2.5 0) (size 2.8 2.8) (drill 1.3) (roundrect_rratio 0.18) (layers "*.Cu" "*.Mask"))
   (pad "2" thru_hole circle (at 2.5 0) (size 2.8 2.8) (drill 1.3) (layers "*.Cu" "*.Mask"))
 )
@@ -155,7 +155,7 @@ CP_RADIAL_MOD = """(footprint "CP_Radial_D8.0mm_P3.50mm"
   (property "Value" "100uF_35V" (at 0 5.2 0) (layer "F.Fab") (hide yes) (effects (font (size 1 1) (thickness 0.15))))
   (fp_circle (center 0 0) (end 4.05 0) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
   (fp_text user "+" (at -1.8 -2.1 0) (layer "F.SilkS") (effects (font (size 0.9 0.9) (thickness 0.15))))
-  (fp_circle (center 0 0) (end 4.25 0) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_circle (center 0 0) (end 4.2 0) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
   (pad "1" thru_hole roundrect (at -1.75 0) (size 2.0 2.0) (drill 0.9) (roundrect_rratio 0.2) (layers "*.Cu" "*.Mask"))
   (pad "2" thru_hole circle (at 1.75 0) (size 2.0 2.0) (drill 0.9) (layers "*.Cu" "*.Mask"))
 )
@@ -171,29 +171,37 @@ C_DISC_MOD = """(footprint "C_Disc_D5.0mm_P5.08mm"
   (property "Reference" "REF**" (at 0 -2.6 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
   (property "Value" "100nF" (at 0 2.6 0) (layer "F.Fab") (hide yes) (effects (font (size 1 1) (thickness 0.15))))
   (fp_rect (start -1.35 -1.1) (end 1.35 1.1) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
-  (fp_rect (start -3.8 -1.6) (end 3.8 1.6) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_rect (start -3.65 -1.5) (end 3.65 1.5) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
   (pad "1" thru_hole circle (at -2.54 0) (size 1.9 1.9) (drill 0.8) (layers "*.Cu" "*.Mask"))
   (pad "2" thru_hole circle (at 2.54 0) (size 1.9 1.9) (drill 0.8) (layers "*.Cu" "*.Mask"))
 )
 """
 
-R_AXIAL_MOD = """(footprint "R_Axial_DIN0207_P10.16mm"
+
+def make_resistor_mod(pitch_mm: float) -> str:
+    half = pitch_mm / 2.0
+    name = f"R_Axial_DIN0207_P{pitch_mm:.2f}mm"
+    body_half = min(3.15, half - 1.15)
+    lead_end = half - 1.05
+    crtyd_half = half + 1.1
+    return f"""(footprint "{name}"
   (version 20260206)
   (generator "pcbnew")
   (generator_version "10.0")
   (layer "F.Cu")
-  (descr "Axial THT resistor DIN0207 10.16mm pitch")
+  (descr "Axial THT 1/4W resistor DIN0207, {pitch_mm:.2f}mm pitch")
   (attr through_hole)
-  (property "Reference" "REF**" (at 0 -2.3 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
-  (property "Value" "10k" (at 0 2.3 0) (layer "F.Fab") (hide yes) (effects (font (size 1 1) (thickness 0.15))))
-  (fp_rect (start -3.2 -1.3) (end 3.2 1.3) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
-  (fp_line (start -4.0 0) (end -3.2 0) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_line (start 3.2 0) (end 4.0 0) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_rect (start -6.2 -1.5) (end 6.2 1.5) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
-  (pad "1" thru_hole circle (at -5.08 0) (size 1.9 1.9) (drill 0.8) (layers "*.Cu" "*.Mask"))
-  (pad "2" thru_hole circle (at 5.08 0) (size 1.9 1.9) (drill 0.8) (layers "*.Cu" "*.Mask"))
+  (property "Reference" "REF**" (at 0 -2.2 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Value" "10k" (at 0 2.2 0) (layer "F.Fab") (hide yes) (effects (font (size 1 1) (thickness 0.15))))
+  (fp_rect (start {-body_half:.2f} -1.2) (end {body_half:.2f} 1.2) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
+  (fp_line (start {-lead_end:.2f} 0) (end {-body_half:.2f} 0) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_line (start {body_half:.2f} 0) (end {lead_end:.2f} 0) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_rect (start {-crtyd_half:.2f} -1.4) (end {crtyd_half:.2f} 1.4) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (pad "1" thru_hole circle (at {-half:.2f} 0) (size 1.9 1.9) (drill 0.8) (layers "*.Cu" "*.Mask"))
+  (pad "2" thru_hole circle (at {half:.2f} 0) (size 1.9 1.9) (drill 0.8) (layers "*.Cu" "*.Mask"))
 )
 """
+
 
 MOUNTING_HOLE_MOD = """(footprint "MountingHole_3.2mm_M3"
   (version 20260206)
@@ -204,8 +212,8 @@ MOUNTING_HOLE_MOD = """(footprint "MountingHole_3.2mm_M3"
   (attr virtual)
   (property "Reference" "REF**" (at 0 -3.2 0) (layer "F.SilkS") (hide yes) (effects (font (size 1 1) (thickness 0.15))))
   (property "Value" "M3" (at 0 3.2 0) (layer "F.Fab") (hide yes) (effects (font (size 1 1) (thickness 0.15))))
-  (fp_circle (center 0 0) (end 2.15 0) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
-  (fp_circle (center 0 0) (end 2.35 0) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_circle (center 0 0) (end 2.1 0) (stroke (width 0.15) (type solid)) (fill none) (layer "F.SilkS"))
+  (fp_circle (center 0 0) (end 2.25 0) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
   (pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask"))
 )
 """
@@ -215,7 +223,7 @@ def make_jumper_mod(pitch_mm: float) -> str:
     half = pitch_mm / 2.0
     name = f"Jumper_Axial_P{pitch_mm:.2f}mm"
     line_half = half - 1.35
-    crtyd_half = half + 1.15
+    crtyd_half = half + 1.1
     return f"""(footprint "{name}"
   (version 20260206)
   (generator "pcbnew")
@@ -226,7 +234,7 @@ def make_jumper_mod(pitch_mm: float) -> str:
   (property "Reference" "REF**" (at 0 -2.0 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
   (property "Value" "0R_JMP" (at 0 2.0 0) (layer "F.Fab") (hide yes) (effects (font (size 1 1) (thickness 0.15))))
   (fp_line (start {-line_half:.2f} 0) (end {line_half:.2f} 0) (stroke (width 0.25) (type solid)) (layer "F.SilkS"))
-  (fp_rect (start {-crtyd_half:.2f} -1.15) (end {crtyd_half:.2f} 1.15) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_rect (start {-crtyd_half:.2f} -1.1) (end {crtyd_half:.2f} 1.1) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
   (pad "1" thru_hole circle (at {-half:.2f} 0) (size 1.85 1.85) (drill 0.9) (layers "*.Cu" "*.Mask"))
   (pad "2" thru_hole circle (at {half:.2f} 0) (size 1.85 1.85) (drill 0.9) (layers "*.Cu" "*.Mask"))
 )
@@ -427,6 +435,9 @@ PARTS_SYM = """(kicad_symbol_lib
 def setup_project_files() -> None:
     KICAD_DIR.mkdir(parents=True, exist_ok=True)
     FP_DIR.mkdir(parents=True, exist_ok=True)
+    # Remove any stale footprint files from previous revision
+    for old in FP_DIR.glob("*.kicad_mod"):
+        old.unlink()
 
     (FP_DIR / "TMC2208_StepStick_DIP16_CompUp.kicad_mod").write_text(TMC2208_COMPUP_MOD, encoding="utf-8")
     (FP_DIR / "Seeed_XIAO_DIP14.kicad_mod").write_text(SEEED_XIAO_MOD, encoding="utf-8")
@@ -434,9 +445,10 @@ def setup_project_files() -> None:
     (FP_DIR / "TerminalBlock_1x02_P5.00mm.kicad_mod").write_text(TERMINAL_1X02_MOD, encoding="utf-8")
     (FP_DIR / "CP_Radial_D8.0mm_P3.50mm.kicad_mod").write_text(CP_RADIAL_MOD, encoding="utf-8")
     (FP_DIR / "C_Disc_D5.0mm_P5.08mm.kicad_mod").write_text(C_DISC_MOD, encoding="utf-8")
-    (FP_DIR / "R_Axial_DIN0207_P10.16mm.kicad_mod").write_text(R_AXIAL_MOD, encoding="utf-8")
+    for rp in (7.62, 10.16):
+        (FP_DIR / f"R_Axial_DIN0207_P{rp:.2f}mm.kicad_mod").write_text(make_resistor_mod(rp), encoding="utf-8")
     (FP_DIR / "MountingHole_3.2mm_M3.kicad_mod").write_text(MOUNTING_HOLE_MOD, encoding="utf-8")
-    for p in (10.16, 12.70, 15.24):
+    for p in (7.62, 10.16, 12.70, 15.24):
         (FP_DIR / f"Jumper_Axial_P{p:.2f}mm.kicad_mod").write_text(make_jumper_mod(p), encoding="utf-8")
 
     (KICAD_DIR / "parts.kicad_sym").write_text(PARTS_SYM, encoding="utf-8")
@@ -462,7 +474,7 @@ def setup_project_files() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Component Definitions & Exact Placement (70.0 x 68.0 mm)
+# Component Definitions & Exact Placement (56.0 x 60.0 mm)
 # ---------------------------------------------------------------------------
 COMPONENTS: list[dict] = []
 
@@ -498,23 +510,23 @@ def add_comp(
 def build_netlist_and_placement() -> None:
     COMPONENTS.clear()
 
-    # Mounting holes (4x M3 NPTH, 62.0 x 60.0 mm pitch)
+    # Mounting holes (4x M3 NPTH, 49.6 x 53.6 mm pitch)
     for ref, (hx, hy) in [
-        ("H1", (4.0, 4.0)),
-        ("H2", (66.0, 4.0)),
-        ("H3", (4.0, 64.0)),
-        ("H4", (66.0, 64.0)),
+        ("H1", (3.2, 3.2)),
+        ("H2", (52.8, 3.2)),
+        ("H3", (3.2, 56.8)),
+        ("H4", (52.8, 56.8)),
     ]:
         add_comp(ref, "MountingHole", "M3", "parts:MountingHole_3.2mm_M3", hx, hy, 0, {}, hide_ref=True)
 
-    # Seeed XIAO RP2040 (bottom-center, USB-C pointing out bottom edge y=68.0)
+    # Seeed XIAO RP2040 (bottom-center, USB-C flush with bottom edge y=60.0)
     add_comp(
         "U1",
         "Seeed_XIAO",
         "XIAO_RP2040",
         "parts:Seeed_XIAO_DIP14",
-        35.0,
-        56.5,
+        28.0,
+        49.5,
         180,
         {
             "1": "M1_EN",
@@ -526,14 +538,14 @@ def build_netlist_and_placement() -> None:
             "12": "+3V3",
             "13": "GND",
         },
-        ref_offset=(0.0, 8.8),
+        ref_offset=(0.0, 8.2),
     )
 
     # 2x TMC2208 StepStick drivers (COMPONENTS-UP mirrored footprint on F.Cu!)
-    # rot=90: top row (y=24.65) = 9:GND_L..16:VM, bottom row (y=37.35) = 8:DIR..1:EN
+    # rot=90: top row (y=20.85) = 9:GND_L..16:VM, bottom row (y=33.55) = 8:DIR..1:EN
     for aref, jref, ch, cx, vnet in [
-        ("A2", "J2", 2, 18.0, "+3V3_A2"),
-        ("A1", "J1", 1, 52.0, "+3V3_A1"),
+        ("A2", "J2", 2, 14.0, "+3V3_A2"),
+        ("A1", "J1", 1, 42.0, "+3V3_A1"),
     ]:
         add_comp(
             aref,
@@ -541,7 +553,7 @@ def build_netlist_and_placement() -> None:
             f"TMC2208_M{ch}",
             "parts:TMC2208_StepStick_DIP16_CompUp",
             cx,
-            31.0,
+            27.2,
             90,
             {
                 "1": f"M{ch}_EN",
@@ -558,7 +570,8 @@ def build_netlist_and_placement() -> None:
                 "15": "GND",
                 "16": "VMOT",
             },
-            ref_offset=(0.0, -11.6),
+            ref_offset=(0.0, 0.0),
+            hide_ref=True,
         )
         add_comp(
             jref,
@@ -566,7 +579,7 @@ def build_netlist_and_placement() -> None:
             f"M{ch}_MOTOR",
             "parts:Conn_1x04_P2.54mm",
             cx,
-            8.0,
+            4.5,
             0,
             {
                 "1": f"M{ch}_1B",
@@ -574,7 +587,7 @@ def build_netlist_and_placement() -> None:
                 "3": f"M{ch}_2A",
                 "4": f"M{ch}_2B",
             },
-            ref_offset=(0.0, -3.0),
+            ref_offset=(0.0, -2.5),
         )
 
     # 12 V DC Motor Power Screw Terminal (top-center)
@@ -583,38 +596,41 @@ def build_netlist_and_placement() -> None:
         "Conn_01x02_Power",
         "VMOT_12V",
         "parts:TerminalBlock_1x02_P5.00mm",
-        35.0,
-        6.8,
+        28.0,
+        4.7,
         0,
         {"1": "VMOT", "2": "GND"},
-        ref_offset=(0.0, -5.0),
+        ref_offset=(0.0, 5.2),
+        hide_ref=True,
     )
 
     # 2x 100 uF 35 V Bulk Electrolytic Capacitors (rot=180: pad2 GND left, pad1 VMOT right)
-    add_comp("C2", "C_Polarized", "100uF_35V", "parts:CP_Radial_D8.0mm_P3.50mm", 26.2, 18.2, 180, {"1": "VMOT", "2": "GND"}, ref_offset=(-5.3, 0.0))
-    add_comp("C1", "C_Polarized", "100uF_35V", "parts:CP_Radial_D8.0mm_P3.50mm", 60.2, 18.2, 180, {"1": "VMOT", "2": "GND"}, ref_offset=(0.0, 5.2))
+    add_comp("C2", "C_Polarized", "100uF_35V", "parts:CP_Radial_D8.0mm_P3.50mm", 21.9, 13.8, 180, {"1": "VMOT", "2": "GND"}, ref_offset=(0.0, 5.2), hide_ref=True)
+    add_comp("C1", "C_Polarized", "100uF_35V", "parts:CP_Radial_D8.0mm_P3.50mm", 50.0, 13.8, 180, {"1": "VMOT", "2": "GND"}, ref_offset=(0.0, 5.2), hide_ref=True)
 
-    # 2x 100 nF VIO Decoupling Capacitors (rot=180: pad2 GND left, pad1 +3V3 right)
-    add_comp("C4", "C", "100nF", "parts:C_Disc_D5.0mm_P5.08mm", 9.0, 17.5, 180, {"1": "+3V3_A2", "2": "GND"}, ref_offset=(0.0, 2.6))
-    add_comp("C3", "C", "100nF", "parts:C_Disc_D5.0mm_P5.08mm", 43.0, 17.5, 180, {"1": "+3V3_A1", "2": "GND"}, ref_offset=(0.0, 2.6))
+    # 2x 100 nF VIO Decoupling Capacitors (vertical!)
+    # C4 (rot=270): pad1 +3V3_A2 top (6.2, 11.26), pad2 GND bottom (6.2, 16.34)
+    add_comp("C4", "C", "100nF", "parts:C_Disc_D5.0mm_P5.08mm", 6.2, 13.8, 270, {"1": "+3V3_A2", "2": "GND"}, ref_offset=(0.0, -2.4))
+    # C3 (rot=90): pad2 GND top (35.4, 9.66), pad1 +3V3_A1 bottom (35.4, 14.74)
+    add_comp("C3", "C", "100nF", "parts:C_Disc_D5.0mm_P5.08mm", 35.4, 12.2, 90, {"1": "+3V3_A1", "2": "GND"}, ref_offset=(0.0, -2.4), hide_ref=True)
 
     # 1x 100 nF XIAO 3.3 V Decoupling Capacitor (rot=270: pad1 +3V3 top, pad2 GND bottom)
-    add_comp("C5", "C", "100nF", "parts:C_Disc_D5.0mm_P5.08mm", 21.5, 60.31, 270, {"1": "+3V3", "2": "GND"}, ref_offset=(0.0, -2.5))
+    add_comp("C5", "C", "100nF", "parts:C_Disc_D5.0mm_P5.08mm", 14.2, 53.0, 270, {"1": "+3V3", "2": "GND"}, ref_offset=(0.0, -2.4))
 
-    # 2x 10 kOhm active-low EN pull-up resistors (keep both motors safely disabled on boot/reset)
-    # R2 connects M2_EN (24.34) to +3V3 (34.50); R1 connects +3V3 (39.50) to M1_EN (49.66) bridging M1_DIR & M1_STEP!
-    add_comp("R2", "R", "10k", "parts:R_Axial_DIN0207_P10.16mm", 29.42, 42.8, 0, {"1": "M2_EN", "2": "+3V3"}, ref_offset=(0.0, -2.2))
-    add_comp("R1", "R", "10k", "parts:R_Axial_DIN0207_P10.16mm", 44.58, 42.8, 0, {"1": "+3V3", "2": "M1_EN"}, ref_offset=(0.0, -2.2))
+    # 2x 10 kOhm active-low EN pull-up resistors
+    # R2 (P7.62): M2_EN (18.49) <-> +3V3 (26.11); R1 (P10.16): +3V3 (29.42) <-> M1_EN (39.58), bridging GND(31.4), M1_DIR(33.11) & M1_STEP(35.65)!
+    add_comp("R2", "R", "10k", "parts:R_Axial_DIN0207_P7.62mm", 22.3, 37.5, 0, {"1": "M2_EN", "2": "+3V3"}, ref_offset=(0.0, -2.0), hide_ref=True)
+    add_comp("R1", "R", "10k", "parts:R_Axial_DIN0207_P10.16mm", 34.5, 37.5, 0, {"1": "+3V3", "2": "M1_EN"}, ref_offset=(0.0, -2.0), hide_ref=True)
 
     # 4x top-side 22 AWG wire jumpers — all strictly on <20 mA 3.3 V logic!
-    # JP1 (15.24mm vertical): hops +3V3 over y=31.0 Star GND bar -> +3V3_TOP
-    add_comp("JP1", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P15.24mm", 34.0, 31.0, 90, {"1": "+3V3", "2": "+3V3_TOP"}, ref_offset=(0.0, -2.2))
-    # JP2 (12.70mm horizontal): hops +3V3_TOP over J3.2 GND & A1.9 GND -> +3V3_A1 (A1.10/C3.1)
-    add_comp("JP2", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P12.70mm", 39.5, 21.0, 0, {"1": "+3V3_TOP", "2": "+3V3_A1"}, ref_offset=(-1.5, 2.0))
-    # JP3 (10.16mm horizontal): hops +3V3_TOP over J3.1->C2.1 VMOT trace -> +3V3_A2 (A2.10/C4.1)
-    add_comp("JP3", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P10.16mm", 29.3, 12.4, 0, {"1": "+3V3_A2", "2": "+3V3_TOP"}, ref_offset=(-2.5, -1.9))
+    # JP1 (12.70mm vertical): hops +3V3 over y=27.2 Star GND bar -> +3V3_TOP
+    add_comp("JP1", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P12.70mm", 27.3, 27.2, 90, {"1": "+3V3", "2": "+3V3_TOP"}, ref_offset=(0.0, -2.0), hide_ref=True)
+    # JP2 (7.62mm horizontal): hops +3V3_TOP over J3.2 GND trunk -> +3V3_A1 (C3.1/A1.10)
+    add_comp("JP2", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P7.62mm", 31.2, 17.5, 0, {"1": "+3V3_TOP", "2": "+3V3_A1"}, ref_offset=(0.0, -1.8), hide_ref=True)
+    # JP3 (15.24mm vertical, left margin x=2.2): hops +3V3 over y=27.2 Star GND bar -> +3V3_A2 (C4.1/A2.10)
+    add_comp("JP3", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P15.24mm", 2.2, 27.2, 90, {"1": "+3V3", "2": "+3V3_A2"}, ref_offset=(0.0, -2.0), hide_ref=True)
     # JP4 (10.16mm vertical): hops M2_STEP cleanly over horizontal M2_DIR trace
-    add_comp("JP4", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P10.16mm", 11.65, 48.88, 90, {"1": "M2_STEP_IN", "2": "M2_STEP"}, ref_offset=(0.0, 2.2))
+    add_comp("JP4", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P10.16mm", 7.65, 42.0, 90, {"1": "M2_STEP_IN", "2": "M2_STEP"}, ref_offset=(0.0, 2.2))
 
 
 # ---------------------------------------------------------------------------
@@ -702,9 +718,9 @@ def write_schematic() -> None:
         f'  (uuid "{root_uuid}")',
         '  (paper "A3")',
         "  (title_block",
-        '    (title "CDPR Cube Modular XIAO RP2040 + 2x TMC2208 Unit (Single-Sided FR2 THT, 70x68mm)")',
+        '    (title "CDPR Cube Compact XIAO RP2040 + 2x TMC2208 Unit (Single-Sided FR2, 56x60mm)")',
         '    (date "2026-12-02")',
-        '    (rev "1.0")',
+        '    (rev "2.0")',
         '    (company "CDPR Cube Project - 4x Units via 4-Port USB Hub = 8 Motors (TMC2208 Components-Up)")',
         "  )",
         "  (lib_symbols",
@@ -765,7 +781,6 @@ def write_schematic() -> None:
                     f'(effects (font (size 1.143 1.143)) (justify {just} bottom)) (uuid "{uid(f"lbl_{ref}_{pnum}")}"))'
                 )
 
-    # PWR_FLAG on jumped VIO rails so KiCad ERC knows VIO power_in pins are driven
     for idx, pnet in enumerate(["+3V3_A2", "+3V3_A1"]):
         fx = 76.2 + idx * 38.1
         fy = 215.9
@@ -808,91 +823,95 @@ def build_tracks() -> list[tuple[str, float, list[tuple[float, float]]]]:
         for apin, jpin, suffix in [(11, 1, "1B"), (12, 2, "1A"), (13, 3, "2A"), (14, 4, "2B")]:
             tr(f"M{ch}_{suffix}", 1.20, [pad_world(aref, str(apin)), pad_world(jref, str(jpin))])
 
-    # 2. High-current 12 V VMOT Bus (1.8 mm trunk, 1.5 mm drops to C1/C2 & A1/A2.16)
-    j3_1 = pad_world("J3", "1")  # (32.5, 7.5)
-    c1_p, a1_v = pad_world("C1", "1"), pad_world("A1", "16")  # (61.95, 17.5), (60.89, 24.65)
-    c2_p, a2_v = pad_world("C2", "1"), pad_world("A2", "16")  # (27.95, 17.5), (26.89, 24.65)
+    # 2. High-current 12 V VMOT Bus (1.6/1.4 mm trunk & drops to C1/C2 & A1/A2.16)
+    j3_1 = pad_world("J3", "1")  # (25.5, 4.7)
+    c1_p, a1_v = pad_world("C1", "1"), pad_world("A1", "16")  # (51.25, 13.8), (50.89, 20.85)
+    c2_p, a2_v = pad_world("C2", "1"), pad_world("A2", "16")  # (22.65, 13.8), (22.89, 20.85)
 
-    # Right branch: J3.1 -> UP to y=2.0 -> RIGHT to x=61.95 -> DOWN into C1.1 -> A1.16
-    tr("VMOT", 1.80, [j3_1, (j3_1[0], 2.0), (c1_p[0], 2.0)])
-    tr("VMOT", 1.50, [(c1_p[0], 2.0), c1_p, (c1_p[0], 23.6), a1_v])
+    # Right branch: J3.1 -> UP to y=1.5 -> RIGHT above J1 to x=48.6 -> DOWN-RIGHT into C1.1 -> A1.16
+    tr("VMOT", 1.50, [j3_1, (j3_1[0], 1.5), (48.4, 1.5), (48.4, 7.6), (c1_p[0], 10.45), c1_p, (c1_p[0], 20.49), a1_v])
+    # Left branch: J3.1 -> DOWN-LEFT into C2.1 -> A2.16
+    tr("VMOT", 1.50, [j3_1, (25.5, 9.0), (c2_p[0], 11.85), c2_p, (c2_p[0], 20.61), a2_v])
 
-    # Left branch: J3.1 -> DOWN to y=9.5 -> LEFT-DOWN to x=27.95 -> DOWN straight under JP3(28.8,11.2) -> C2.1 -> A2.16
-    tr("VMOT", 1.50, [j3_1, (32.5, 9.0), (28.8, 10.5), (28.8, 14.5), (c2_p[0], 15.5), c2_p, (c2_p[0], 23.6), a2_v])
+    # 3. Star GND Backbone (2.0 mm horizontal driver bar at y=27.2 + center spine from J3.2 down to U1.13!)
+    j3_2 = pad_world("J3", "2")  # (30.5, 4.7)
+    a2_gl, a1_gm = pad_world("A2", "9"), pad_world("A1", "15")  # (5.11, 20.85), (48.35, 20.85)
+    tr("GND", 1.50, [j3_2, (30.5, 27.2)])
+    tr("GND", 2.00, [(a2_gl[0], 27.2), (a1_gm[0], 27.2)])
 
-    # 3. Star GND Backbone (2.0 mm horizontal driver bar at y=31.0 + center trunk from J3.2)
-    j3_2 = pad_world("J3", "2")  # (37.5, 7.5)
-    a2_gl, a1_gm = pad_world("A2", "9"), pad_world("A1", "15")
-    tr("GND", 1.60, [j3_2, (37.5, 31.0)])
-    tr("GND", 2.00, [(a2_gl[0], 31.0), (a1_gm[0], 31.0)])
-
-    for aref, cbulk, cvio in [("A2", "C2", "C4"), ("A1", "C1", "C3")]:
+    # Connect A2 & A1 GND pins and bulk/VIO caps to Star GND
+    for aref, cbulk in [("A2", "C2"), ("A1", "C1")]:
         gm = pad_world(aref, "15")
         gl = pad_world(aref, "9")
         ms1 = pad_world(aref, "2")
         ms2 = pad_world(aref, "3")
         cbm = pad_world(cbulk, "2")
-        cvm = pad_world(cvio, "2")
-        tr("GND", 1.40, [cbm, (cbm[0], 23.5), gm, (gm[0], 31.0)])
-        tr("GND", 0.80, [ms1, (ms1[0], 31.0)])
-        tr("GND", 0.80, [ms2, (ms2[0], 31.0)])
-        tr("GND", 1.00, [cvm, (cvm[0], 19.5), (gl[0], 22.15), gl, (gl[0], 31.0)])
+        tr("GND", 1.30, [cbm, (cbm[0], 19.6), gm, (gm[0], 27.2)])
+        tr("GND", 0.80, [ms1, (ms1[0], 27.2)])
+        tr("GND", 0.80, [ms2, (ms2[0], 27.2)])
+        tr("GND", 1.00, [gl, (gl[0], 27.2)])
 
-    # Tie Star GND bar down left margin (x=2.2) into bottom GND pour, C5.2 & U1.13
-    u1_gnd = pad_world("U1", "13")  # (27.38, 61.58)
-    c5_gnd = pad_world("C5", "2")   # (21.5, 62.85)
-    tr("GND", 1.20, [(a2_gl[0], 31.0), (2.2, 31.0), (2.2, 57.5), (7.5, 62.8), c5_gnd, (25.5, 62.85), (26.77, 61.58), u1_gnd])
+    c4_gnd = pad_world("C4", "2")  # (6.2, 16.34)
+    c3_gnd = pad_world("C3", "2")  # (35.4, 9.66)
+    tr("GND", 0.80, [c4_gnd, (a2_gl[0], 17.43), a2_gl])
+    tr("GND", 0.80, [c3_gnd, (30.5, c3_gnd[1])])
 
-    # 4. 3.3 V Logic Power (+3V3 -> C5.1, R2.2, R1.1, JP1 -> +3V3_TOP -> JP2/JP3 -> A1/A2 VIO)
-    u1_3v3 = pad_world("U1", "12")  # (27.38, 59.04)
-    c5_3v3 = pad_world("C5", "1")   # (21.5, 57.77)
-    r2_2 = pad_world("R2", "2")     # (34.50, 42.8)
-    r1_1 = pad_world("R1", "1")     # (39.50, 42.8)
-    jp1_1, jp1_2 = pad_world("JP1", "1"), pad_world("JP1", "2")  # (34.0, 38.62), (34.0, 23.38)
-    jp2_1, jp2_2 = pad_world("JP2", "1"), pad_world("JP2", "2")  # (33.15, 21.0), (45.85, 21.0)
-    jp3_1, jp3_2 = pad_world("JP3", "1"), pad_world("JP3", "2")  # (23.72, 11.2), (33.88, 11.2)
-    c3_1, a1_vio = pad_world("C3", "1"), pad_world("A1", "10")   # (45.54, 17.5), (45.65, 24.65)
-    c4_1, a2_vio = pad_world("C4", "1"), pad_world("A2", "10")   # (11.54, 17.5), (11.65, 24.65)
+    # Center GND drop from y=27.2 Star GND bar down at x=30.8 (clear of A1.8), jog to x=31.4 under R1 into U1 corridor -> U1.13 & C5.2!
+    u1_gnd = pad_world("U1", "13")  # (20.38, 54.58)
+    c5_gnd = pad_world("C5", "2")   # (14.2, 55.54)
+    tr("GND", 0.90, [(30.8, 27.2), (30.8, 35.0), (31.4, 35.6), (31.4, 54.58), u1_gnd, (15.16, 54.58), c5_gnd])
 
-    tr("+3V3", 0.60, [u1_3v3, (22.77, 59.04), c5_3v3])
-    tr("+3V3", 0.60, [u1_3v3, (34.5, 59.04), r2_2, (34.0, 42.3), jp1_1])
-    tr("+3V3", 0.60, [r2_2, r1_1])
+    # 4. 3.3 V Logic Power (+3V3 -> C5.1 -> JP3 -> +3V3_A2; +3V3 -> R2.2/R1.1/JP1 -> +3V3_TOP -> JP2 -> +3V3_A1)
+    u1_3v3 = pad_world("U1", "12")  # (20.38, 52.04)
+    c5_3v3 = pad_world("C5", "1")   # (14.2, 50.46)
+    r2_2 = pad_world("R2", "2")     # (26.11, 37.5)
+    r1_1 = pad_world("R1", "1")     # (29.42, 37.5)
+    jp1_1, jp1_2 = pad_world("JP1", "1"), pad_world("JP1", "2")  # (27.3, 33.55), (27.3, 20.85)
+    jp2_1, jp2_2 = pad_world("JP2", "1"), pad_world("JP2", "2")  # (27.39, 17.5), (35.01, 17.5)
+    jp3_1, jp3_2 = pad_world("JP3", "1"), pad_world("JP3", "2")  # (2.2, 34.82), (2.2, 19.58)
+    c3_1, a1_vio = pad_world("C3", "1"), pad_world("A1", "10")   # (35.4, 14.74), (35.65, 20.85)
+    c4_1, a2_vio = pad_world("C4", "1"), pad_world("A2", "10")   # (6.2, 11.26), (7.65, 20.85)
 
-    # +3V3_TOP: JP1.2(34.0, 23.38) -> JP2.1(33.15, 21.0) & UP to JP3.2(34.38, 12.4)
-    tr("+3V3_TOP", 0.60, [jp1_2, (34.0, 21.85), jp2_1])
-    tr("+3V3_TOP", 0.60, [jp1_2, (34.0, 12.78), jp3_2])
+    # Left +3V3 branch: U1.12 -> C5.1 -> LEFT to x=2.2 -> UP along left edge outside M2_DIR/STEP -> JP3.1
+    tr("+3V3", 0.60, [u1_3v3, (15.78, 52.04), c5_3v3, (2.2, 50.46), jp3_1])
+    # Center +3V3 branch: U1.12 -> RIGHT to x=27.3 -> UP inside U1 corridor -> R2.2 -> JP1.1 & R1.1
+    tr("+3V3", 0.60, [u1_3v3, (27.3, 52.04), (27.3, 37.5), jp1_1])
+    tr("+3V3", 0.60, [r2_2, (27.3, 37.5), r1_1])
 
-    # +3V3_A1: JP2.2(45.85, 21.0) -> C3.1(45.54, 17.5) & A1.10(45.65, 24.65)
-    tr("+3V3_A1", 0.60, [c3_1, (45.85, 17.81), jp2_2, (45.85, 24.45), a1_vio])
+    # +3V3_TOP: JP1.2(27.3, 20.85) -> JP2.1(27.39, 17.5)
+    tr("+3V3_TOP", 0.60, [jp1_2, (27.39, 20.76), jp2_1])
 
-    # +3V3_A2: JP3.1(24.22, 12.4) -> UP to y=2.2 -> LEFT above J2 to x=11.54 -> DOWN to C4.1 -> A2.10
-    tr("+3V3_A2", 0.60, [jp3_1, (24.5, 12.12), (24.5, 2.2), (11.54, 2.2), c4_1, (11.54, 24.54), a2_vio])
+    # +3V3_A1: C3.1(35.4, 14.74) -> JP2.2(35.01, 17.5) -> A1.10(35.65, 20.85)
+    tr("+3V3_A1", 0.60, [c3_1, (35.01, 15.13), jp2_2, (35.65, 18.14), a1_vio])
+
+    # +3V3_A2: JP3.2(2.2, 19.58) -> UP along left margin to y=11.26 -> C4.1(6.2, 11.26) -> RIGHT-DOWN to A2.10(7.65, 20.85)
+    tr("+3V3_A2", 0.60, [jp3_2, (2.2, 11.26), c4_1, (8.3, 13.36), (8.3, 19.5), (7.65, 20.15), a2_vio])
 
     # 5. Motor 2 Logic Signals (U1 left col -> A2, JP4 hops M2_STEP over M2_DIR)
-    u1_d7, a2_dir = pad_world("U1", "8"), pad_world("A2", "8")   # (27.38, 48.88) -> (9.11, 37.35)
-    u1_d8, a2_stp = pad_world("U1", "9"), pad_world("A2", "7")   # (27.38, 51.42) -> (11.65, 37.35)
-    jp4_1, jp4_2 = pad_world("JP4", "1"), pad_world("JP4", "2")  # (11.65, 53.96), (11.65, 43.80)
-    u1_d9, a2_en = pad_world("U1", "10"), pad_world("A2", "1")   # (27.38, 53.96) -> (26.89, 37.35)
-    r2_1 = pad_world("R2", "1")                                   # (24.34, 42.8)
+    u1_d7, a2_dir = pad_world("U1", "8"), pad_world("A2", "8")   # (20.38, 41.88) -> (5.11, 33.55)
+    u1_d8, a2_stp = pad_world("U1", "9"), pad_world("A2", "7")   # (20.38, 44.42) -> (7.65, 33.55)
+    jp4_1, jp4_2 = pad_world("JP4", "1"), pad_world("JP4", "2")  # (7.65, 47.08), (7.65, 36.92)
+    u1_d9, a2_en = pad_world("U1", "10"), pad_world("A2", "1")   # (20.38, 46.96) -> (22.89, 33.55)
+    r2_1 = pad_world("R2", "1")                                   # (18.49, 37.5)
 
-    tr("M2_DIR", 0.50, [u1_d7, (9.11, 48.88), a2_dir])
-    tr("M2_STEP_IN", 0.50, [u1_d8, (22.0, 51.42), (19.46, 53.96), jp4_1])
+    tr("M2_DIR", 0.50, [u1_d7, (5.11, 41.88), a2_dir])
+    tr("M2_STEP_IN", 0.50, [u1_d8, (15.0, 44.42), (12.34, 47.08), jp4_1])
     tr("M2_STEP", 0.50, [jp4_2, a2_stp])
-    # M2_EN goes RIGHT into U1 center corridor (x=31.0), UP to y=46.0, LEFT-UP to R2.1 -> A2.1
-    tr("M2_EN", 0.50, [u1_d9, (31.0, 53.96), (31.0, 46.5), (27.3, 42.8), r2_1])
-    tr("M2_EN", 0.50, [(27.3, 42.8), (26.89, 42.39), a2_en])
+    # M2_EN goes RIGHT into U1 corridor (x=24.3), UP to y=39.5, LEFT to R2.1 & UP to A2.1
+    tr("M2_EN", 0.50, [u1_d9, (24.3, 46.96), (24.3, 39.5), (22.89, 38.09), a2_en])
+    tr("M2_EN", 0.50, [(22.89, 38.09), (22.3, 37.5), r2_1])
 
     # 6. Motor 1 Logic Signals (U1 right col -> A1, ZERO crossings!)
-    u1_d2, a1_dir = pad_world("U1", "3"), pad_world("A1", "8")   # (42.62, 59.04) -> (43.11, 37.35)
-    u1_d1, a1_stp = pad_world("U1", "2"), pad_world("A1", "7")   # (42.62, 61.58) -> (45.65, 37.35)
-    u1_d0, a1_en = pad_world("U1", "1"), pad_world("A1", "1")    # (42.62, 64.12) -> (60.89, 37.35)
-    r1_2 = pad_world("R1", "2")                                   # (49.66, 42.8)
+    u1_d2, a1_dir = pad_world("U1", "3"), pad_world("A1", "8")   # (35.62, 52.04) -> (33.11, 33.55)
+    u1_d1, a1_stp = pad_world("U1", "2"), pad_world("A1", "7")   # (35.62, 54.58) -> (35.65, 33.55)
+    u1_d0, a1_en = pad_world("U1", "1"), pad_world("A1", "1")    # (35.62, 57.12) -> (50.89, 33.55)
+    r1_2 = pad_world("R1", "2")                                   # (39.58, 37.5)
 
-    # M1_DIR & M1_STEP route cleanly right of U1 and straight under R1(44.58, 42.8)
-    tr("M1_DIR", 0.50, [u1_d2, (46.0, 59.04), (46.0, 48.5), (43.11, 45.61), a1_dir])
-    tr("M1_STEP", 0.50, [u1_d1, (48.5, 61.58), (48.5, 48.5), (45.65, 45.65), a1_stp])
-    tr("M1_EN", 0.50, [u1_d0, (59.5, 64.12), (60.89, 62.73), a1_en])
-    tr("M1_EN", 0.50, [r1_2, (60.89, 42.8)])
+    # M1_STEP turns LEFT ABOVE M1_DIR (y=38.8) and stops at x=35.65; M1_DIR passes below it at y=40.0 to x=33.11!
+    tr("M1_STEP", 0.50, [u1_d1, (41.0, 54.58), (41.0, 41.6), (38.2, 38.8), (35.65, 38.8), a1_stp])
+    tr("M1_DIR", 0.50, [u1_d2, (38.5, 52.04), (38.5, 42.3), (36.2, 40.0), (33.11, 40.0), a1_dir])
+    tr("M1_EN", 0.50, [u1_d0, (48.0, 57.12), (50.89, 54.23), a1_en])
+    tr("M1_EN", 0.50, [r1_2, (50.89, 37.5)])
 
     return tracks
 
@@ -979,8 +998,8 @@ def write_pcb() -> None:
         )
 
     silk_texts = [
-        ("CDPR XIAO+2xTMC2208 v1.0", 16.0, 66.2, 0.9, 0),
-        ("COMP-UP DRIVERS", 54.0, 66.2, 0.9, 0),
+        ("XIAO+2xTMC 1S", 11.5, 58.6, 0.9, 0),
+        ("COMP-UP", 45.0, 58.6, 0.9, 0),
     ]
     for txt, tx, ty, sz, rot in silk_texts:
         lines.append(
@@ -1001,7 +1020,7 @@ def write_pcb() -> None:
             seg_idx += 1
 
     # Bottom GND pour zone (B.Cu, island_removal_mode 0 = ALWAYS remove isolated islands!)
-    m, cm = 0.8, 3.5
+    m, cm = 0.7, 3.3
     zpts = [(cm, m), (w - cm, m), (w - m, cm), (w - m, h - cm), (w - cm, h - m), (cm, h - m), (m, h - cm), (m, cm)]
     pts_str = " ".join(f"(xy {x:.2f} {y:.2f})" for x, y in zpts)
     lines.append(
@@ -1024,7 +1043,7 @@ def main() -> None:
     build_netlist_and_placement()
     write_schematic()
     write_pcb()
-    print(f"Wrote KiCad 10.0 project to {KICAD_DIR}")
+    print(f"Wrote compact 1-sided KiCad 10.0 project ({BOARD_W}x{BOARD_H} mm) to {KICAD_DIR}")
 
 
 if __name__ == "__main__":

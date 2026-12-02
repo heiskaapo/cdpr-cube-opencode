@@ -97,12 +97,13 @@ Two single-sided (`B.Cu` only, `0` vias, all-THT) boards sized strictly under Aa
 
 ---
 
-## Modular 2-Motor XIAO Unit (4× Units via 4-Port USB Hub = 8 Motors, Single-Sided FR2)
+## Modular 2-Motor XIAO Units (4× Units via 4-Port USB Hub = 8 Motors, FR-2)
 
-A self-contained single-sided (`B.Cu` only, `0` vias, all-THT) **`70.0 × 68.0 mm`** board combining **1× Seeed XIAO RP2040** and **2× TMC2208 StepStick drivers (mirrored components-up footprint `TMC2208_StepStick_DIP16_CompUp`)**. Fabricate **4× identical units** and connect them to a **4-port laptop USB hub** to control all 8 motors directly with `stepper_control/stepper_control.ino` (`M1: STEP=D1, DIR=D2, EN=D0`; `M2: STEP=D8, DIR=D7, EN=D9`):
+Two ultra-compact all-THT FR-2 boards combining **1× Seeed XIAO RP2040** and **2× TMC2208 StepStick drivers (mirrored components-up footprint `TMC2208_StepStick_DIP16_CompUp`)**. Fabricate **4× identical units** of either variant and connect them to a **4-port laptop USB hub** to control all 8 motors directly with `stepper_control/stepper_control.ino` (`M1: STEP=D1, DIR=D2, EN=D0`; `M2: STEP=D8, DIR=D7, EN=D9`):
 
-| Board | Folder | Size | Copper / Jumpers / Vias | USB-Ready xTool F2 Ultra UV SVG | 3D Assembly Command |
+| Board | Folder | Size & Area | Copper / Jumpers / Vias | USB-Ready xTool F2 Ultra UV SVG(s) | 3D Assembly Command |
 |---|---|---|---:|---|---|
-| **Modular XIAO RP2040 + 2× TMC2208 Unit** *(make 4×)* | `pcb/xiao_2ch_1s/` | `70.0 × 68.0 mm` | `B.Cu` only · 4 jumpers · 0 vias | [`cdpr_xiao_2ch_1s_f2_uv.svg`](./xiao_2ch_1s/fab/xtool_f2_uv/cdpr_xiao_2ch_1s_f2_uv.svg) | `cad run pcb/xiao_2ch_1s/scripts/cdpr_xiao_2ch_1s_3d.py` |
+| **Modular XIAO + 2× TMC2208 (1-Sided)** *(make 4×)* | `pcb/xiao_2ch_1s/` | `56.0 × 60.0 mm` (`3,360 mm²`) | `B.Cu` only · 4 jumpers · 0 vias | [`cdpr_xiao_2ch_1s_f2_uv.svg`](./xiao_2ch_1s/fab/xtool_f2_uv/cdpr_xiao_2ch_1s_f2_uv.svg) | `cad run pcb/xiao_2ch_1s/scripts/cdpr_xiao_2ch_1s_3d.py` |
+| **Modular XIAO + 2× TMC2208 (2-Sided)** *(make 4×)* | `pcb/xiao_2ch_2s/` | `62.0 × 42.0 mm` (`2,604 mm²`) | `F.Cu` + `B.Cu` · **0 jumpers** · 14 wire-vias (`1.8/0.9 mm`) | [`side1_top_FCu.svg`](./xiao_2ch_2s/fab/xtool_f2_uv/cdpr_xiao_2ch_2s_f2_uv_side1_top_FCu.svg) + [`side2_bot_BCu.svg`](./xiao_2ch_2s/fab/xtool_f2_uv/cdpr_xiao_2ch_2s_f2_uv_side2_bot_BCu.svg) | `cad run pcb/xiao_2ch_2s/scripts/cdpr_xiao_2ch_2s_3d.py` |
 
-- **Verified 0 ERC / 0 DRC / 0 unconnected** in both KiCad 10.0 and `cad`, with `0.00000 mm` drill alignment and `0.5005 mm` minimum net-to-net copper clearance on the pre-mirrored laser SVG.
+- **Verified 0 ERC / 0 DRC / 0 unconnected** in both KiCad 10.0 and `cad`, with `0.00000 mm` drill alignment, `0.5005 mm` minimum net-to-net copper clearance on all laser SVGs, and `0` `F.Cu` tracks touching shrouded THT pads on the 2-sided board (use the same taped-pocket flip procedure as Compact 2-Sided above; solder the 14 open wire-vias flush first, then solder all THT components on `B.Cu`).
