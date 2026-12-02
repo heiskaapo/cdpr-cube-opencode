@@ -64,3 +64,19 @@ Two independent CAM exports (`pcb2gcode/` and `flatcam/`) formatted as RoutePro3
 - `cdpr_driver_board_3d.py` — Builds an interactive 3D populated board model (`cad run pcb/scripts/cdpr_driver_board_3d.py`).
 - `generate_f2_uv_svg.py` — Regenerates `fab/xtool_f2_uv/cdpr_driver_board_f2_uv.svg` from `kicad/cdpr_driver_board.kicad_pcb` and `fab/gerbers/cdpr_driver_board.drl`, verifying zero shorts and `0.00 mm` drill alignment (`uv run --with shapely --with pillow python pcb/scripts/generate_f2_uv_svg.py`).
 - `gcode_to_bungard_plt.py` — Re-converts the `.nc`/`.ngc` files in `fab/bungard_ccd2/` into RoutePro3000 `.plt` files (`python pcb/scripts/gcode_to_bungard_plt.py`).
+
+---
+
+## Compact xTool F2 Ultra UV Variants (Original Rev 2.0 Preserved Above)
+
+Two smaller-area layouts using the exact same THT components, pinouts, and Aalto FabLab FR-2 xTool F2 Ultra UV workflow live in their own self-contained subfolders:
+
+| Variant | Folder | Dimensions & Area | Reduction vs Rev 2.0 | Copper / Jumpers / Vias | USB-Ready xTool F2 Ultra UV SVG(s) |
+|---|---|---|---:|---|---|
+| **Original Rev 2.0** *(preserved)* | `pcb/` | `120 × 92 mm` (`11,040 mm²`) | baseline | `B.Cu` only · 7 jumpers · 0 vias | [`fab/xtool_f2_uv/cdpr_driver_board_f2_uv.svg`](./fab/xtool_f2_uv/cdpr_driver_board_f2_uv.svg) |
+| **Compact 1-Sided (Rev 3.0-1S)** | `pcb/compact_1sided/` | `102 × 65 mm` (`6,630 mm²`) | **−39.9%** | `B.Cu` only · 7 jumpers · 0 vias | [`compact_1sided/fab/xtool_f2_uv/cdpr_driver_compact_1s_f2_uv.svg`](./compact_1sided/fab/xtool_f2_uv/cdpr_driver_compact_1s_f2_uv.svg) |
+| **Compact 2-Sided (Rev 3.0-2S)** | `pcb/compact_2sided/` | `76 × 64 mm` (`4,864 mm²`) | **−55.9%** | `F.Cu` + `B.Cu` · **0 jumpers** · 26 wire-vias (`1.8/0.9 mm`) | [`side1_top_FCu.svg`](./compact_2sided/fab/xtool_f2_uv/cdpr_driver_compact_2s_f2_uv_side1_top_FCu.svg) + [`side2_bot_BCu.svg`](./compact_2sided/fab/xtool_f2_uv/cdpr_driver_compact_2s_f2_uv_side2_bot_BCu.svg) |
+
+- **View Compact 1-Sided 3D:** `cad run pcb/compact_1sided/scripts/cdpr_driver_compact_1s_3d.py`
+- **View Compact 2-Sided 3D:** `cad run pcb/compact_2sided/scripts/cdpr_driver_compact_2s_3d.py`
+- **Double-sided FR-2 flip procedure (Compact 2-Sided):** Tape double-sided FR-2 down (off-center toward exhaust after center auto-focus), run `side1_top_FCu.svg` (`#FE0002` `FR2 Traces` + `#2366FF` `FR2 Cut` outline only) so the taped waste frame forms a precision pocket, flip the cutout PCB left↔right back into the pocket, and run `side2_bot_BCu.svg` (`#FE0002` `FR2 Traces` + `#2366FF` `FR2 Cut` all drills) at the exact same canvas origin. Solder the 26 open `1.8/0.9 mm` wire-vias flush first, then solder all 29 THT components strictly on `B.Cu` (zero `F.Cu` tracks terminate on shrouded socket/terminal/electrolytic pads).
