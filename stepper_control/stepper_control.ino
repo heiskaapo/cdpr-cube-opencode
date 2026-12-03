@@ -211,11 +211,7 @@ const char* probePinHealth(int pin, bool restoreHigh) {
   delayMicroseconds(200);
   const int pd = digitalRead(pin) ? 1 : 0;
 
-#if defined(ARDUINO_SEEED_XIAO_RP2040)
-  pinMode(pin, OUTPUT_2MA);
-#else
   pinMode(pin, OUTPUT);
-#endif
   digitalWrite(pin, HIGH);
   delayMicroseconds(200);
   const int oh = digitalRead(pin) ? 1 : 0;
@@ -224,22 +220,11 @@ const char* probePinHealth(int pin, bool restoreHigh) {
   delayMicroseconds(200);
   const int ol = digitalRead(pin) ? 1 : 0;
 
-  if (oh == 0 && ol == 0) {
-    // Hard short to GND: park high-Z so GPIO never drives HIGH into GND.
-    pinMode(pin, INPUT);
-    return "SHORT_GND";
-  }
-  if (oh == 1 && ol == 1) {
-    // Hard short to VCC: park high-Z so GPIO never sinks LOW from VCC.
-    pinMode(pin, INPUT);
-    return "SHORT_VCC";
-  }
-
-#if defined(ARDUINO_SEEED_XIAO_RP2040)
-  pinMode(pin, OUTPUT);
-#endif
+  // Always restore normal OUTPUT idle state so stepping is never blocked.
   digitalWrite(pin, restoreHigh ? HIGH : LOW);
 
+  if (oh == 0 && ol == 0) return "SHORT_GND";
+  if (oh == 1 && ol == 1) return "SHORT_VCC";
   if (oh == 1 && ol == 0) {
     if (pu == 1 && pd == 1) return "PULLUP_OK";
     if (pu == 0 && pd == 0) return "PULLDN_OK";
@@ -466,9 +451,10 @@ void setup() {
     gpio_init(pins.enable);
     gpio_put(pins.enable, true);
     gpio_set_dir(pins.enable, true);
-    // Protect GPIO if an unused pin is externally shorted to VCC or GND.
-    probePinHealth(pins.step, false);
-    probePinHealth(pins.dir, false);
+    pinMode(pins.step, OUTPUT);
+    digitalWrite(pins.step, LOW);
+    pinMode(pins.dir, OUTPUT);
+    digitalWrite(pins.dir, LOW);
 #else
     digitalWrite(pins.enable, HIGH);
     pinMode(pins.enable, OUTPUT);
