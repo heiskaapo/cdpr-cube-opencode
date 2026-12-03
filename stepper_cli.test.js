@@ -11,12 +11,16 @@ const {
   rpmToHz,
   hzToRpm,
   slewRate,
+  applyTargetDelta,
+  reverseSelected,
+  syncTargets,
+  parseRpmInput,
 } = require('./stepper_cli.js');
 
-test('parseArgs defaults to single-motor M1 auto-port with gentle ramp', () => {
+test('parseArgs defaults to dual-motor (both) auto-port with gentle ramp', () => {
   const opts = parseArgs([]);
   assert.equal(opts.port, 'auto');
-  assert.equal(opts.motor, '1');
+  assert.equal(opts.motor, 'both');
   assert.equal(opts.microsteps, 8);
   assert.equal(opts.fullSteps, 200);
   assert.equal(opts.accelRps2, 2.0);
@@ -31,9 +35,35 @@ test('parseArgs supports both --flag=value and --flag value forms and validates 
   assert.equal(opts.maxRpm, 60);
   assert.equal(opts.selfTest, true);
 
+  assert.equal(parseArgs(['--motor=m1']).motor, '1');
+  assert.equal(parseArgs(['--motor=all']).motor, 'both');
+  assert.equal(parseArgs(['--motor=0']).motor, 'both');
+
   assert.throws(() => parseArgs(['--port=INVALID']));
   assert.throws(() => parseArgs(['--motor=3']));
   assert.throws(() => parseArgs(['--microsteps=7']));
+});
+
+test('dual-motor target helpers adjust, reverse, sync, and parse independent or paired speeds', () => {
+  assert.deepEqual(applyTargetDelta([400, -200], '1', 100, false, 4000), [500, -200]);
+  assert.deepEqual(applyTargetDelta([400, -200], '2', 100, false, 4000), [400, -100]);
+  assert.deepEqual(applyTargetDelta([400, 400], 'both', 100, false, 4000), [500, 500]);
+  assert.deepEqual(applyTargetDelta([400, -400], 'both', 100, true, 4000), [500, -500]);
+
+  assert.deepEqual(reverseSelected([400, -200], '1'), [-400, -200]);
+  assert.deepEqual(reverseSelected([400, -200], '2'), [400, 200]);
+  assert.deepEqual(reverseSelected([400, -200], 'both'), [-400, 200]);
+
+  assert.deepEqual(syncTargets([800, 200], false), [800, 800]);
+  assert.deepEqual(syncTargets([800, 200], true), [800, -800]);
+  assert.deepEqual(syncTargets([0, -600], true), [600, -600]);
+
+  assert.deepEqual(parseRpmInput('30', '1', false, [0, 400], 1600, 4000), [800, 400]);
+  assert.deepEqual(parseRpmInput('-15', '2', false, [800, 0], 1600, 4000), [800, -400]);
+  assert.deepEqual(parseRpmInput('30', 'both', true, [0, 0], 1600, 4000), [800, -800]);
+  assert.deepEqual(parseRpmInput('30 -60', 'both', false, [0, 0], 1600, 4000), [800, -1600]);
+  assert.deepEqual(parseRpmInput('15, 45', '1', false, [0, 0], 1600, 4000), [400, 1200]);
+  assert.equal(parseRpmInput('bad', 'both', false, [0, 0], 1600, 4000), null);
 });
 
 test('selectSingleXiaoPort detects XIAO RP2040 and SAMD21 and prefers Board 1 serial', () => {

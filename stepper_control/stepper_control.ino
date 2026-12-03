@@ -177,6 +177,11 @@ void setContinuous(int idx, long signedRate) {
     stepSetLow(m);
     m.stepHigh = false;
     m.nextEdgeUs = micros() + 500;
+  } else if (!m.stepHigh) {
+    const uint32_t nowUs = micros();
+    if (static_cast<int32_t>(m.nextEdgeUs - nowUs) > static_cast<int32_t>(m.intervalUs)) {
+      m.nextEdgeUs = nowUs + m.intervalUs;
+    }
   }
   updateStatusLed();
 }
@@ -247,7 +252,9 @@ void printPinTest() {
   Serial.print(" dir2=");  Serial.println(probePinHealth(MOTORS[1].dir, false));
 #if defined(ARDUINO_SEEED_XIAO_RP2040)
   for (int i = 0; i < 2; ++i) {
+    gpio_set_drive_strength(MOTORS[i].enable, GPIO_DRIVE_STRENGTH_12MA);
     gpio_set_drive_strength(MOTORS[i].step, GPIO_DRIVE_STRENGTH_12MA);
+    gpio_set_drive_strength(MOTORS[i].dir, GPIO_DRIVE_STRENGTH_12MA);
   }
 #endif
 }
@@ -456,9 +463,10 @@ void setup() {
     gpio_init(pins.enable);
     gpio_put(pins.enable, true);
     gpio_set_dir(pins.enable, true);
+    gpio_set_drive_strength(pins.enable, GPIO_DRIVE_STRENGTH_12MA);
     pinMode(pins.step, OUTPUT_12MA);
     digitalWrite(pins.step, LOW);
-    pinMode(pins.dir, OUTPUT);
+    pinMode(pins.dir, OUTPUT_12MA);
     digitalWrite(pins.dir, LOW);
 #else
     digitalWrite(pins.enable, HIGH);

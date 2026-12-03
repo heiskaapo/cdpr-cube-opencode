@@ -26,7 +26,7 @@ const BOARD_PINOUTS = {
 function parseArgs(argv) {
   const opts = {
     port: 'auto',
-    motor: '1',       // '1' | '2' | 'both'
+    motor: 'both',    // '1' | '2' | 'both'
     microsteps: 8,    // TMC2208 MS1/MS2 = GND -> 1/8 microstepping
     fullSteps: 200,   // NEMA 17 = 200 full steps/rev
     accelRps2: 2.0,   // Gentle ramp (rev/s^2) for safe PSU bring-up
@@ -63,6 +63,7 @@ function parseArgs(argv) {
 
   if (opts.motor === 'm1') opts.motor = '1';
   if (opts.motor === 'm2') opts.motor = '2';
+  if (opts.motor === 'all' || opts.motor === '0') opts.motor = 'both';
   if (!['1', '2', 'both'].includes(opts.motor)) {
     throw new Error(`Invalid --motor "${opts.motor}" (expected 1, 2, or both).`);
   }
@@ -177,6 +178,56 @@ function slewRate(current, target, maxStep) {
   const diff = target - current;
   if (Math.abs(diff) <= maxStep) return target;
   return current + Math.sign(diff) * maxStep;
+}
+
+function applyTargetDelta(targets, motorMode, deltaHz, opposite, maxRateHz) {
+  const [t1, t2] = targets;
+  if (motorMode === '1') {
+    return [clamp(t1 + deltaHz, -maxRateHz, maxRateHz), t2];
+  }
+  if (motorMode === '2') {
+    return [t1, clamp(t2 + deltaHz, -maxRateHz, maxRateHz)];
+  }
+  const d2 = opposite ? -deltaHz : deltaHz;
+  return [clamp(t1 + deltaHz, -maxRateHz, maxRateHz), clamp(t2 + d2, -maxRateHz, maxRateHz)];
+}
+
+function reverseSelected(targets, motorMode) {
+  const [t1, t2] = targets;
+  if (motorMode === '1') return [-t1 || 0, t2];
+  if (motorMode === '2') return [t1, -t2 || 0];
+  return [-t1 || 0, -t2 || 0];
+}
+
+function syncTargets(targets, opposite) {
+  const [t1, t2] = targets;
+  if (t1 !== 0) return [t1, (opposite ? -t1 : t1) || 0];
+  if (t2 !== 0) return [(opposite ? -t2 : t2) || 0, t2];
+  return [0, 0];
+}
+
+function parseRpmInput(raw, motorMode, opposite, currentTargets, stepsPerRev, maxRateHz) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(/[\s,]+/).filter(Boolean);
+  if (parts.length === 1) {
+    const rpm = Number(parts[0]);
+    if (!Number.isFinite(rpm)) return null;
+    const hz = clamp(rpmToHz(rpm, stepsPerRev), -maxRateHz, maxRateHz);
+    if (motorMode === '1') return [hz, currentTargets[1]];
+    if (motorMode === '2') return [currentTargets[0], hz];
+    return [hz, (opposite ? -hz : hz) || 0];
+  }
+  if (parts.length === 2) {
+    const rpm1 = Number(parts[0]);
+    const rpm2 = Number(parts[1]);
+    if (!Number.isFinite(rpm1) || !Number.isFinite(rpm2)) return null;
+    return [
+      clamp(rpmToHz(rpm1, stepsPerRev), -maxRateHz, maxRateHz),
+      clamp(rpmToHz(rpm2, stepsPerRev), -maxRateHz, maxRateHz),
+    ];
+  }
+  return null;
 }
 
 function speedBar(rate, scaleMax, halfWidth = 14) {
@@ -350,7 +401,7 @@ function assertCheck(cond, message) {
   if (!cond) throw new Error(message);
 }
 
-async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel = '1') {
+async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel = 'both') {
   const client = new XiaoSerialClient(port);
   const results = [];
   const warnings = [];
@@ -363,7 +414,8 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
     console.log(`  [WARN] ${name}: ${detail}`);
   };
 
-  console.log(`\nCDPR Single-Motor Pre-PSU ${runFullSelfTest ? 'Self-Test' : 'Check'} (${port}, channel=${motorSel.toUpperCase()})`);
+  const titleScope = motorSel === 'both' ? 'Dual-Motor (M1+M2)' : `Single-Motor (M${motorSel})`;
+  console.log(`\nCDPR ${titleScope} Pre-PSU ${runFullSelfTest ? 'Self-Test' : 'Check'} (${port}, channel=${motorSel.toUpperCase()})`);
   console.log('------------------------------------------------------------------------');
 
   await client.connect();
@@ -372,7 +424,10 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
     const hello = await client.command('HELLO', (l) => l.startsWith('READY LIVE4 '), 2500, 'HELLO');
     const board = hello.includes('RP2040') ? 'RP2040' : hello.includes('SAMD21') ? 'SAMD21' : 'UNKNOWN';
     const ping = await client.command('PING', (l) => l === 'READY STEPPER1', 2000, 'PING');
-    record('Handshake & Firmware', `${hello} / ${ping} (${BOARD_PINOUTS[board]?.m1 || 'custom'})`);
+    const pinoutSummary = BOARD_PINOUTS[board]
+      ? `M1: ${BOARD_PINOUTS[board].m1} | M2: ${BOARD_PINOUTS[board].m2}`
+      : 'custom';
+    record('Handshake & Firmware', `${hello} / ${ping} (${pinoutSummary})`);
 
     // 2. Safe Idle State (active channel EN must be HIGH = disabled before PSU connects)
     await client.command('STOP', (l) => l === 'IDLE', 2000, 'STOP -> IDLE');
@@ -386,7 +441,10 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
       `Active driver not safely disabled at idle (en1=${sIdle.en1}, en2=${sIdle.en2})`
     );
     assertCheck(sIdle.rate1 === 0 && sIdle.rate2 === 0 && sIdle.live === 0, `Non-zero idle state: ${idleRaw}`);
-    record('Safe Idle State (PSU-Ready)', `en1=${sIdle.en1 ? 'HIGH (disabled)' : 'LOW/hi-Z'}, en2=${sIdle.en2 ? 'HIGH (disabled)' : 'LOW/hi-Z'}, rate1=0, live=0`);
+    record(
+      'Safe Idle State (PSU-Ready)',
+      `en1=${sIdle.en1 ? 'HIGH (disabled)' : 'LOW/hi-Z'}, en2=${sIdle.en2 ? 'HIGH (disabled)' : 'LOW/hi-Z'}, rate1=0, rate2=0, live=0`
+    );
 
     // 3. Electrical Pin Short / Continuity Self-Check (PINTEST)
     const pinRaw = await client.command('PINTEST', (l) => l.startsWith('PINTEST '), 2000, 'PINTEST');
@@ -411,13 +469,13 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
     } else if (!m2Healthy) {
       warn(
         'Unused M2 Pins (D7/D8/D9)',
-        `en2=${pins.en2}, step2=${pins.step2}, dir2=${pins.dir2} (parked high-Z by firmware; inspect before using M2)`
+        `en2=${pins.en2}, step2=${pins.step2}, dir2=${pins.dir2} (inspect before using M2)`
       );
     }
     if (motorSel === '2' && !m1Healthy) {
       warn(
         'Unused M1 Pins (D0/D1/D2)',
-        `en1=${pins.en1}, step1=${pins.step1}, dir1=${pins.dir1} (parked high-Z by firmware; inspect before using M1)`
+        `en1=${pins.en1}, step1=${pins.step1}, dir1=${pins.dir1} (inspect before using M1)`
       );
     }
 
@@ -427,105 +485,129 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
       return;
     }
 
-    const activeCh = motorSel === '2' ? 2 : 1;
-    const otherHealthy = activeCh === 1 ? m2Healthy : m1Healthy;
-    const mkLive = (rate) => (activeCh === 1 ? `LIVE ${rate} 0` : `LIVE 0 ${rate}`);
-    const chEn = (s) => (activeCh === 1 ? s.en1 : s.en2);
-    const chOtherEn = (s) => (activeCh === 1 ? s.en2 : s.en1);
-    const chDir = (s) => (activeCh === 1 ? s.dir1 : s.dir2);
-    const chRate = (s) => (activeCh === 1 ? s.rate1 : s.rate2);
-    const chSteps = (s) => (activeCh === 1 ? s.steps1 : s.steps2);
-    const chLabel = activeCh === 1 ? 'M1 (D1/D2/D0)' : 'M2 (D8/D7/D9)';
+    async function verifyLiveBurst(label, r1, r2, holdLoops = 3) {
+      await client.command('LIVE 0 0', (l) => l === 'LIVE OK', 1500, `${label} zero`);
+      const sBefore = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, `${label} pre-status`));
+      const tStart = Date.now();
+      await client.command(`LIVE ${r1} ${r2}`, (l) => l === 'LIVE OK', 1500, `${label} start`);
+      for (let i = 0; i < holdLoops; i++) {
+        await sleep(100);
+        await client.command(`LIVE ${r1} ${r2}`, (l) => l === 'LIVE OK', 1500, `${label} keepalive`);
+      }
+      const sAfter = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, `${label} status`));
+      const elapsedSec = (Date.now() - tStart) / 1000;
+      const d1 = sAfter.steps1 - sBefore.steps1;
+      const d2 = sAfter.steps2 - sBefore.steps2;
 
-    // 4. Forward Stepping + Pulse Rate Verification
-    const fwdRate = 800; // 30 RPM @ 1/8 microsteps
-    const startSteps = chSteps(sIdle);
-    const tFwdStart = Date.now();
-    await client.command(mkLive(fwdRate), (l) => l === 'LIVE OK', 1500, 'LIVE FWD');
-    for (let i = 0; i < 4; i++) {
-      await sleep(100);
-      await client.command(mkLive(fwdRate), (l) => l === 'LIVE OK', 1500, 'LIVE FWD keepalive');
-    }
-    const sFwd = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, 'STATUS FWD'));
-    const fwdElapsedSec = (Date.now() - tFwdStart) / 1000;
-    const fwdDelta = chSteps(sFwd) - startSteps;
-    const fwdExpected = fwdRate * fwdElapsedSec;
-    assertCheck(chEn(sFwd) === 0, `Expected ${chLabel} EN=LOW while running, got ${chEn(sFwd)}`);
-    if (otherHealthy) {
-      assertCheck(chOtherEn(sFwd) === 1, `Expected inactive channel EN=HIGH, got ${chOtherEn(sFwd)}`);
-    }
-    assertCheck(chDir(sFwd) === 1, `Expected ${chLabel} DIR=HIGH for forward, got ${chDir(sFwd)}`);
-    assertCheck(chRate(sFwd) === fwdRate, `Expected rate=${fwdRate}, got ${chRate(sFwd)}`);
-    assertCheck(
-      fwdDelta >= fwdExpected * 0.65 && fwdDelta <= fwdExpected * 1.35,
-      `${chLabel} forward step count out of range: got ${fwdDelta} pulses in ${(fwdElapsedSec * 1000).toFixed(0)} ms (expected ~${Math.round(fwdExpected)})`
-    );
-    record(
-      `${chLabel} Forward Stepping`,
-      `EN=LOW, DIR=HIGH, ${fwdRate} p/s (${hzToRpm(fwdRate, stepsPerRev).toFixed(1)} RPM), +${fwdDelta} real STEP pulses`
-    );
+      if (r1 !== 0) {
+        const exp1 = Math.abs(r1) * elapsedSec;
+        assertCheck(sAfter.en1 === 0, `${label}: expected M1 EN=LOW, got ${sAfter.en1}`);
+        assertCheck(sAfter.dir1 === (r1 > 0 ? 1 : 0), `${label}: expected M1 DIR=${r1 > 0 ? 'HIGH' : 'LOW'}, got ${sAfter.dir1}`);
+        assertCheck(sAfter.rate1 === Math.abs(r1), `${label}: expected rate1=${Math.abs(r1)}, got ${sAfter.rate1}`);
+        assertCheck(
+          d1 >= exp1 * 0.65 && d1 <= exp1 * 1.35,
+          `${label}: M1 step count out of range (${d1} vs ~${Math.round(exp1)} in ${(elapsedSec * 1000).toFixed(0)} ms)`
+        );
+      } else if (m1Healthy) {
+        assertCheck(sAfter.en1 === 1, `${label}: expected inactive M1 EN=HIGH, got ${sAfter.en1}`);
+        assertCheck(d1 === 0, `${label}: expected 0 stray M1 steps, got ${d1}`);
+      }
 
-    // 5. Smooth Reversal & Higher Speed Verification
-    const revRate = -1600; // -60 RPM @ 1/8 microsteps
-    await client.command('LIVE 0 0', (l) => l === 'LIVE OK', 1500, 'LIVE zero transition');
-    const preRevSteps = chSteps(parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, 'STATUS pre-rev')));
-    const tRevStart = Date.now();
-    await client.command(mkLive(revRate), (l) => l === 'LIVE OK', 1500, 'LIVE REV');
-    for (let i = 0; i < 3; i++) {
-      await sleep(100);
-      await client.command(mkLive(revRate), (l) => l === 'LIVE OK', 1500, 'LIVE REV keepalive');
-    }
-    const sRev = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, 'STATUS REV'));
-    const revElapsedSec = (Date.now() - tRevStart) / 1000;
-    const revDelta = chSteps(sRev) - preRevSteps;
-    const revExpected = Math.abs(revRate) * revElapsedSec;
-    assertCheck(chEn(sRev) === 0 && chDir(sRev) === 0, `Expected ${chLabel} enabled & DIR=LOW for reverse (en=${chEn(sRev)}, dir=${chDir(sRev)})`);
-    assertCheck(chRate(sRev) === Math.abs(revRate), `Expected rate=${Math.abs(revRate)}, got ${chRate(sRev)}`);
-    assertCheck(
-      revDelta >= revExpected * 0.65 && revDelta <= revExpected * 1.35,
-      `${chLabel} reverse step count out of range: got ${revDelta} pulses in ${(revElapsedSec * 1000).toFixed(0)} ms (expected ~${Math.round(revExpected)})`
-    );
-    record(
-      `${chLabel} Reverse & DIR Flip`,
-      `EN=LOW, DIR=LOW, ${revRate} p/s (${hzToRpm(revRate, stepsPerRev).toFixed(1)} RPM), +${revDelta} real STEP pulses`
-    );
+      if (r2 !== 0) {
+        const exp2 = Math.abs(r2) * elapsedSec;
+        assertCheck(sAfter.en2 === 0, `${label}: expected M2 EN=LOW, got ${sAfter.en2}`);
+        assertCheck(sAfter.dir2 === (r2 > 0 ? 1 : 0), `${label}: expected M2 DIR=${r2 > 0 ? 'HIGH' : 'LOW'}, got ${sAfter.dir2}`);
+        assertCheck(sAfter.rate2 === Math.abs(r2), `${label}: expected rate2=${Math.abs(r2)}, got ${sAfter.rate2}`);
+        assertCheck(
+          d2 >= exp2 * 0.65 && d2 <= exp2 * 1.35,
+          `${label}: M2 step count out of range (${d2} vs ~${Math.round(exp2)} in ${(elapsedSec * 1000).toFixed(0)} ms)`
+        );
+      } else if (m2Healthy) {
+        assertCheck(sAfter.en2 === 1, `${label}: expected inactive M2 EN=HIGH, got ${sAfter.en2}`);
+        assertCheck(d2 === 0, `${label}: expected 0 stray M2 steps, got ${d2}`);
+      }
 
-    // 6. Immediate STOP + Zero-Drift Verification
+      return { d1, d2 };
+    }
+
+    if (motorSel === 'both') {
+      // 4. Independent M1 Forward Stepping (M2 idle)
+      const m1Fwd = await verifyLiveBurst('M1 FWD', 800, 0, 3);
+      record(
+        'M1 Independent Forward',
+        `EN1=LOW, EN2=HIGH, DIR1=HIGH, 800 p/s (${hzToRpm(800, stepsPerRev).toFixed(1)} RPM), +${m1Fwd.d1} pulses (M2 +0)`
+      );
+
+      // 5. Independent M2 Forward Stepping (M1 idle)
+      const m2Fwd = await verifyLiveBurst('M2 FWD', 0, 800, 3);
+      record(
+        'M2 Independent Forward',
+        `EN1=HIGH, EN2=LOW, DIR2=HIGH, 800 p/s (${hzToRpm(800, stepsPerRev).toFixed(1)} RPM), +${m2Fwd.d2} pulses (M1 +0)`
+      );
+
+      // 6. Simultaneous Dual-Motor Independent Speed & Opposite Direction
+      const dual = await verifyLiveBurst('M1+M2 DUAL', -1200, 1600, 4);
+      record(
+        'Simultaneous M1+M2 Stepping',
+        `EN1=LOW/EN2=LOW, M1=-1200 p/s (+${dual.d1} pulses, DIR=LOW), M2=+1600 p/s (+${dual.d2} pulses, DIR=HIGH)`
+      );
+    } else {
+      const ch = motorSel === '2' ? 2 : 1;
+      const chLabel = ch === 1 ? 'M1 (D1/D2/D0)' : 'M2 (D8/D7/D9)';
+      const fwd = await verifyLiveBurst(`${chLabel} FWD`, ch === 1 ? 800 : 0, ch === 2 ? 800 : 0, 4);
+      record(
+        `${chLabel} Forward Stepping`,
+        `EN=LOW, DIR=HIGH, 800 p/s (${hzToRpm(800, stepsPerRev).toFixed(1)} RPM), +${ch === 1 ? fwd.d1 : fwd.d2} real STEP pulses`
+      );
+      const rev = await verifyLiveBurst(`${chLabel} REV`, ch === 1 ? -1600 : 0, ch === 2 ? -1600 : 0, 3);
+      record(
+        `${chLabel} Reverse & DIR Flip`,
+        `EN=LOW, DIR=LOW, -1600 p/s (${hzToRpm(-1600, stepsPerRev).toFixed(1)} RPM), +${ch === 1 ? rev.d1 : rev.d2} real STEP pulses`
+      );
+    }
+
+    // Immediate STOP + Zero-Drift Verification
     await client.command('STOP', (l) => l === 'IDLE', 1500, 'STOP -> IDLE');
     const sStopA = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, 'STATUS stop A'));
     await sleep(150);
     const sStopB = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, 'STATUS stop B'));
-    assertCheck(chEn(sStopA) === 1 && chEn(sStopB) === 1, `${chLabel} EN failed to disable after STOP`);
-    assertCheck(chSteps(sStopA) === chSteps(sStopB), `Steps continued after STOP (${chSteps(sStopA)} -> ${chSteps(sStopB)})`);
-    record('Immediate STOP & Zero Drift', `EN=HIGH immediately, 0 stray STEP pulses over 150 ms`);
+    assertCheck(!needEn1 || (sStopA.en1 === 1 && sStopB.en1 === 1), 'M1 EN failed to disable after STOP');
+    assertCheck(!needEn2 || (sStopA.en2 === 1 && sStopB.en2 === 1), 'M2 EN failed to disable after STOP');
+    assertCheck(
+      sStopA.steps1 === sStopB.steps1 && sStopA.steps2 === sStopB.steps2,
+      `Steps continued after STOP (M1 ${sStopA.steps1}->${sStopB.steps1}, M2 ${sStopA.steps2}->${sStopB.steps2})`
+    );
+    record('Immediate STOP & Zero Drift', 'EN1/EN2=HIGH immediately, 0 stray STEP pulses over 150 ms');
 
-    // 7. 500 ms Hardware Watchdog Fail-Safe Test
+    // 500 ms Hardware Watchdog Fail-Safe Test
+    const wdCmd = motorSel === '1' ? 'LIVE 400 0' : motorSel === '2' ? 'LIVE 0 400' : 'LIVE 400 400';
     const tWdStart = Date.now();
     const wdPromise = client.waitFor((l) => l === 'LIVE TIMEOUT', 1500, 'LIVE TIMEOUT');
-    await client.command(mkLive(400), (l) => l === 'LIVE OK', 1500, 'LIVE watchdog arm');
+    await client.command(wdCmd, (l) => l === 'LIVE OK', 1500, 'LIVE watchdog arm');
     await wdPromise;
     const wdMs = Date.now() - tWdStart;
     const sWd = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, 'STATUS post-watchdog'));
     assertCheck(wdMs >= 420 && wdMs <= 900, `Watchdog tripped at unexpected time: ${wdMs} ms`);
     assertCheck(
-      chEn(sWd) === 1 && (!otherHealthy || chOtherEn(sWd) === 1) && sWd.live === 0,
-      `Active driver not disabled after watchdog timeout: ${JSON.stringify(sWd)}`
+      (!needEn1 || sWd.en1 === 1) && (!needEn2 || sWd.en2 === 1) && sWd.live === 0,
+      `Active driver(s) not disabled after watchdog timeout: ${JSON.stringify(sWd)}`
     );
-    record('500 ms Watchdog Auto-Shutoff', `LIVE TIMEOUT tripped in ${wdMs} ms -> ${chLabel} EN=HIGH`);
+    record('500 ms Watchdog Auto-Shutoff', `LIVE TIMEOUT tripped in ${wdMs} ms -> EN1/EN2=HIGH`);
 
-    // 8. Overspeed & Malformed Command Rejection
-    const errOver = await client.command('LIVE 99999 0', (l) => l.startsWith('ERR '), 1500, 'overspeed ERR');
+    // Overspeed & Malformed Command Rejection
+    const errOver1 = await client.command('LIVE 99999 0', (l) => l.startsWith('ERR '), 1500, 'overspeed M1 ERR');
+    const errOver2 = await client.command('LIVE 0 99999', (l) => l.startsWith('ERR '), 1500, 'overspeed M2 ERR');
     const errBad = await client.command('BOGUSCMD', (l) => l.startsWith('ERR '), 1500, 'bad cmd ERR');
     const sFinal = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, 'STATUS final'));
     assertCheck(
-      chEn(sFinal) === 1 && (!otherHealthy || chOtherEn(sFinal) === 1) && sFinal.rate1 === 0 && sFinal.rate2 === 0,
+      (!needEn1 || sFinal.en1 === 1) && (!needEn2 || sFinal.en2 === 1) && sFinal.rate1 === 0 && sFinal.rate2 === 0,
       'Final state not safe idle'
     );
-    record('Overspeed & Bad-Cmd Guard', `Rejected with "${errOver}" & "${errBad}"; ${chLabel} remains disabled`);
+    record('Overspeed & Bad-Cmd Guard', `Rejected with "${errOver1}", "${errOver2}", & "${errBad}"; drivers remain disabled`);
 
     console.log('------------------------------------------------------------------------');
     console.log(`ALL ${results.length} PRE-PSU HARDWARE TESTS PASSED (${warnings.length} warning${warnings.length === 1 ? '' : 's'})!`);
-    console.log('XIAO is idle (Green LED ON, EN=HIGH). Run "node stepper_cli.js" to control motor speed.\n');
+    console.log('XIAO is idle (Green LED ON, EN=HIGH). Run "node stepper_cli.js" to control M1 & M2.\n');
   } finally {
     try {
       client.send('STOP');
@@ -537,18 +619,18 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
 function printHelp() {
   console.log(`Usage: node stepper_cli.js [options]
 
-Interactive watchdog-protected single-XIAO motor speed CLI & pre-PSU tester
+Interactive watchdog-protected dual-motor (M1 + M2) single-XIAO speed CLI & pre-PSU tester
 (supports both Seeed XIAO RP2040 and Seeed XIAO SAMD21).
 
 Options:
   --port=<COMx|auto>   Serial COM port (default: auto)
-  --motor=<1|2|both>   Initial motor selection (default: 1)
+  --motor=<1|2|both>   Initial motor selection (default: both)
   --microsteps=<n>     Driver microsteps per full step (default: 8)
   --full-steps=<n>     Motor full steps per rev (default: 200)
   --accel=<rev/s^2>    Smooth acceleration limit in rev/s^2 (default: 2.0)
   --max-rpm=<n>        Max RPM cap (default: 150, bounded by 4000 pulses/s)
-  --check              Verify USB handshake and safe EN=HIGH idle state only
-  --self-test          Run full pre-PSU hardware/firmware verification suite
+  --check              Verify USB handshake, safe EN=HIGH idle, and pin health
+  --self-test          Run full pre-PSU dual/single-channel verification suite
   --help, -h           Show this help
 `);
 }
@@ -570,7 +652,8 @@ async function runInteractive(opts, portInfo) {
     statusMsg: `Opening ${portInfo.address}...`,
     motorMode: opts.motor, // '1' | '2' | 'both'
     opposite: false,
-    targetRate: 0,
+    target1: 0,
+    target2: 0,
     actual1: 0,
     actual2: 0,
     lastSent1: 0,
@@ -586,55 +669,54 @@ async function runInteractive(opts, portInfo) {
   const client = new XiaoSerialClient(portInfo.address);
   let tickTimer = null;
 
-  function desiredRates() {
-    const t = state.targetRate;
-    if (state.motorMode === '1') return [t, 0];
-    if (state.motorMode === '2') return [0, t];
-    return [t, state.opposite ? -t : t];
-  }
-
   function render() {
     if (state.typingSpeed) return;
-    const [d1, d2] = desiredRates();
     const pins = BOARD_PINOUTS[state.board] || BOARD_PINOUTS.RP2040;
     const modeLabel =
       state.motorMode === '1'
-        ? 'MOTOR 1 ONLY (single-motor)'
+        ? 'MOTOR 1 SELECTED (M2 stays at its own target)'
         : state.motorMode === '2'
-          ? 'MOTOR 2 ONLY (single-motor)'
+          ? 'MOTOR 2 SELECTED (M1 stays at its own target)'
           : state.opposite
-            ? 'BOTH MOTORS (OPPOSITE DIR)'
-            : 'BOTH MOTORS (SAME DIR)';
+            ? 'BOTH MOTORS SELECTED (OPPOSITE DIR)'
+            : 'BOTH MOTORS SELECTED (SAME DIR)';
 
     const en1Str = state.hwStatus ? (state.hwStatus.en1 ? 'DISABLED (HIGH)' : 'ENABLED  (LOW) ') : 'waiting...';
     const en2Str = state.hwStatus ? (state.hwStatus.en2 ? 'DISABLED (HIGH)' : 'ENABLED  (LOW) ') : 'waiting...';
     const steps1Str = state.hwStatus ? `${state.hwStatus.steps1}` : '-';
     const steps2Str = state.hwStatus ? `${state.hwStatus.steps2}` : '-';
+    const sel1 = state.motorMode === '1' || state.motorMode === 'both' ? '>' : ' ';
+    const sel2 = state.motorMode === '2' || state.motorMode === 'both' ? '>' : ' ';
 
     const lines = [
       '\x1b[2J\x1b[H',
       '========================================================================',
-      `  CDPR Cube · Single-XIAO Live Speed Controller (${pins.name})`,
+      `  CDPR Cube · Dual-Motor Single-XIAO Speed Controller (${pins.name})`,
       '========================================================================',
       `  Port:    ${portInfo.address}   |  Firmware: ${state.firmware || 'connecting...'} (500 ms watchdog)`,
       `  Status:  ${state.statusMsg}`,
-      `  Channel: ${modeLabel}   |  ${stepsPerRev} p/rev (1/${opts.microsteps}), cap ±${maxRpmEffective.toFixed(0)} RPM`,
-      `  Target:  ${hzToRpm(state.targetRate, stepsPerRev).toFixed(1).padStart(7)} RPM | ${String(state.targetRate).padStart(6)} pulses/s`,
+      `  Select:  ${modeLabel}`,
+      `  Config:  ${stepsPerRev} p/rev (1/${opts.microsteps}), cap ±${maxRpmEffective.toFixed(0)} RPM | Opposite: ${state.opposite ? 'ON' : 'OFF'}`,
       '------------------------------------------------------------------------',
-      `  MOTOR 1 (${pins.m1})  ${dirTag(state.actual1)}  ${speedBar(state.actual1, maxRateHz)}`,
-      `    Speed: ${hzToRpm(state.actual1, stepsPerRev).toFixed(1).padStart(6)} RPM | ${String(state.actual1).padStart(5)} p/s (target ${d1}) | EN: ${en1Str} | Steps: ${steps1Str}`,
+      `${sel1} MOTOR 1 (${pins.m1})  ${dirTag(state.actual1)}  ${speedBar(state.actual1, maxRateHz)}`,
+      `    Actual: ${hzToRpm(state.actual1, stepsPerRev).toFixed(1).padStart(6)} RPM (${String(state.actual1).padStart(5)} p/s) | Target: ${hzToRpm(state.target1, stepsPerRev).toFixed(1).padStart(6)} RPM (${state.target1} p/s)`,
+      `    EN: ${en1Str} | Steps: ${steps1Str}`,
       '',
-      `  MOTOR 2 (${pins.m2})  ${dirTag(state.actual2)}  ${speedBar(state.actual2, maxRateHz)}`,
-      `    Speed: ${hzToRpm(state.actual2, stepsPerRev).toFixed(1).padStart(6)} RPM | ${String(state.actual2).padStart(5)} p/s (target ${d2}) | EN: ${en2Str} | Steps: ${steps2Str}`,
+      `${sel2} MOTOR 2 (${pins.m2})  ${dirTag(state.actual2)}  ${speedBar(state.actual2, maxRateHz)}`,
+      `    Actual: ${hzToRpm(state.actual2, stepsPerRev).toFixed(1).padStart(6)} RPM (${String(state.actual2).padStart(5)} p/s) | Target: ${hzToRpm(state.target2, stepsPerRev).toFixed(1).padStart(6)} RPM (${state.target2} p/s)`,
+      `    EN: ${en2Str} | Steps: ${steps2Str}`,
       '------------------------------------------------------------------------',
       '  CONTROLS:',
+      '    [1 / 2 / 0]   Select M1 (1), M2 (2), or Both (0) without stopping other',
       '    [Up / W]      +5 RPM       |   [Down / S]   -5 RPM',
       '    [Right / D]   +1 RPM fine  |   [Left / A]   -1 RPM fine',
       '    [+ / =]      +20 RPM fast  |   [- / _]     -20 RPM fast',
-      '    [T]           Type exact RPM (e.g. 15, -30, 0)',
-      '    [R]           Reverse direction (smooth ramp through 0)',
-      '    [1 / 2 / 0]   Select M1 (1), M2 (2), or Both (0) · [O] Opposite dir',
-      '    [SPACE / X]   IMMEDIATE STOP (disables driver EN=HIGH)',
+      '    [T]           Type exact RPM (e.g. "15" or "15 -20" for M1 & M2)',
+      '    [R]           Reverse selected motor(s) smoothly through 0',
+      '    [O]           Toggle opposite direction & mirror M2 = -M1',
+      '    [E]           Equalize / sync M1 & M2 speeds (respects Opposite)',
+      '    [C]           Smooth-stop selected motor(s) only',
+      '    [SPACE / X]   IMMEDIATE STOP ALL (disables both EN1 & EN2 HIGH)',
       '    [Q / Ctrl+C]  Stop & Exit safely',
       '------------------------------------------------------------------------',
       `  Last XIAO reply: ${state.lastRx}`,
@@ -642,8 +724,9 @@ async function runInteractive(opts, portInfo) {
     process.stdout.write(lines.join('\n') + '\n');
   }
 
-  function immediateStop(reason = 'STOPPED (driver disabled, EN=HIGH)') {
-    state.targetRate = 0;
+  function immediateStop(reason = 'STOPPED ALL (EN1 & EN2 disabled HIGH)') {
+    state.target1 = 0;
+    state.target2 = 0;
     state.actual1 = 0;
     state.actual2 = 0;
     state.lastSent1 = 0;
@@ -658,15 +741,39 @@ async function runInteractive(opts, portInfo) {
 
   function adjustTarget(deltaHz) {
     if (!state.connected) return;
-    state.targetRate = clamp(state.targetRate + deltaHz, -maxRateHz, maxRateHz);
-    state.statusMsg = state.targetRate === 0 ? 'Ramping to stop...' : 'Running (LIVE watchdog active)';
+    [state.target1, state.target2] = applyTargetDelta(
+      [state.target1, state.target2],
+      state.motorMode,
+      deltaHz,
+      state.opposite,
+      maxRateHz
+    );
+    const anyTarget = state.target1 !== 0 || state.target2 !== 0;
+    state.statusMsg = anyTarget ? 'Running (LIVE watchdog active)' : 'Ramping to stop...';
     render();
   }
 
   function switchChannel(mode) {
     if (state.motorMode === mode) return;
-    immediateStop(`Switched channel to ${mode === 'both' ? 'BOTH' : `M${mode}`} (stopped first for safety)`);
     state.motorMode = mode;
+    const label = mode === 'both' ? 'BOTH (M1 & M2)' : `M${mode} only (other motor unchanged)`;
+    state.statusMsg = `Selected ${label}`;
+    render();
+  }
+
+  function stopSelectedSmooth() {
+    if (!state.connected) return;
+    if (state.motorMode === '1') {
+      state.target1 = 0;
+      state.statusMsg = 'Ramping M1 to stop (M2 unchanged)...';
+    } else if (state.motorMode === '2') {
+      state.target2 = 0;
+      state.statusMsg = 'Ramping M2 to stop (M1 unchanged)...';
+    } else {
+      state.target1 = 0;
+      state.target2 = 0;
+      state.statusMsg = 'Ramping M1 & M2 to stop...';
+    }
     render();
   }
 
@@ -675,7 +782,13 @@ async function runInteractive(opts, portInfo) {
     state.typingSpeed = true;
     process.stdin.setRawMode(false);
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    rl.question(`\nEnter target RPM (-${Math.floor(maxRpmEffective)} to +${Math.floor(maxRpmEffective)}, blank to cancel): `, (ans) => {
+    const scopeHint =
+      state.motorMode === '1'
+        ? 'M1 RPM, or "M1 M2" pair'
+        : state.motorMode === '2'
+          ? 'M2 RPM, or "M1 M2" pair'
+          : 'RPM for both, or "M1 M2" pair';
+    rl.question(`\nEnter ${scopeHint} (-${Math.floor(maxRpmEffective)} to +${Math.floor(maxRpmEffective)}, blank to cancel): `, (ans) => {
       rl.close();
       state.typingSpeed = false;
       if (process.stdin.isTTY && !state.quitting) {
@@ -684,10 +797,17 @@ async function runInteractive(opts, portInfo) {
       }
       const trimmed = ans.trim();
       if (trimmed.length > 0) {
-        const rpm = Number(trimmed);
-        if (Number.isFinite(rpm)) {
-          state.targetRate = clamp(rpmToHz(rpm, stepsPerRev), -maxRateHz, maxRateHz);
-          state.statusMsg = `Target set to ${hzToRpm(state.targetRate, stepsPerRev).toFixed(1)} RPM`;
+        const next = parseRpmInput(
+          trimmed,
+          state.motorMode,
+          state.opposite,
+          [state.target1, state.target2],
+          stepsPerRev,
+          maxRateHz
+        );
+        if (next) {
+          [state.target1, state.target2] = next;
+          state.statusMsg = `Targets set: M1=${hzToRpm(state.target1, stepsPerRev).toFixed(1)} RPM, M2=${hzToRpm(state.target2, stepsPerRev).toFixed(1)} RPM`;
         } else {
           state.statusMsg = `Ignored invalid RPM "${trimmed}"`;
         }
@@ -720,7 +840,8 @@ async function runInteractive(opts, portInfo) {
       return;
     }
     if (line === 'LIVE TIMEOUT') {
-      state.targetRate = 0;
+      state.target1 = 0;
+      state.target2 = 0;
       state.actual1 = 0;
       state.actual2 = 0;
       state.lastSent1 = 0;
@@ -751,7 +872,7 @@ async function runInteractive(opts, portInfo) {
   await client.command('STOP', (l) => l === 'IDLE', 2000, 'initial STOP');
   client.send('STATUS');
   state.connected = true;
-  state.statusMsg = 'Ready · Drivers disabled (EN=HIGH) · Press Up/W or T to set speed';
+  state.statusMsg = 'Ready · Drivers disabled (EN1/EN2=HIGH) · Press 1/2/0 and Up/W or T';
   render();
 
   if (process.stdin.isTTY) {
@@ -770,6 +891,7 @@ async function runInteractive(opts, portInfo) {
 
       const lower = key.toLowerCase();
       if (key === ' ' || lower === 'x') immediateStop();
+      else if (lower === 'c') stopSelectedSmooth();
       else if (lower === 'w') adjustTarget(STEP_MED);
       else if (lower === 's') adjustTarget(-STEP_MED);
       else if (lower === 'd') adjustTarget(STEP_FINE);
@@ -779,13 +901,23 @@ async function runInteractive(opts, portInfo) {
       else if (lower === 't') promptExactRpm();
       else if (lower === 'r') {
         if (state.connected) {
-          state.targetRate = -state.targetRate;
-          state.statusMsg = 'Reversing smoothly through 0...';
+          [state.target1, state.target2] = reverseSelected([state.target1, state.target2], state.motorMode);
+          state.statusMsg = 'Reversing selected motor(s) smoothly through 0...';
           render();
         }
       } else if (lower === 'o') {
         state.opposite = !state.opposite;
+        if (state.connected && state.motorMode === 'both' && (state.target1 !== 0 || state.target2 !== 0)) {
+          [state.target1, state.target2] = syncTargets([state.target1, state.target2], state.opposite);
+        }
+        state.statusMsg = `Opposite direction ${state.opposite ? 'ON (M2 = -M1)' : 'OFF (M2 = +M1)'}`;
         render();
+      } else if (lower === 'e') {
+        if (state.connected) {
+          [state.target1, state.target2] = syncTargets([state.target1, state.target2], state.opposite);
+          state.statusMsg = `Synced M1 & M2 (${state.opposite ? 'opposite' : 'same'} dir)`;
+          render();
+        }
       } else if (key === '1') switchChannel('1');
       else if (key === '2') switchChannel('2');
       else if (key === '0') switchChannel('both');
@@ -799,9 +931,8 @@ async function runInteractive(opts, portInfo) {
   tickTimer = setInterval(() => {
     if (!state.connected || state.quitting) return;
     const now = Date.now();
-    const [d1, d2] = desiredRates();
-    const next1 = slewRate(state.actual1, d1, maxSlewPerTick);
-    const next2 = slewRate(state.actual2, d2, maxSlewPerTick);
+    const next1 = slewRate(state.actual1, state.target1, maxSlewPerTick);
+    const next2 = slewRate(state.actual2, state.target2, maxSlewPerTick);
     const changed = next1 !== state.lastSent1 || next2 !== state.lastSent2;
     const moving = next1 !== 0 || next2 !== 0;
     const needsKeepalive = moving && now - state.lastLiveSendMs >= KEEPALIVE_MS;
@@ -815,7 +946,7 @@ async function runInteractive(opts, portInfo) {
       state.lastLiveSendMs = now;
       if (!moving) {
         client.send('STOP');
-        state.statusMsg = 'STOPPED (driver disabled, EN=HIGH)';
+        state.statusMsg = 'STOPPED (EN1 & EN2 disabled HIGH)';
       } else {
         client.send(`LIVE ${next1} ${next2}`);
       }
@@ -864,5 +995,9 @@ module.exports = {
   rpmToHz,
   hzToRpm,
   slewRate,
+  applyTargetDelta,
+  reverseSelected,
+  syncTargets,
+  parseRpmInput,
   speedBar,
 };
