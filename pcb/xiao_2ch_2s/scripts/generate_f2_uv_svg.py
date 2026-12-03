@@ -7,13 +7,18 @@ Double-sided FR-2 symmetric-pocket flip workflow on xTool F2 Ultra UV:
      toward exhaust after auto-measuring focus at center).
   2. Side 1 (cdpr_xiao_2ch_2s_f2_uv_side1_top_FCu.svg, UNMIRRORED):
        - #FE0002 (Engrave -> FR2 Traces): F.Cu top-side copper isolation.
-       - #2366FF (Cut -> FR2 Cut): Edge.Cuts symmetric chamfered outline ONLY.
-         This cuts the board out while leaving the taped outer FR-2 waste frame
-         immovable on the bed as a precision (<0.05 mm) registration pocket!
-  3. Open enclosure, lift ONLY the cut PCB, flip it horizontally (left <-> right)
-     so B.Cu faces up, and seat it straight back into the exact symmetric pocket.
+       - #2366FF (Cut -> FR2 Cut): Edge.Cuts symmetric chamfered outline PLUS a
+         small 7.0 x 3.5 mm semicircular pry cutout into the right shorter-edge
+         waste frame (at x=62.0, y=21.0). This cuts the board cleanly while
+         leaving the taped outer FR-2 waste frame immovable as a precision
+         (<0.05 mm) registration pocket with an easy finger/tweezer lift notch!
+  3. Open enclosure, use the shorter-edge pry notch in the waste frame to lift
+     ONLY the cut PCB, flip it horizontally (left <-> right) so B.Cu faces up,
+     and seat it straight back into the exact symmetric pocket.
   4. Side 2 (cdpr_xiao_2ch_2s_f2_uv_side2_bot_BCu.svg, PRE-MIRRORED x' = W - x):
-       - Placed at the exact same canvas origin (identical viewBox as Side 1!).
+       - Includes a green #00AA00 reference outline (Edge.Cuts + flip notch)
+         matching Side 1's exact 65.5 x 42.0 mm bounding box for 0.00 mm
+         alignment in xTool Studio — set the green layer to IGNORE!
        - #FE0002 (Engrave -> FR2 Traces): B.Cu bottom-side copper isolation.
        - #2366FF (Cut -> FR2 Cut): ALL drill holes (THT pads, 1.8/0.9mm wire-vias,
          and 4x M3 mounting holes).
@@ -45,10 +50,18 @@ SVG_OUT_BOT = ROOT / "fab" / "xtool_f2_uv" / "cdpr_xiao_2ch_2s_f2_uv_side2_bot_B
 BOARD_W = 62.0
 BOARD_H = 42.0
 CHAMFER = 2.5
-PADDING = 5.0
+PADDING = 6.0
+
+# Semicircular pry/lift cutout in the outer FR-2 waste frame on the right shorter edge
+# (leaves the PCB itself an intact symmetric 62x42 mm rectangle with 30 mm of straight
+# registration edge remaining on that side, while letting a finger/tweezers pop the PCB up)
+FLIP_NOTCH_CX = BOARD_W
+FLIP_NOTCH_CY = BOARD_H / 2.0
+FLIP_NOTCH_R = 3.5
 
 COLOR_ISOLATION = "#FE0002"
 COLOR_CUT = "#2366FF"
+COLOR_ALIGN_REF = "#00AA00"
 
 SHROUDED_REFS = {"A1", "A2", "U1", "J1", "J2", "J3", "C1", "C2"}
 
@@ -162,6 +175,23 @@ def parse_drills(drl_path: pathlib.Path) -> list[tuple[float, float, float]]:
         if m_xy and cur_tool is not None:
             drills.append((float(m_xy.group(1)), -float(m_xy.group(2)), tools[cur_tool]))
     return drills
+
+
+def flip_notch_arc_pts(segs: int = 32) -> list[tuple[float, float]]:
+    """Open semicircular arc bulging outward (+X) into the waste frame on the right shorter edge."""
+    pts: list[tuple[float, float]] = []
+    for i in range(segs + 1):
+        ang = -math.pi / 2.0 + math.pi * (i / segs)
+        pts.append((FLIP_NOTCH_CX + FLIP_NOTCH_R * math.cos(ang), FLIP_NOTCH_CY + FLIP_NOTCH_R * math.sin(ang)))
+    return pts
+
+
+def open_path_to_svg_d(coords: list[tuple[float, float]], pad: float) -> str:
+    parts = []
+    for i, (x, y) in enumerate(coords):
+        cmd = "M" if i == 0 else "L"
+        parts.append(f"{cmd}{x + pad:.4f},{y + pad:.4f}")
+    return " ".join(parts)
 
 
 def ring_to_svg_subpath(coords, mirror: bool, board_w: float, pad: float) -> str:
@@ -383,10 +413,14 @@ def render_preview(
             sy = (dy + PADDING) * scale
             r = (dia / 2.0) * scale
             draw.ellipse((sx - r, sy - r, sx + r, sy + r), outline=(120, 120, 120), width=1)
+    notch_pts = flip_notch_arc_pts()
+    notch_px = [((x + PADDING) * scale, (y + PADDING) * scale) for x, y in notch_pts]
     if draw_outline:
         draw.line(to_px(outline_pts + [outline_pts[0]]), fill=(35, 102, 255), width=3)
+        draw.line(notch_px, fill=(35, 102, 255), width=3)
     else:
-        draw.line(to_px(outline_pts + [outline_pts[0]]), fill=(160, 160, 160), width=2)
+        draw.line(to_px(outline_pts + [outline_pts[0]]), fill=(0, 170, 0), width=2)
+        draw.line(notch_px, fill=(0, 170, 0), width=2)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path)
 
@@ -469,13 +503,14 @@ def main() -> None:
     svg_h = BOARD_H + 2 * PADDING
     SVG_OUT_TOP.parent.mkdir(parents=True, exist_ok=True)
 
-    # Side 1: Top F.Cu (UNMIRRORED) + Symmetric Edge.Cuts outline (leaves taped waste frame as flip jig!)
+    # Side 1: Top F.Cu (UNMIRRORED) + Symmetric Edge.Cuts outline + shorter-edge waste-frame flip pry notch
     iso_top_paths = geom_to_svg_paths(iso_top, False, BOARD_W, PADDING)
     cutout_top_d = ring_to_svg_subpath(outline_pts, False, BOARD_W, PADDING)
+    flip_notch_d = open_path_to_svg_d(flip_notch_arc_pts(), PADDING)
     top_lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
         "<!-- CDPR Cube Modular XIAO RP2040 + 2x TMC2208 2-Sided (62x42mm) - xTool F2 Ultra UV SIDE 1 (TOP F.Cu) -->",
-        "<!-- UNMIRRORED! Tape FR-2 blank down; cuts symmetric Edge.Cuts outline to create flip pocket -->",
+        "<!-- UNMIRRORED! Tape FR-2 blank down; cuts symmetric Edge.Cuts pocket + 7x3.5mm right-edge flip pry notch -->",
         "<!-- Color Layers (xTool Studio): #FE0002 = FR2 Traces (Engrave) | #2366FF = FR2 Cut (Cut) -->",
         (
             f'<svg xmlns="http://www.w3.org/2000/svg" '
@@ -486,20 +521,21 @@ def main() -> None:
         f'  <g id="FR2_Traces_Top_FCu" fill="{COLOR_ISOLATION}" fill-rule="evenodd" stroke="none">',
         *[f'    <path id="F_Cu_Iso_{i}" d="{d}"/>' for i, d in enumerate(iso_top_paths)],
         "  </g>",
-        f'  <g id="FR2_Cut_Outline_Only" fill="none" stroke="{COLOR_CUT}" stroke-width="0.05" stroke-linecap="round" stroke-linejoin="round">',
+        f'  <g id="FR2_Cut_Outline_And_FlipNotch" fill="none" stroke="{COLOR_CUT}" stroke-width="0.05" stroke-linecap="round" stroke-linejoin="round">',
         f'    <path id="Edge_Cuts" d="{cutout_top_d}"/>',
+        f'    <path id="Flip_Pry_Notch" d="{flip_notch_d}"/>',
         "  </g>",
         "</svg>",
     ]
     SVG_OUT_TOP.write_text("\n".join(top_lines) + "\n", encoding="utf-8")
 
-    # Side 2: Bottom B.Cu (PRE-MIRRORED x' = W - x, identical viewBox!) + ALL drill holes!
+    # Side 2: Bottom B.Cu (PRE-MIRRORED x' = W - x) + ALL drill holes + Green IGNORE alignment outline!
     iso_bot_paths = geom_to_svg_paths(iso_bot, True, BOARD_W, PADDING)
     bot_lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
         "<!-- CDPR Cube Modular XIAO RP2040 + 2x TMC2208 2-Sided (62x42mm) - xTool F2 Ultra UV SIDE 2 (BOTTOM B.Cu) -->",
-        f"<!-- PRE-MIRRORED (x' = {BOARD_W:.1f} - x)! Flip PCB left<->right in taped pocket; identical canvas origin -->",
-        "<!-- Color Layers (xTool Studio): #FE0002 = FR2 Traces (Engrave) | #2366FF = FR2 Cut (All Drills) -->",
+        f"<!-- PRE-MIRRORED (x' = {BOARD_W:.1f} - x)! Flip PCB left<->right in taped pocket; align green outline to Side 1 -->",
+        "<!-- Color Layers (xTool Studio): #FE0002 = FR2 Traces (Engrave) | #2366FF = FR2 Cut (All Drills) | #00AA00 = Alignment Ref (IGNORE) -->",
         (
             f'<svg xmlns="http://www.w3.org/2000/svg" '
             f'width="{svg_w:.4f}mm" height="{svg_h:.4f}mm" '
@@ -515,8 +551,16 @@ def main() -> None:
         mx = (BOARD_W - dx) + PADDING
         my = dy + PADDING
         bot_lines.append(f'    <circle cx="{mx:.4f}" cy="{my:.4f}" r="{dia / 2.0:.4f}"/>')
-    bot_lines.append("  </g>")
-    bot_lines.append("</svg>")
+    bot_lines.extend(
+        [
+            "  </g>",
+            f'  <g id="Alignment_Outline_SET_TO_IGNORE" fill="none" stroke="{COLOR_ALIGN_REF}" stroke-width="0.05" stroke-linecap="round" stroke-linejoin="round">',
+            f'    <path id="Align_Edge_Cuts" d="{cutout_top_d}"/>',
+            f'    <path id="Align_Flip_Pry_Notch" d="{flip_notch_d}"/>',
+            "  </g>",
+            "</svg>",
+        ]
+    )
     SVG_OUT_BOT.write_text("\n".join(bot_lines) + "\n", encoding="utf-8")
 
     if preview_dir is not None:
