@@ -23,6 +23,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
+from shapely.geometry.polygon import orient
 from shapely.ops import polygonize, unary_union
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -167,16 +168,18 @@ def ring_to_svg_subpath(coords, mirror_w: float, pad: float) -> str:
     return " ".join(parts) + " Z"
 
 
-def geom_to_svg_path_d(geom, mirror_w: float, pad: float) -> str:
+def geom_to_svg_paths(geom, mirror_w: float, pad: float) -> list[str]:
     polys = list(geom.geoms) if isinstance(geom, MultiPolygon) else ([geom] if isinstance(geom, Polygon) else [])
-    subpaths = []
+    paths = []
     for poly in polys:
         if poly.is_empty or poly.area < 1e-6:
             continue
-        subpaths.append(ring_to_svg_subpath(poly.exterior.coords, mirror_w, pad))
+        poly = orient(poly, sign=1.0)
+        subpaths = [ring_to_svg_subpath(poly.exterior.coords, mirror_w, pad)]
         for interior in poly.interiors:
             subpaths.append(ring_to_svg_subpath(interior.coords, mirror_w, pad))
-    return " ".join(subpaths)
+        paths.append(" ".join(subpaths))
+    return paths
 
 
 def main() -> None:
@@ -298,9 +301,10 @@ def main() -> None:
     gnd_names = {"GND", "/GND"}
     copper_union = unary_union(list(net_unions.values())).buffer(0)
     non_gnd_union = unary_union([g for n, g in net_unions.items() if n not in gnd_names]).buffer(0)
-    raw_isolation = board_poly.difference(copper_union).buffer(0)
-    raw_polys = list(raw_isolation.geoms) if isinstance(raw_isolation, MultiPolygon) else [raw_isolation]
-    kept_iso = []
+    full_empty = board_poly.difference(copper_union).buffer(0)
+    raw_polys = list(full_empty.geoms) if isinstance(full_empty, MultiPolygon) else [full_empty]
+    # 1. Strip outer board-edge margin & NPTH mounting-hole disks FIRST
+    kept_empty = []
     skipped_border = 0
     skipped_npth = 0
     edge_guard = non_gnd_union.buffer(0.60, join_style="round", quad_segs=16)
@@ -310,19 +314,27 @@ def main() -> None:
         if poly.distance(board_poly.boundary) < 0.05:
             guarded = poly.intersection(edge_guard).buffer(0)
             if not guarded.is_empty and guarded.area > 1e-4:
-                kept_iso.append(guarded)
+                kept_empty.append(guarded)
             skipped_border += 1
             continue
         c_pt = poly.centroid
         if any(
-            math.hypot(c_pt.x - hx, c_pt.y - hy) < (dia / 2.0 + 0.6)
-            and poly.area < math.pi * (dia / 2.0 + 0.6) ** 2
+            math.hypot(c_pt.x - hx, c_pt.y - hy) < (dia / 2.0 + 0.8)
+            and poly.area < math.pi * (dia / 2.0 + 0.8) ** 2
             for hx, hy, dia in npth_holes
         ):
             skipped_npth += 1
             continue
-        kept_iso.append(poly)
-    isolation_region = unary_union(kept_iso).buffer(0)
+        kept_empty.append(poly)
+    interior_empty = unary_union(kept_empty).buffer(0)
+    # 2. Engrave ONLY a clean 0.55 mm isolation moat around copper (never full-etch large empty pockets!)
+    #    Absorb tiny slivers (< 4.0 mm^2 or < 0.8 mm wide) so no fragile peeling copper shreds remain.
+    moat_band = copper_union.buffer(0.55, join_style="round", quad_segs=16)
+    raw_moat = interior_empty.intersection(moat_band).buffer(0)
+    dead_rem = interior_empty.difference(raw_moat).buffer(0)
+    dead_polys = list(dead_rem.geoms) if isinstance(dead_rem, MultiPolygon) else ([dead_rem] if not dead_rem.is_empty else [])
+    slivers = [p for p in dead_polys if p.area < 4.0 or p.buffer(-0.40).is_empty]
+    isolation_region = unary_union([raw_moat, *slivers]).buffer(0)
     effective_copper = board_poly.difference(isolation_region).buffer(0)
 
     overlap_area = isolation_region.intersection(copper_union).area
@@ -341,7 +353,7 @@ def main() -> None:
 
     svg_w = BOARD_W + 2 * PADDING
     svg_h = BOARD_H + 2 * PADDING
-    iso_d = geom_to_svg_path_d(isolation_region, BOARD_W, PADDING)
+    iso_paths = geom_to_svg_paths(isolation_region, BOARD_W, PADDING)
     cutout_d = ring_to_svg_subpath(outline_pts, BOARD_W, PADDING)
 
     lines = [
@@ -356,7 +368,7 @@ def main() -> None:
         ),
         "<style>path,circle{vector-effect:non-scaling-stroke}</style>",
         f'  <g id="FR2_Traces_Isolation" fill="{COLOR_ISOLATION}" fill-rule="evenodd" stroke="none">',
-        f'    <path id="B_Cu_Isolation" d="{iso_d}"/>',
+        *[f'    <path id="B_Cu_Iso_{i}" d="{d}"/>' for i, d in enumerate(iso_paths)],
         "  </g>",
         f'  <g id="FR2_Cut_Drills_and_Outline" fill="none" stroke="{COLOR_CUT}" stroke-width="0.05" stroke-linecap="round" stroke-linejoin="round">',
     ]
