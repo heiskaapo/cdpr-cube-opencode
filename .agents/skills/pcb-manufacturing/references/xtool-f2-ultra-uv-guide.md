@@ -16,6 +16,23 @@ Source: [Getting started with xTool F2 Ultra UV PCB Engraving — Aalto Wiki](ht
 - **Design target:** Keep PCB outlines **under `95 × 70 mm`** whenever possible (leaving ~2.5 mm margin on every side of the `100 × 75 mm` sheet).
 - **Why the margin matters on the xTool F2 Ultra UV:** Because the FR2 sheet must be placed off-center (toward the edge/exhaust) so specular copper reflections do not hit the optics, the galvo UV beam strikes the board at a slight angle. Keeping the outline inside `95 × 70 mm` provides room for beam-angle parallax/offset and camera-alignment tolerance so traces, drills, and `Edge.Cuts` stay safely inside the copper-clad blank.
 
+## Hand-Solderable FR-2 Pad, Via & Trace Minimums
+
+Unmasked, non-PTH FR-2 copper relies entirely on flat annular ring area for solder fillet wetting and pad adhesion under iron heat. Use these minimums on all new FabLab FR-2 layouts (trade modest board growth within `< 95 × 70 mm` instead of shrinking pads or traces):
+
+| Feature | Minimum Size | Drill | Notes |
+|---|---|---|---|
+| `2.54 mm` headers / sockets (`TMC2208`, `XIAO`, `1×4`) | `3.20 × 1.95 mm` oval | `1.00 mm` | `1.95 mm` along pitch preserves `0.59 mm` gap; `3.20 mm` perpendicular gives `1.10 mm` chisel-tip landing on both sides |
+| Axial resistors, ceramic caps, wire jumpers | `2.80 × 2.80 mm` circle | `0.80–0.90 mm` | `0.95–1.00 mm` annular ring all around |
+| `3.50 mm`-pitch radial electrolytics | `2.60 × 3.00 mm` oval | `0.90 mm` | `0.90 mm` pad-to-pad gap along pitch |
+| `5.00 mm`-pitch screw terminals (`12 V`) | `3.60 × 3.60 mm` | `1.30 mm` | `1.40 mm` gap, `1.15 mm` annular ring |
+| Double-sided hand-solder wire-vias | `2.60 mm` outer | `0.90 mm` | `0.85 mm` annular ring on both `F.Cu` and `B.Cu` |
+| Signal traces (`STEP`, `DIR`, `EN`) | `1.00 mm` width | — | Resists delamination and laser kerf undercut |
+| Logic power traces (`+3V3`, `+5V`) | `1.20 mm` width | — | Low resistance + strong copper adhesion |
+| Motor coil traces (`1B`, `1A`, `2A`, `2B`) | `1.60 mm` width | — | `0.94 mm` clean gap at `2.54 mm` pitch |
+| Main power (`VMOT`) & Star `GND` trunks | `2.00–2.60 mm` width | — | `1.40–1.80 mm` short branch drops; `0.70 mm` zone thermal spokes |
+| Isolation clearance / UV laser moat | `>= 0.50 mm` (`0.55 mm` moat) | — | Expand `F.SilkS` & `F.CrtYd` outside oversized pads for 0 DRC warnings |
+
 ## Layer & Preset Mapping
 
 | KiCad Layer | EasyTrace5000 Operation | EasyTrace5000 Action | xTool Studio Mode | xTool Studio Preset |
