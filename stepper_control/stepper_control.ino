@@ -17,7 +17,7 @@ const char LIVE_ID[] = "READY LIVE4 SAMD21";
 
 constexpr long MAX_RATE = 50000;        // STEP pulses per second (not limited by web UI).
 constexpr long MAX_DURATION_MS = 60000; // Up to 60 seconds per command.
-constexpr uint32_t PULSE_US = 2;        // TMC2208 minimum STEP pulse is 100 ns.
+constexpr uint32_t PULSE_US = 10;       // 10 us STEP pulse (well above 100 ns TMC2208 min; clean on scopes).
 constexpr uint32_t LIVE_TIMEOUT_MS = 500;
 constexpr long LIVE_MAX_RATE = 4000;
 
@@ -245,6 +245,11 @@ void printPinTest() {
   Serial.print(" en2=");   Serial.print(probePinHealth(MOTORS[1].enable, true));
   Serial.print(" step2="); Serial.print(probePinHealth(MOTORS[1].step, false));
   Serial.print(" dir2=");  Serial.println(probePinHealth(MOTORS[1].dir, false));
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  for (int i = 0; i < 2; ++i) {
+    gpio_set_drive_strength(MOTORS[i].step, GPIO_DRIVE_STRENGTH_12MA);
+  }
+#endif
 }
 
 void handleCommand(char* input) {
@@ -451,7 +456,7 @@ void setup() {
     gpio_init(pins.enable);
     gpio_put(pins.enable, true);
     gpio_set_dir(pins.enable, true);
-    pinMode(pins.step, OUTPUT);
+    pinMode(pins.step, OUTPUT_12MA);
     digitalWrite(pins.step, LOW);
     pinMode(pins.dir, OUTPUT);
     digitalWrite(pins.dir, LOW);
