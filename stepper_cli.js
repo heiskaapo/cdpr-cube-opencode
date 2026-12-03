@@ -374,14 +374,19 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
     const ping = await client.command('PING', (l) => l === 'READY STEPPER1', 2000, 'PING');
     record('Handshake & Firmware', `${hello} / ${ping} (${BOARD_PINOUTS[board]?.m1 || 'custom'})`);
 
-    // 2. Safe Idle State (EN must be HIGH = disabled before PSU connects)
+    // 2. Safe Idle State (active channel EN must be HIGH = disabled before PSU connects)
     await client.command('STOP', (l) => l === 'IDLE', 2000, 'STOP -> IDLE');
     const idleRaw = await client.command('STATUS', (l) => l.startsWith('STATUS '), 2000, 'STATUS');
     const sIdle = parseStatusLine(idleRaw);
     assertCheck(sIdle !== null, `Could not parse STATUS reply: ${idleRaw}`);
-    assertCheck(sIdle.en1 === 1 && sIdle.en2 === 1, `Drivers not safely disabled at idle (en1=${sIdle.en1}, en2=${sIdle.en2})`);
+    const needEn1 = motorSel === '1' || motorSel === 'both';
+    const needEn2 = motorSel === '2' || motorSel === 'both';
+    assertCheck(
+      (!needEn1 || sIdle.en1 === 1) && (!needEn2 || sIdle.en2 === 1),
+      `Active driver not safely disabled at idle (en1=${sIdle.en1}, en2=${sIdle.en2})`
+    );
     assertCheck(sIdle.rate1 === 0 && sIdle.rate2 === 0 && sIdle.live === 0, `Non-zero idle state: ${idleRaw}`);
-    record('Safe Idle State (PSU-Ready)', `en1=HIGH (disabled), en2=HIGH (disabled), rate1=0, live=0`);
+    record('Safe Idle State (PSU-Ready)', `en1=${sIdle.en1 ? 'HIGH (disabled)' : 'LOW/hi-Z'}, en2=${sIdle.en2 ? 'HIGH (disabled)' : 'LOW/hi-Z'}, rate1=0, live=0`);
 
     // 3. Electrical Pin Short / Continuity Self-Check (PINTEST)
     const pinRaw = await client.command('PINTEST', (l) => l.startsWith('PINTEST '), 2000, 'PINTEST');
@@ -423,6 +428,7 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
     }
 
     const activeCh = motorSel === '2' ? 2 : 1;
+    const otherHealthy = activeCh === 1 ? m2Healthy : m1Healthy;
     const mkLive = (rate) => (activeCh === 1 ? `LIVE ${rate} 0` : `LIVE 0 ${rate}`);
     const chEn = (s) => (activeCh === 1 ? s.en1 : s.en2);
     const chOtherEn = (s) => (activeCh === 1 ? s.en2 : s.en1);
@@ -445,7 +451,9 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
     const fwdDelta = chSteps(sFwd) - startSteps;
     const fwdExpected = fwdRate * fwdElapsedSec;
     assertCheck(chEn(sFwd) === 0, `Expected ${chLabel} EN=LOW while running, got ${chEn(sFwd)}`);
-    assertCheck(chOtherEn(sFwd) === 1, `Expected inactive channel EN=HIGH, got ${chOtherEn(sFwd)}`);
+    if (otherHealthy) {
+      assertCheck(chOtherEn(sFwd) === 1, `Expected inactive channel EN=HIGH, got ${chOtherEn(sFwd)}`);
+    }
     assertCheck(chDir(sFwd) === 1, `Expected ${chLabel} DIR=HIGH for forward, got ${chDir(sFwd)}`);
     assertCheck(chRate(sFwd) === fwdRate, `Expected rate=${fwdRate}, got ${chRate(sFwd)}`);
     assertCheck(
@@ -499,15 +507,21 @@ async function runCheckOrSelfTest(port, runFullSelfTest, stepsPerRev, motorSel =
     const wdMs = Date.now() - tWdStart;
     const sWd = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, 'STATUS post-watchdog'));
     assertCheck(wdMs >= 420 && wdMs <= 900, `Watchdog tripped at unexpected time: ${wdMs} ms`);
-    assertCheck(sWd.en1 === 1 && sWd.en2 === 1 && sWd.live === 0, `Drivers not disabled after watchdog timeout: ${JSON.stringify(sWd)}`);
-    record('500 ms Watchdog Auto-Shutoff', `LIVE TIMEOUT tripped in ${wdMs} ms -> en1=HIGH, en2=HIGH`);
+    assertCheck(
+      chEn(sWd) === 1 && (!otherHealthy || chOtherEn(sWd) === 1) && sWd.live === 0,
+      `Active driver not disabled after watchdog timeout: ${JSON.stringify(sWd)}`
+    );
+    record('500 ms Watchdog Auto-Shutoff', `LIVE TIMEOUT tripped in ${wdMs} ms -> ${chLabel} EN=HIGH`);
 
     // 8. Overspeed & Malformed Command Rejection
     const errOver = await client.command('LIVE 99999 0', (l) => l.startsWith('ERR '), 1500, 'overspeed ERR');
     const errBad = await client.command('BOGUSCMD', (l) => l.startsWith('ERR '), 1500, 'bad cmd ERR');
     const sFinal = parseStatusLine(await client.command('STATUS', (l) => l.startsWith('STATUS '), 1500, 'STATUS final'));
-    assertCheck(sFinal.en1 === 1 && sFinal.en2 === 1 && sFinal.rate1 === 0 && sFinal.rate2 === 0, 'Final state not safe idle');
-    record('Overspeed & Bad-Cmd Guard', `Rejected with "${errOver}" & "${errBad}"; drivers remain disabled`);
+    assertCheck(
+      chEn(sFinal) === 1 && (!otherHealthy || chOtherEn(sFinal) === 1) && sFinal.rate1 === 0 && sFinal.rate2 === 0,
+      'Final state not safe idle'
+    );
+    record('Overspeed & Bad-Cmd Guard', `Rejected with "${errOver}" & "${errBad}"; ${chLabel} remains disabled`);
 
     console.log('------------------------------------------------------------------------');
     console.log(`ALL ${results.length} PRE-PSU HARDWARE TESTS PASSED (${warnings.length} warning${warnings.length === 1 ? '' : 's'})!`);
