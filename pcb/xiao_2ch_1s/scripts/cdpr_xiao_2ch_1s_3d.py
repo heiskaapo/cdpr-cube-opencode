@@ -1,5 +1,5 @@
-"""3D Visual Assembly of the Ultra-Compact CDPR Cube Modular Seeed XIAO RP2040 +
-2x TMC2208 Single-Sided FR2 Unit (56.0 x 60.0 mm, TMC2208 mounted COMPONENTS-UP).
+"""3D Visual Assembly of the Easy-Solder CDPR Cube Modular Seeed XIAO RP2040 +
+2x TMC2208 Single-Sided FR2 Unit (72.0 x 69.0 mm, TMC2208 mounted COMPONENTS-UP).
 
 Run with:
     cad run pcb/xiao_2ch_1s/scripts/cdpr_xiao_2ch_1s_3d.py
@@ -15,8 +15,8 @@ import build123d as bd
 from cad import model
 from cad.build123d import memo
 
-BOARD_W = 56.0
-BOARD_H = 60.0
+BOARD_W = 72.0
+BOARD_H = 69.0
 BOARD_T = 1.6
 CHAMFER = 2.5
 
@@ -43,7 +43,7 @@ def make_board_substrate() -> bd.Shape:
                 bd.Polyline(*pts, close=True)
             bd.make_face()
         bd.extrude(amount=BOARD_T)
-        with bd.Locations([(3.2, 3.2), (w - 3.2, 3.2), (3.2, h - 3.2), (w - 3.2, h - 3.2)]):
+        with bd.Locations([(3.8, 3.8), (w - 3.8, 3.8), (3.8, h - 3.8), (w - 3.8, h - 3.8)]):
             bd.Hole(radius=1.6, depth=BOARD_T + 1.0)
     return colored(bp.part, "#b8894c", "FR2_Substrate")
 
@@ -163,34 +163,34 @@ def build_assembly() -> bd.Compound:
         cx, cy = kxy(x, y)
         items.append(bd.Pos(cx, cy, BOARD_T) * bd.Rot(0, 0, rot_deg) * shape)
 
-    place(make_tmc2208_compup("A2"), 14.0, 27.2, 0)
-    place(make_tmc2208_compup("A1"), 42.0, 27.2, 0)
-    place(make_xiao_rp2040("U1"), 28.0, 49.5, 0)
+    place(make_tmc2208_compup("A2"), 17.5, 28.5, 0)
+    place(make_tmc2208_compup("A1"), 54.5, 28.5, 0)
+    place(make_xiao_rp2040("U1"), 36.0, 58.2, 0)
 
-    place(make_header_1x04("J2"), 14.0, 4.5, 0)
-    place(make_header_1x04("J1"), 42.0, 4.5, 0)
-    place(make_terminal_1x02("J3"), 28.0, 4.7, 0)
+    place(make_header_1x04("J2"), 17.5, 6.8, 0)
+    place(make_header_1x04("J1"), 54.5, 6.8, 0)
+    place(make_terminal_1x02("J3"), 36.0, 6.8, 0)
 
-    place(make_electrolytic("C2"), 21.9, 13.8, 180)
-    place(make_electrolytic("C1"), 50.0, 13.8, 180)
-    place(make_ceramic_cap("C4"), 6.2, 13.8, 90)
-    place(make_ceramic_cap("C3"), 35.4, 12.2, 90)
-    place(make_ceramic_cap("C5"), 14.2, 53.0, 90)
+    place(make_electrolytic("C2"), 25.9, 14.5, 180)
+    place(make_electrolytic("C1"), 62.9, 14.5, 180)
+    place(make_ceramic_cap("C4"), 8.6, 14.0, 90)
+    place(make_ceramic_cap("C3"), 47.2, 13.5, 90)
+    place(make_ceramic_cap("C5"), 18.5, 61.5, 90)
 
-    place(make_axial_resistor(7.62, "R2"), 22.3, 37.5, 0)
-    place(make_axial_resistor(10.16, "R1"), 34.5, 37.5, 0)
+    place(make_axial_resistor(10.16, "R2"), 29.6, 40.0, 0)
+    place(make_axial_resistor(15.24, "R1"), 43.4, 44.2, 0)
 
-    place(make_wire_jumper(12.70, "JP1"), 27.3, 27.2, 90)
-    place(make_wire_jumper(7.62, "JP2"), 31.2, 17.5, 0)
-    place(make_wire_jumper(15.24, "JP3"), 2.2, 27.2, 90)
-    place(make_wire_jumper(10.16, "JP4"), 7.65, 42.0, 90)
+    place(make_wire_jumper(12.70, "JP1"), 33.8, 28.5, 90)
+    place(make_wire_jumper(10.16, "JP2"), 38.6, 17.8, 0)
+    place(make_wire_jumper(15.24, "JP3"), 3.2, 28.5, 90)
+    place(make_wire_jumper(12.70, "JP4"), 11.15, 48.0, 90)
 
     return bd.Compound(children=items)
 
 
 @model
 def cdpr_xiao_2ch_1s_3d():
-    """Ultra-compact 1-sided FR2 XIAO RP2040 + 2x TMC2208 (Comp-Up) unit (56.0x60.0 mm)."""
+    """Easy-solder 1-sided FR2 XIAO RP2040 + 2x TMC2208 (Comp-Up) unit (72.0x69.0 mm)."""
     return build_assembly()
 
 

@@ -47,8 +47,8 @@ DRL_PATH = ROOT / "fab" / "gerbers" / "cdpr_xiao_2ch_2s.drl"
 SVG_OUT_TOP = ROOT / "fab" / "xtool_f2_uv" / "cdpr_xiao_2ch_2s_f2_uv_side1_top_FCu.svg"
 SVG_OUT_BOT = ROOT / "fab" / "xtool_f2_uv" / "cdpr_xiao_2ch_2s_f2_uv_side2_bot_BCu.svg"
 
-BOARD_W = 62.0
-BOARD_H = 42.0
+BOARD_W = 82.0
+BOARD_H = 54.0
 CHAMFER = 2.5
 PADDING = 6.0
 
@@ -473,7 +473,7 @@ def main() -> None:
         vat, vsz, vdrl = child_node(via, "at"), child_node(via, "size"), child_node(via, "drill")
         assert vat and vsz and vdrl
         vx, vy = float(vat[1]), float(vat[2])
-        assert float(vsz[1]) >= 1.8 and float(vdrl[1]) >= 0.9, f"Via too small for hand-soldering: {vsz}/{vdrl}"
+        assert float(vsz[1]) >= 2.5 and float(vdrl[1]) >= 0.9, f"Via too small for hand-soldering: {vsz}/{vdrl}"
         all_hole_centers.append((vx, vy))
         via_centers.append((vx, vy))
 
@@ -509,7 +509,7 @@ def main() -> None:
     flip_notch_d = open_path_to_svg_d(flip_notch_arc_pts(), PADDING)
     top_lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
-        "<!-- CDPR Cube Modular XIAO RP2040 + 2x TMC2208 2-Sided (62x42mm) - xTool F2 Ultra UV SIDE 1 (TOP F.Cu) -->",
+        "<!-- CDPR Cube Easy-Solder XIAO RP2040 + 2x TMC2208 2-Sided (82x54mm) - xTool F2 Ultra UV SIDE 1 (TOP F.Cu) -->",
         "<!-- UNMIRRORED! Tape FR-2 blank down; cuts symmetric Edge.Cuts pocket + 7x3.5mm right-edge flip pry notch -->",
         "<!-- Color Layers (xTool Studio): #FE0002 = FR2 Traces (Engrave) | #2366FF = FR2 Cut (Cut) -->",
         (
@@ -533,7 +533,7 @@ def main() -> None:
     iso_bot_paths = geom_to_svg_paths(iso_bot, True, BOARD_W, PADDING)
     bot_lines = [
         '<?xml version="1.0" encoding="UTF-8" standalone="no"?>',
-        "<!-- CDPR Cube Modular XIAO RP2040 + 2x TMC2208 2-Sided (62x42mm) - xTool F2 Ultra UV SIDE 2 (BOTTOM B.Cu) -->",
+        "<!-- CDPR Cube Easy-Solder XIAO RP2040 + 2x TMC2208 2-Sided (82x54mm) - xTool F2 Ultra UV SIDE 2 (BOTTOM B.Cu) -->",
         f"<!-- PRE-MIRRORED (x' = {BOARD_W:.1f} - x)! Flip PCB left<->right in taped pocket; align green outline to Side 1 -->",
         "<!-- Color Layers (xTool Studio): #FE0002 = FR2 Traces (Engrave) | #2366FF = FR2 Cut (All Drills) | #00AA00 = Alignment Ref (IGNORE) -->",
         (
@@ -573,7 +573,7 @@ def main() -> None:
         f"    {stats_top['tracks']} F.Cu tracks, {stats_top['vias']} wire-vias, {stats_top['zones']} F.Cu zone polys | min gap {gap_top:.4f} mm | etch {iso_top.area:.1f} mm^2\n"
         f"  Side 2 (Bottom B.Cu): {SVG_OUT_BOT} ({SVG_OUT_BOT.stat().st_size} bytes)\n"
         f"    {stats_bot['tracks']} B.Cu tracks, {stats_bot['pads']} THT pads, {stats_bot['vias']} wire-vias, {stats_bot['zones']} B.Cu zone polys | min gap {gap_bot:.4f} mm | etch {iso_bot.area:.1f} mm^2\n"
-        f"  Drills verified: {len(drills)} total ({len(npth_holes)} NPTH, {len(via_centers)} hand-solderable 1.8/0.9mm vias), max error {max_drill_err:.5f} mm\n"
+        f"  Drills verified: {len(drills)} total ({len(npth_holes)} NPTH, {len(via_centers)} hand-solderable 2.60/0.90mm vias), max error {max_drill_err:.5f} mm\n"
         f"  Non-PTH safety verified: 0 F.Cu tracks touch shrouded THT component pads!"
     )
 

@@ -31,11 +31,11 @@ PCB_PATH = ROOT / "kicad" / "cdpr_xiao_2ch_1s.kicad_pcb"
 GERBER_DIR = ROOT / "fab" / "gerbers"
 SVG_OUT = ROOT / "fab" / "xtool_f2_uv" / "cdpr_xiao_2ch_1s_f2_uv.svg"
 
-BOARD_W = 56.0
-BOARD_H = 60.0
+BOARD_W = 72.0
+BOARD_H = 69.0
 CHAMFER = 2.5
 PADDING = 5.0
-TITLE = "CDPR Cube Modular XIAO RP2040 + 2x TMC2208 Unit (56.0x60.0mm, 1-Sided FR2)"
+TITLE = "CDPR Cube Easy-Solder XIAO RP2040 + 2x TMC2208 Unit (72.0x69.0mm, 1-Sided FR2)"
 
 COLOR_ISOLATION = "#FE0002"
 COLOR_CUT = "#2366FF"

@@ -1,6 +1,6 @@
-"""3D Visual Assembly of the Ultra-Compact CDPR Cube Modular Seeed XIAO RP2040 +
-2x TMC2208 Double-Sided FR2 Unit (62.0 x 42.0 mm, 0 jumpers, 13 wire-vias,
-TMC2208 drivers mounted COMPONENTS-UP).
+"""3D Visual Assembly of the Easy-Solder CDPR Cube Modular Seeed XIAO RP2040 +
+2x TMC2208 Double-Sided FR2 Unit (82.0 x 54.0 mm, 0 jumpers, 14 oversized
+2.60/0.90 mm wire-vias, TMC2208 drivers mounted COMPONENTS-UP).
 
 Run with:
     cad run pcb/xiao_2ch_2s/scripts/cdpr_xiao_2ch_2s_3d.py
@@ -16,8 +16,8 @@ import build123d as bd
 from cad import model
 from cad.build123d import memo
 
-BOARD_W = 62.0
-BOARD_H = 42.0
+BOARD_W = 82.0
+BOARD_H = 54.0
 BOARD_T = 1.6
 CHAMFER = 2.5
 
@@ -44,7 +44,7 @@ def make_board_substrate() -> bd.Shape:
                 bd.Polyline(*pts, close=True)
             bd.make_face()
         bd.extrude(amount=BOARD_T)
-        with bd.Locations([(3.2, 3.2), (w - 3.2, 3.2), (3.2, h - 3.2), (w - 3.2, h - 3.2)]):
+        with bd.Locations([(3.8, 3.8), (w - 3.8, 3.8), (3.8, h - 3.8), (w - 3.8, h - 3.8)]):
             bd.Hole(radius=1.6, depth=BOARD_T + 1.0)
     return colored(bp.part, "#b8894c", "FR2_Substrate")
 
@@ -71,7 +71,7 @@ def make_copper_layers() -> bd.Compound:
         cu_shapes.append(bd.Pos(mx, my, z) * bd.Rot(0, 0, ang) * bd.Box(length + w * 0.6, w, 0.06))
     for m in via_pat.finditer(text):
         vx, vy = kxy(float(m.group(1)), float(m.group(2)))
-        cu_shapes.append(bd.Pos(vx, vy, BOARD_T / 2.0) * bd.Cylinder(0.9, BOARD_T + 0.12))
+        cu_shapes.append(bd.Pos(vx, vy, BOARD_T / 2.0) * bd.Cylinder(1.3, BOARD_T + 0.12))
     return colored(bd.Compound(children=cu_shapes), "#d88a3d", "Copper_FCu_BCu_Vias")
 
 
@@ -165,32 +165,32 @@ def build_assembly() -> bd.Compound:
         items.append(bd.Pos(cx, cy, BOARD_T) * bd.Rot(0, 0, rot_deg) * shape)
 
     # 3-column layout: A2 (rot=180) | U1 (bottom-center) | A1 (rot=0)
-    place(make_tmc2208_compup_vert("A2"), 12.9, 22.0, 180)
-    place(make_xiao_rp2040("U1"), 31.0, 30.8, 0)
-    place(make_tmc2208_compup_vert("A1"), 49.1, 20.0, 0)
+    place(make_tmc2208_compup_vert("A2"), 16.0, 28.0, 180)
+    place(make_xiao_rp2040("U1"), 41.0, 42.0, 0)
+    place(make_tmc2208_compup_vert("A1"), 66.0, 26.0, 0)
 
     # Motor headers on left/right edges + 12V terminal top-center
-    place(make_header_1x04("J2"), 2.5, 22.0, 90)
-    place(make_header_1x04("J1"), 59.5, 20.0, 90)
-    place(make_terminal_1x02("J3"), 31.0, 4.6, 0)
+    place(make_header_1x04("J2"), 3.4, 28.0, 90)
+    place(make_header_1x04("J1"), 78.6, 26.0, 90)
+    place(make_terminal_1x02("J3"), 41.0, 6.8, 0)
 
     # Bulk & decoupling capacitors
-    place(make_electrolytic("C2"), 13.0, 6.2, 0)
-    place(make_electrolytic("C1"), 49.1, 36.2, 180)
-    place(make_ceramic_cap("C4"), 13.0, 37.0, 0)
-    place(make_ceramic_cap("C3"), 52.5, 6.2, 0)
-    place(make_ceramic_cap("C5"), 25.8, 16.0, 0)
+    place(make_electrolytic("C2"), 16.0, 8.2, 0)
+    place(make_electrolytic("C1"), 66.0, 46.5, 180)
+    place(make_ceramic_cap("C4"), 16.0, 46.8, 0)
+    place(make_ceramic_cap("C3"), 69.8, 8.5, 0)
+    place(make_ceramic_cap("C5"), 34.2, 22.0, 0)
 
     # 10k EN pull-ups (zero wire jumpers!)
-    place(make_axial_resistor(7.62, "R2"), 26.6, 11.2, 0)
-    place(make_axial_resistor(7.62, "R1"), 34.6, 16.0, 0)
+    place(make_axial_resistor(10.16, "R2"), 34.5, 15.0, 0)
+    place(make_axial_resistor(10.16, "R1"), 45.8, 22.5, 0)
 
     return bd.Compound(children=items)
 
 
 @model
 def cdpr_xiao_2ch_2s_3d():
-    """Ultra-compact 2-sided FR2 XIAO RP2040 + 2x TMC2208 (Comp-Up, 0 jumpers) unit (62.0x42.0 mm)."""
+    """Easy-solder 2-sided FR2 XIAO RP2040 + 2x TMC2208 (Comp-Up, 0 jumpers) unit (82.0x54.0 mm)."""
     return build_assembly()
 
 
