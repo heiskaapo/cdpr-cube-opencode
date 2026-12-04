@@ -1,61 +1,103 @@
-# CDPR cube — development handoff
+# CDPR Cube — Project Context & SSH Development Handoff
 
-Open `C:\Users\aapoh\Desktop\cdpr-cube-opencode` as the workspace in Google Antigravity. This folder contains the firmware, Windows control tools, local web interface, and saved bench results. It is not currently a Git repository. Start with [the four-motor CLI guide](FOUR_MOTOR_CLI.md) for operation and this handoff for the file map and test status.
+This repository (`cdpr-cube-opencode`, Git branch `main`) contains the firmware, host control CLIs/web apps, 3D-printable mechanical CAD, KiCad 10 PCB designs + Aalto FabLab xTool F2 Ultra UV laser generators, and workspace skills (`.agents/skills/`) for the 8-motor Cable-Driven Parallel Robot (CDPR) cube prototype.
 
-For parts and tools lookups, see [Add Fablab Finder to Google Antigravity](ANTIGRAVITY_FABLAB_SETUP.md).
+## Current Status & Active Next Task (PCB Prototyping on SSH Server)
 
-## What has been built
+The immediate next goal is designing an **easy-to-solder single-sided FR-2 PCB hosting 2× Allegro `A4982SLPT` SMT stepper drivers + 1× Seeed XIAO RP2040** (`pcb/xiao_a4982_2ch_1s/`), replacing the TMC2208 StepStick modules used on `pcb/xiao_2ch_1s/`.
 
-- A standalone SAMD21 wiring-test sketch, followed by serial-controlled firmware shared by the XIAO SAMD21 and XIAO RP2040. Each board controls two STEP/DIR/EN drivers. The shared firmware supports timed jogs, linear and quadratic ramps, legacy continuous control, and watchdog-protected live commands.
-- A local two-motor web app for the SAMD21 with jogging, a speed/travel calculator, a bench sequence queue, and a serial log. It supports either the Windows serial bridge or browser-direct Web Serial. It was not extended to four motors.
-- An interactive two-motor CLI and a separate speed-ramp tool that saves bench runs. The newer four-motor CLI is the starting point for further four-motor development: it detects both boards, keeps independent targets for each motor, slews through zero on reversal, and stops the session on a serial fault.
-- This is a bench motor-control workspace. There is no CDPR positioning or kinematics layer, cable-length or tension feedback, or measured shaft-speed feedback in these files. The four-motor CLI sends per-board velocity commands over separate USB links; it does not synchronize STEP edges across boards.
+### 1. Physically Verified Aalto FabLab SMT Motor Drivers (`Active Components Cabinet, 1.1 Upper Left Section`)
 
-## Where to find the files
+| Cabinet Slot | Bin Label | Physical IC Top Marking | Actual Part & Package | Fit for CDPR (`12 V` Bipolar Stepper, `STEP/DIR`) |
+| --- | --- | --- | --- | --- |
+| **Row 4, Col 3** | `Motor Driver A4982` | `A4982SLPT 1627 790U` | **Allegro `A4982SLPTR-T`**, `24-pin eTSSOP` (`LP`, `0.65 mm` gull-wing pitch + `3.00 × 4.32 mm` exposed thermal pad) | **SELECTED.** `8–35 V`, `±2 A` peak, `3.3 V` logic, built-in `STEP/DIR` translator (`1, 1/2, 1/4, 1/16` microsteps). |
+| Row 6, Col 2 | `MOTOR DRIVER DRV8428EP 35V 1A BIPOLAR STEPPER` | `8428E 09KG4 A09R` | **TI `DRV8428EPWP`**, `HTSSOP-16` EP | **REJECTED.** `DRV8428E` is the **`PH/EN`** dual H-bridge variant (**no `STEP/DIR` indexer**), needs 4 GPIOs/motor + custom commutation, and caps at `0.7 A` RMS. |
+| Row 4, Col 1 | `Motor Driver A4985` | *(not checked)* | Allegro `A4985` (`±1 A` peak, `1/8` max) | **SKIP.** Lower-current sibling of `A4982SLPT` sitting two bins away (not pin-compatible). |
+| Other bins (`4,2`, `5,2`, `6,1`, `6,3`, `6,4`, `8,4`, `9,2`) | `1.8-6V`, `8SOIC DMOS`, `16-DIP`, `TB67H451FNG`, `A4953`, `DRV8838`, `BLDC` | — | Low-voltage, single H-bridges, THT, or BLDC | **NOT SUITABLE** as single-chip `12 V` bipolar stepper `STEP/DIR` drivers. |
 
-| File | Purpose |
+### 2. Design Spec for Next PCB: `pcb/xiao_a4982_2ch_1s/` (1× XIAO RP2040 + 2× `A4982SLPT`, Single-Sided FR-2)
+
+- **Target board envelope:** Strictly `< 95 × 70 mm` (e.g., `88.0 × 66.0 mm`, `2.5 mm` corner chamfers, 4× M3 mounting holes) for Aalto FabLab `100 × 75 mm` single-sided FR-2 blanks on the xTool F2 Ultra UV laser.
+- **Single-sided `B.Cu` copper only (`0` vias):**
+  - **Bottom copper (`B.Cu`):** Both `A4982SLPT` ICs + `1206` (and `0805` `VREG`) SMD passives soldered first while the board is completely flat.
+  - **Top non-copper side:** All THT parts inserted from top and soldered on `B.Cu` with oversized FR-2 pads (`Seeed_XIAO_DIP14` 2× 7-pin sockets at `3.20 × 1.95 mm`, `J1`/`J2` 4-pin motor headers, `J3` 12 V 5.0 mm screw terminal at `3.60 mm`, radial electrolytic bulk caps at `2.60 × 3.00 mm`, `RV1`/`RV2` trimmers, and straight `22 AWG` top-side solid-wire jumpers at `2.80 mm`).
+- **XIAO RP2040 pinout (matches `stepper_control/stepper_control.ino`):**
+  - `M1` (`A1`, right): `EN = D0` (pin 1), `STEP = D1` (pin 2), `DIR = D2` (pin 3).
+  - `M2` (`A2`, left): `DIR = D7` (pin 8), `STEP = D8` (pin 9), `EN = D9` (pin 10).
+  - Note: `A4982` `MS1=MS2=HIGH` runs at **`1/16` microstepping** (3,200 pulses/rev on 200-step NEMA 17, 2× the TMC2208's `1/8` setting). Keep XIAO RP2040 `STEP` outputs at `OUTPUT_12MA` and `>= 10 µs` pulse width (see `AGENTS.md`).
+- **Verified `A4982SLPT` (`LP` 24-eTSSOP) Pinout & Easy-Solder Strategy:**
+  - `1: CP1`, `2: CP2` (`0.1 µF 1206` between CP1 & CP2), `3: VCP` (`0.1 µF 1206` to `VMOT`), `4: VREG` (`0.2 µF` / `0.22 µF` to `GND`).
+  - **`5: MS1`, `6: MS2`, `7: RESET`, `8: ROSC`, `9: SLEEP`, `10: VDD` — tie all six adjacent pins directly to `+3V3`** (`1/16` microstepping, awake, out of reset, internal `t_OFF = 30 µs` automatic mixed decay, zero external `ROSC` resistor, and accidental solder bridges across pins `5–10` are completely harmless!).
+  - `11: STEP`, `12: VREF` (`0.1 µF` to `GND`, fed from `+3V3` → `10 kΩ` → `10 kΩ` trimmer → `GND`, giving `0–1.65 V` → `0–2.06 A` peak with `R_S = 0.1 Ω` since `I_trip = VREF / (8 × R_S)`).
+  - `13: GND`, `14: DIR`, `15: OUT1B`, `16: VBB1`, `17: SENSE1` (`0.1 Ω 1206` → `GND`), `18: OUT1A`, `19: OUT2A`, `20: SENSE2` (`0.1 Ω 1206` → `GND`), `21: VBB2`, `22: OUT2B`, `23: ENABLE` (`10 kΩ` pull-up to `+3V3`), `24: GND`, `25: Exposed Thermal Pad` (`GND`).
+  - **Easy-solder `eTSSOP-24` footprint:** `0.65 mm` pitch, `0.38 mm` pad width (`0.27 mm` laser isolation gap), extended `1.80 mm` gull-wing toe pads (`±3.10 mm` center, extending `0.80 mm` past lead tips for iron access), and a `2.80 × 4.60 mm` exposed thermal pad (`pad 25`, `0.80 mm` clear of pin inner edges) containing a **`2.0 mm` thru-hole drill** in its center so the thermal belly pad can be sweat-soldered from the top with a regular iron if hot-air reflow is unavailable.
+  - **Verified KiCad 10 `B.Cu` orientation:** In KiCad `.kicad_pcb`, pad `(at px py)` inside a `(layer "B.Cu")` footprint is NOT auto-negated by KiCad (`cad kicad_pcb` reads `(cx + px, cy + py)` directly). To match physical CCW `1→24` when viewing `B.Cu` copper-side up (`x_svg = BOARD_W - x_kicad`), place pins `13..24` left→right on the top edge and `12..1` left→right on the bottom edge in KiCad top-down coordinates — this aligns `15:OUT1B, 18:OUT1A, 19:OUT2A, 22:OUT2B` straight up into `J1`/`J2` (`1B, 1A, 2A, 2B`) with zero coil crossings.
+
+### 3. FabLab Storage Double-Check Checklist (2× `A4982SLPT` Board — Verify Stock Before Building)
+
+Some FabLab bins may be empty; verify these slots in person (backup bins included):
+
+| Qty | Part & Role | Primary FabLab Location (`makerspace_inventory.csv`) | Backup / Fallback if Empty |
+| ---: | --- | --- | --- |
+| 2 | `A4982SLPT` (`24-eTSSOP` EP) stepper driver | Active Components Cabinet · `1.1 Upper Left` · Row 4, Col 3 (`Motor Driver A4982`) *(already verified)* | — |
+| 1 | Seeed XIAO RP2040 MCU | Active Components Cabinet · `1.7 Lower (Blue Bins)` · Row 1, Col 3 (`XIAO BOARDS`) | Already on hand from rig |
+| 4 | `0.1 Ω` `1206` SMD current-sense resistor (`RS1–RS4`) | Rotating Tower · `Side 4 Top` · Row 1, Col 2 (`RES 0.1 OHM 1% 1/2W 1206`) | Rotating Tower · `Side 3 Center` · Row 2, Col 1 (`RES 0.1 OHM 5% 1W 1206`) |
+| 11 | `0.1 µF` `1206` SMD ceramic cap (`CP`, `VCP`, `VDD`, `VREF`, `VBB` ×2 + XIAO `3V3`) | Rotating Tower · `Side 4 Top` · Row 9, Col 1 (`CAP 0.1UF 100V 1206`) | Rotating Tower · `Side 4 Top` · Row 9, Col 2 (`CAPACITOR 0.1UF 250V 1206 SMD`) |
+| 2 | `0.2 µF` (`0.22 µF` nom.) SMD ceramic cap (`VREG`, `>= 16 V`) | Rotating Tower · `Side 3 Center` · Row 4, Col 2 (`GCM219R71C204JA37J 0805 0.2UF 16V`) | Rotating Tower · `Side 4 Top` · Row 12, Col 2 (`CAP CER 0.39UF 50V SMD 1206` — make pad fit `0805`/`1206`) |
+| 4 | `10 kΩ` `1206` SMD resistor (`2× EN` pull-up + `2× VREF` upper divider) | Rotating Tower · `Side 4 Top` · Row 3, Col 4 (`RESISTOR 10.0K 1206 SMD`) | Rotating Tower · `Side 4 Center` · Row 6, Col 3 (`RES THT 10-30 K OHM`) |
+| 2 | `10 kΩ` THT trimmer pot (`VREF` current limit) | Rotating Tower · `Side 4 Top` · Row 6, Col 2 (`TRIMMER 10K OHM 0.25W`) | `Side 4 Top` · Row 6, Col 4 (`POT 10K SMD`), or fixed `1206` `2.94K` (Row 5, Col 3 → `0.94 A` pk) / `4.99K` (Row 3, Col 3 → `1.37 A` pk) soldered across `2.54 mm` trimmer wiper–GND pads |
+| 2 | `100 µF` or `220 µF` (`>= 25 V`) radial electrolytic bulk cap (`VMOT`) | Rotating Tower · `Side 4 Center` · Row 1, Col 4 (`CAPACITOR 220uF`) — verify `>= 25 V` | Rotating Tower · `Side 4 Top` · Row 10, Col 1 (`CAP ALUM 100uF SMD`) or existing rig caps |
+| 2× 7-pin | `2.54 mm` female pin sockets (XIAO RP2040) | Rotating Tower · `Side 1 Top` · Row 6, Col 4 (`PIN SOCKET THT P2.54 VERT`) | Snap from longer female header strips |
+| 2× 4-pin | `2.54 mm` male pin headers (M1/M2 motor outputs) | Rotating Tower · `Side 1 Top` · Row 3, Col 4 (`PIN HEADER THT P2.54 40 PINS`) | Active Cabinet · `1.3 Upper Right` · Row 5, Col 1 |
+| 1 | `2-pin 5.0 mm` THT screw terminal (`12 V VMOT` input) | Rotating Tower · `Side 1 Top` · Row 12, Col 3 (`WIRE TO BOARD TERM THT 2 POS P5mm`) | `Side 1 Top` · Row 12, Col 1 (`3.5 mm` pitch — update footprint if used) |
+| 1 | `100 × 75 mm` single-sided **FR-2** copper-clad blank + `22 AWG` solid wire | FabLab PCB area (FR-2 ONLY — never FR-4!) | Ask FabLab staff |
+
+---
+
+## Repository Map & Reference PCB Workflow (SSH-Ready)
+
+| Path | Purpose |
 | --- | --- |
-| [`stepper_control/stepper_control.ino`](stepper_control/stepper_control.ino) | Main Arduino sketch for **both** boards. USB serial at 115200; `HELLO` / `LIVE` for the four-motor CLI, plus `PING`, `JOG`, `RAMP`, `SET`, and `STOP`. |
-| [`stepper_cli_four.js`](stepper_cli_four.js) | Current four-motor keyboard CLI. Uses one serial-bridge process per board. |
-| [`FOUR_MOTOR_CLI.md`](FOUR_MOTOR_CLI.md) | Operating instructions, keyboard controls, board/core selection, and flashing notes. |
-| [`stepper_cli_four.test.js`](stepper_cli_four.test.js) | Hardware-free tests for USB board ordering, CLI argument validation, and slew/reversal logic. |
-| [`stepper_cli_four_faults.log`](stepper_cli_four_faults.log) | Recorded serial faults and host timing diagnostics. |
-| [`stepper_cli.js`](stepper_cli.js) | Older single-board, two-motor live CLI. Uses `SET`, not the newer `LIVE` watchdog. |
-| [`ramp_motors.js`](ramp_motors.js) / [`last_speed_test.json`](last_speed_test.json) | Single-board bench speed-ramp tool and its saved run history. |
-| [`stepper_test/stepper_test.ino`](stepper_test/stepper_test.ino) | Original SAMD21 wiring-test sketch. Automatically enables the drivers and sends repeated pulse bursts; not the normal firmware. |
-| [`motor_control/README.md`](motor_control/README.md) | Two-motor web app setup and usage. |
-| [`motor_control/server.js`](motor_control/server.js) | Local Node.js HTTP server and serial-bridge API, default `http://127.0.0.1:8765/`. |
-| [`motor_control/index.html`](motor_control/index.html), [`style.css`](motor_control/style.css), [`app.js`](motor_control/app.js) | Browser interface, styling, and UI/transport logic. |
-| [`motor_control/serial-bridge.ps1`](motor_control/serial-bridge.ps1) | Shared Windows PowerShell/C# USB serial adapter used by the CLIs and web server. |
-| [`motor_control/upload-firmware.cmd`](motor_control/upload-firmware.cmd) / [`upload-firmware.js`](motor_control/upload-firmware.js) | Windows Arduino CLI upload helper for **SAMD21 only**. For RP2040, select its board/core in Arduino IDE and use the main sketch. |
+| [`AGENTS.md`](AGENTS.md) | Mandatory workspace rules (auto git commit/push, `.agents/skills/`, TMC2208 comp-up & `PDN_UART`, oversized FR-2 pads/traces, RP2040 `OUTPUT_12MA` + `>= 10 µs`, `A4982SLPT` vs `DRV8428E`). |
+| [`pcb/README.md`](pcb/README.md) | Guide to all existing PCB variants (`pcb/`, `compact_1sided`, `compact_2sided`, `esp32s3_controller_1s`, `driver_4ch_1s`, `xiao_2ch_1s`, `xiao_2ch_2s`). |
+| [`pcb/xiao_2ch_1s/scripts/build_xiao_2ch_1s.py`](pcb/xiao_2ch_1s/scripts/build_xiao_2ch_1s.py) | Reference Python generator for native KiCad 10.0 self-contained projects (`parts.pretty/`, `parts.kicad_sym`, `.kicad_pro`, `.kicad_sch`, `.kicad_pcb`). Best template for `pcb/xiao_a4982_2ch_1s/`. |
+| [`pcb/xiao_2ch_1s/scripts/generate_f2_uv_svg.py`](pcb/xiao_2ch_1s/scripts/generate_f2_uv_svg.py) | Headless xTool F2 Ultra UV `.svg` generator (`#FE0002` `FR2 Traces` Engrave, `#2366FF` `FR2 Cut`, horizontal `B.Cu` mirror, zero-short & `0.00 mm` drill checks). |
+| [`pcb/xiao_2ch_1s/scripts/cdpr_xiao_2ch_1s_3d.py`](pcb/xiao_2ch_1s/scripts/cdpr_xiao_2ch_1s_3d.py) | Reference `build123d` populated 3D PCB model script (`cad run ...`). |
+| [`.agents/skills/pcb-manufacturing/SKILL.md`](.agents/skills/pcb-manufacturing/SKILL.md) | Complete Aalto FabLab PCB workflow & xTool F2 Ultra UV guide. |
+| [`.agents/skills/fablab-finder/references/makerspace_inventory.csv`](.agents/skills/fablab-finder/references/makerspace_inventory.csv) | 606-row Aalto FabLab component inventory snapshot. |
+| [`stepper_control/stepper_control.ino`](stepper_control/stepper_control.ino) | Shared XIAO SAMD21/RP2040 dual-motor firmware (`HELLO`/`LIVE`/`PING`/`JOG`/`RAMP`/`SET`/`STOP`, `OUTPUT_12MA`, `10 µs` pulses). |
+| [`stepper_cli_four.js`](stepper_cli_four.js), [`FOUR_MOTOR_CLI.md`](FOUR_MOTOR_CLI.md) | Four-motor keyboard CLI and operating guide (`node --test stepper_cli_four.test.js`). |
+| [`microstep_demo/`](microstep_demo/), [`motor_control/`](motor_control/), [`rig_app/`](rig_app/) | Interactive browser demos and local serial web interfaces. |
+| [`cad/`](cad/) | 3D-printable NEMA 17 mounts, spools, and corner pulley CAD (`build123d`/FreeCAD/STL/3MF). |
 
-The `xiao-motors` shortcut lives **outside** the workspace at `C:\Users\aapoh\.local\bin\xiao-motors.cmd`. It points to the current Desktop folder. If you move or copy the project, use `node stepper_cli_four.js` from the new root or update the shortcut separately.
+### Headless PCB Commands (Works Over SSH)
 
-## Resume development
+```bash
+# 1. Generate native KiCad 10.0 schematic + PCB from script
+python pcb/xiao_a4982_2ch_1s/scripts/build_xiao_a4982_2ch_1s.py
 
-The Node tools use built-in modules; there is no `npm install` step. The Windows bridge uses `powershell.exe`. Arduino IDE or Arduino CLI and the two board cores are needed only for compiling/flashing firmware.
+# 2. ERC, DRC, Gerber + Drill export, and raytraced renders via cad (bundles headless kicad-cli)
+cad kicad_sch erc pcb/xiao_a4982_2ch_1s/kicad/cdpr_xiao_a4982_2ch_1s.kicad_sch
+cad kicad_pcb drc pcb/xiao_a4982_2ch_1s/kicad/cdpr_xiao_a4982_2ch_1s.kicad_pcb
+cad run kicad-cli pcb export gerbers -o pcb/xiao_a4982_2ch_1s/fab/gerbers/ pcb/xiao_a4982_2ch_1s/kicad/cdpr_xiao_a4982_2ch_1s.kicad_pcb
+cad run kicad-cli pcb export drill --format excellon --excellon-units mm -o pcb/xiao_a4982_2ch_1s/fab/gerbers/ pcb/xiao_a4982_2ch_1s/kicad/cdpr_xiao_a4982_2ch_1s.kicad_pcb
+cad run kicad-cli pcb render --side bottom --quality high -o pcb/xiao_a4982_2ch_1s/fab/render_bottom_bcu.png pcb/xiao_a4982_2ch_1s/kicad/cdpr_xiao_a4982_2ch_1s.kicad_pcb
 
-```powershell
-# From the workspace root — no hardware required:
-node --test stepper_cli_four.test.js
-
-# Boards connected — checks board identities without commanding movement:
-node stepper_cli_four.js --check
+# 3. Generate pre-mirrored USB-ready xTool F2 Ultra UV SVG + PNG verification
+uv run --with shapely --with pillow python pcb/xiao_a4982_2ch_1s/scripts/generate_f2_uv_svg.py
 ```
 
-Close Arduino Serial Monitor and disconnect the web app before opening the four-motor CLI. If autodetection is ambiguous, pass `--ports=COMx,COMy` (replace with actual ports; SAMD21 first). The RP2040 COM number can change after flashing. `node stepper_cli_four.js` opens the live controller in an interactive terminal; its initial selection is **all motors**, so select `1`–`4` before adjusting speed for a single-motor test. For the separate web UI, run `node motor_control/server.js` and open `http://127.0.0.1:8765/`.
+---
 
-| CLI motor | Name | Board | STEP | DIR | EN (active-low) |
+## Bench Motor Pinout & Firmware Notes
+
+| CLI Motor | Name | Board | STEP | DIR | EN (active-low) |
 | --- | --- | --- | --- | --- | --- |
 | 1 | oikea | SAMD21 | D2 | D1 | D0 |
 | 2 | takana | SAMD21 | D8 | D7 | D9 |
 | 3 | edessä | RP2040 | D1 | D2 | D0 |
 | 4 | vasemmalla | RP2040 | D8 | D7 | D9 |
 
-The default conversion is 200 full steps × 8 microsteps = 1,600 pulses/rev. Four-motor `LIVE` control is capped at 4,000 pulses/s per motor (150 commanded RPM at that setting), with a 500 ms firmware watchdog while live motion is active. The host refreshes each board independently and checks for missing acknowledgments. Software STOP and watchdog expiry disable the drivers and release holding torque: bench-test with unloaded motors, not a suspended platform. Follow the isolation and power-up notes in [FOUR_MOTOR_CLI.md](FOUR_MOTOR_CLI.md) when flashing or rewiring.
-
-## Verification and open items
-
-- All **3** Node unit tests passed when preparing this handoff. No hardware handshake, firmware upload, or motor movement was performed during the handoff.
-- `last_speed_test.json` contains seven older two-motor linear ramp runs. The latest recorded stop was **8,681 pulses/s (325.5 calculated RPM)** in reverse; the highest recorded stop was **14,236 pulses/s (533.9 calculated RPM)** forward. These are commanded rates converted using the step settings, not measured speeds, validated stall limits, or four-motor results.
-- `stepper_cli_four_faults.log` contains a Windows I/O-aborted report for `COM7` dated 2026-11-26. It shows a 324 ms maximum host tick gap and stale last-ACK timestamps with no write pending. It does not establish a root cause or confirm a fault during motion. If it recurs, check the current COM assignments, run the no-motion handshake, and compare fresh timing logs before changing the watchdog or serial code.
+- The Node tools use built-in modules (`node --test stepper_cli_four.test.js`, `node stepper_cli_four.js --check`).
+- Default TMC2208 conversion is 200 full steps × 8 microsteps = 1,600 pulses/rev; update to **3,200 pulses/rev** when running the `A4982SLPT` prototype at `1/16` microstepping.
+- Always follow the `OUTPUT_12MA` + `>= 10 µs` STEP pulse width rule on XIAO RP2040 (`AGENTS.md`) and test unloaded motors first because `STOP` and the `500 ms` `LIVE` watchdog disable drivers and release holding torque.

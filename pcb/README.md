@@ -107,3 +107,11 @@ Two easy-solder all-THT FR-2 boards combining **1× Seeed XIAO RP2040** and **2�
 | **Modular XIAO + 2× TMC2208 (2-Sided)** *(make 4×)* | `pcb/xiao_2ch_2s/` | `82.0 × 54.0 mm` (`4,428 mm²`) | `F.Cu` + `B.Cu` · **0 jumpers** · 14 wire-vias (`2.6/0.9 mm`) | [`side1_top_FCu.svg`](./xiao_2ch_2s/fab/xtool_f2_uv/cdpr_xiao_2ch_2s_f2_uv_side1_top_FCu.svg) + [`side2_bot_BCu.svg`](./xiao_2ch_2s/fab/xtool_f2_uv/cdpr_xiao_2ch_2s_f2_uv_side2_bot_BCu.svg) | `cad run pcb/xiao_2ch_2s/scripts/cdpr_xiao_2ch_2s_3d.py` |
 
 - **Verified 0 ERC / 0 DRC / 0 unconnected** in both KiCad 10.0 and `cad`, with `0.00000 mm` drill alignment, `>= 0.44 mm` (`0.55 mm` on 1-sided & 2-sided top) minimum net-to-net copper clearance on all laser SVGs, and `0` `F.Cu` tracks touching shrouded THT pads on the 2-sided board (`side1_top_FCu.svg` includes a `7.0 × 3.5 mm` semicircular pry cutout into the right shorter-edge FR-2 waste frame so you can lift and flip the board left↔right without moving the taped pocket, while `side2_bot_BCu.svg` carries an identical `#00AA00` reference outline—set to **Ignore** in xTool Studio—for `0.00 mm` Side 1/Side 2 alignment; solder the 14 open `2.6/0.9 mm` wire-vias flush first, then solder all THT components on `B.Cu`).
+
+---
+
+## Next Planned SMT Variant: Modular XIAO RP2040 + 2× Allegro `A4982SLPT` (Single-Sided FR-2)
+
+- **Target folder:** `pcb/xiao_a4982_2ch_1s/` (based on `pcb/xiao_2ch_1s/scripts/build_xiao_2ch_1s.py`, replacing the 2× TMC2208 StepStick sockets with 2× FabLab-stocked **`A4982SLPT`** `24-pin eTSSOP` EP drivers on `B.Cu` + `1206`/`0805` SMD passives and top-inserted THT connectors/sockets).
+- **Full verified datasheet spec, pinout, easy-solder `eTSSOP-24` land pattern, SSH headless commands, and FabLab storage double-check BOM:** See [`../HANDOFF.md`](../HANDOFF.md).
+
