@@ -818,14 +818,14 @@ def build_netlist_and_placement() -> None:
             layer="B.Cu",
             hide_ref=True,
         )
-        # C_VDD (0.1uF 1206, rot=90): cx + 0.5, y=43.25 -> pad2 (+3V3) at 41.50, pad1 (GND) at 45.00
-        # Note: +3V3 feeds up x = cx - 1.65 (LEFT of C_VDD!), so C_VDD.1 & C_VREG.1 share an unbroken GND corridor!
+        # C_VDD (0.1uF 1206, rot=90): cx + 0.8, y=43.25 -> pad2 (+3V3) at 41.50, pad1 (GND) at 45.00
+        # Note: +3V3 feeds up x = cx - 1.20 (LEFT of C_VDD!), giving >=0.62mm clear to both JP_M2STP & C_VDD!
         add_comp(
             f"C_VDD{ch}",
             "C",
             "0.1uF",
             "parts:SMD_1206_FR2_BCu",
-            cx + 0.5,
+            cx + 0.8,
             43.25,
             90,
             {"1": "GND", "2": v3net},
@@ -891,8 +891,8 @@ def build_netlist_and_placement() -> None:
     add_comp("JP_M1EN", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P10.16mm", 78.3, 44.60, 90, {"1": "M1_EN", "2": "M1_EN_IC"}, hide_ref=True)
     # JP_M2STP (7.62mm vertical at x=18.9, y=49.3): pad2 (18.9, 45.49)=M2_STEP_IC, pad1 (18.9, 53.11)=M2_STEP (hops over M2_DIR y=49.58!)
     add_comp("JP_M2STP", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P7.62mm", 18.9, 49.30, 90, {"1": "M2_STEP", "2": "M2_STEP_IC"}, hide_ref=True)
-    # JP_3V3_C (7.62mm horizontal at (45.8, 45.4)): hops +3V3 over central GND spine (x=45.8) -> +3V3_MID!
-    add_comp("JP_3V3_C", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P7.62mm", 45.8, 45.4, 0, {"1": "+3V3", "2": "+3V3_MID"}, hide_ref=True)
+    # JP_3V3_C (7.62mm horizontal at (45.8, 45.0)): hops +3V3 over central GND spine (x=45.8) -> +3V3_MID (clear of U1 y=46.8!)
+    add_comp("JP_3V3_C", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P7.62mm", 45.8, 45.0, 0, {"1": "+3V3", "2": "+3V3_MID"}, hide_ref=True)
     # JP_3V3_R (12.70mm horizontal at (63.0, 49.0)): pad1 (56.65, 49.0), pad2 (69.35, 49.0) -> hops +3V3_MID over M1_DIR & M1_STEP!
     add_comp("JP_3V3_R", "Jumper_0R", "0R_JMP", "parts:Jumper_Axial_P12.70mm", 63.0, 49.0, 0, {"1": "+3V3_MID", "2": "+3V3_A1"}, hide_ref=True)
 
@@ -1136,9 +1136,10 @@ def build_tracks() -> list[tuple[str, float, list[tuple[float, float]]]]:
     tr("GND", 1.60, [(45.8, 12.2), c2_gnd, (39.91, 14.96), pad_world("JP2_RS2", "2"), (39.91, 23.7), cvbb2_g])
     tr("GND", 1.60, [(45.8, 12.2), c1_gnd, (50.09, 14.96), pad_world("JP1_RS1", "1"), (50.09, 23.7), cvbb1_g])
 
-    # Left & Right perimeter GND return highways (tie JP2_RS1, A2 EP, U1.13 and JP1_RS2, C_VREG1/C_VDD1 cleanly!)
-    tr("GND", 1.80, [pad_world("JP2_RS1", "1"), (3.2, 18.5), (3.2, 60.0), (5.5, 62.28), u1_gnd])
-    tr("GND", 1.80, [pad_world("JP1_RS2", "2"), (86.8, 18.5), (86.8, 60.0), (84.0, 62.8), (84.0, 66.5), (45.8, 66.5), (45.8, 62.75)])
+    # Left & Right perimeter GND return highways (stay >=1.6mm clear of M3 holes H3/H4 and >=0.60mm clear of U1.1!)
+    tr("GND", 1.60, [pad_world("JP2_RS1", "1"), (3.2, 18.5), (3.2, 58.0), (7.5, 62.28), u1_gnd])
+    tr("GND", 1.60, [pad_world("JP1_RS2", "2"), (86.8, 18.5), (86.8, 58.0), (82.0, 62.8), (82.0, 65.5)])
+    tr("GND", 1.00, [(82.0, 65.5), (82.0, 66.9), (45.8, 66.9), (45.8, 62.75)])
 
     # 3. Per-channel symmetric A4982SLPT routing (ch=2 left cx=22.5, ch=1 right cx=67.5, cy=33.5)
     for ch, cx, v3net, en_in_net, stp_net in [
@@ -1182,19 +1183,17 @@ def build_tracks() -> list[tuple[str, float, list[tuple[float, float]]]]:
         tr(f"M{ch}_2B_IC", 1.10, [(cx + 5.2, 25.375), (cx + 5.625, 24.95), jp2b_1])
         tr(f"M{ch}_2B", 1.60, [jp2b_2, (cx + 6.2, 9.2), (cx + 3.81, 6.8)])
 
-        # 16:VBB1 (-1.625) -> UP to 26.7 -> 45 deg LEFT to (cx-6.325, 22.0) -> 1.40mm LEFT to VMOT drop at y=22.0!
+        # 16:VBB1 (-1.625) -> UP to 26.0 -> 45 deg LEFT to (cx-5.625, 22.0) -> 1.40mm LEFT to VMOT drop at y=22.0!
         a16 = pad_world(aref, "16")
         vm_left_x = 8.9 if ch == 2 else 53.9
-        tr("VMOT", 0.38, [a16, (a16[0], cy - 6.8), (cx - 5.325, 23.0)])
-        tr("VMOT", 1.10, [(cx - 5.325, 23.0), (cx - 6.325, 22.0)])
-        tr("VMOT", 1.40, [(cx - 6.325, 22.0), (vm_left_x, 22.0)])
+        tr("VMOT", 0.38, [a16, (a16[0], cy - 7.5), (cx - 5.625, 22.0)])
+        tr("VMOT", 1.40, [(cx - 5.625, 22.0), (vm_left_x, 22.0)])
 
-        # 21:VBB2 (+1.625) -> UP to 26.7 -> 45 deg RIGHT to (cx+6.325, 22.0) -> 1.40mm RIGHT to VMOT drop at y=22.0!
+        # 21:VBB2 (+1.625) -> UP to 26.0 -> 45 deg RIGHT to (cx+5.625, 22.0) -> 1.40mm RIGHT to VMOT drop at y=22.0!
         a21 = pad_world(aref, "21")
         vm_right_x = 36.1 if ch == 2 else 81.1
-        tr("VMOT", 0.38, [a21, (a21[0], cy - 6.8), (cx + 5.325, 23.0)])
-        tr("VMOT", 1.10, [(cx + 5.325, 23.0), (cx + 6.325, 22.0)])
-        tr("VMOT", 1.40, [(cx + 6.325, 22.0), (vm_right_x, 22.0)])
+        tr("VMOT", 0.38, [a21, (a21[0], cy - 7.5), (cx + 5.625, 22.0)])
+        tr("VMOT", 1.40, [(cx + 5.625, 22.0), (vm_right_x, 22.0)])
 
         # 17:SENSE1 (-0.975) -> UP to 25.0 -> 45 deg LEFT to (cx-3.85, 22.125) -> RS1.2 (cx-3.85, 18.5)
         a17 = pad_world(aref, "17")
@@ -1243,12 +1242,12 @@ def build_tracks() -> list[tuple[str, float, list[tuple[float, float]]]]:
 
         # 3:VCP -> clean 45 deg exit well above & right of C_VREG.2 (cx+3.8, 43.45) -> C_VCP.1 (cx+10.10, 43.40)
         a3 = pad_world(aref, "3")
-        tr(f"M{ch}_VCP", 0.38, [a3, (a3[0], 39.30), (cx + 6.375, 43.40)])
-        tr(f"M{ch}_VCP", 0.65, [(cx + 6.375, 43.40), pad_world(f"C_VCP{ch}", "1")])
+        tr(f"M{ch}_VCP", 0.38, [a3, (a3[0], 39.10), (cx + 6.575, 43.40)])
+        tr(f"M{ch}_VCP", 0.65, [(cx + 6.575, 43.40), pad_world(f"C_VCP{ch}", "1")])
 
-        # 4:VREG -> C_VREG.2 (cx + 3.8, 43.45)
+        # 4:VREG -> C_VREG.2 (cx + 3.8, 43.45), cleanly clear of C_VDD.2 (cx + 0.8, 41.50)!
         a4 = pad_world(aref, "4")
-        tr(f"M{ch}_VREG", 0.38, [a4, (a4[0], 40.30), (cx + 3.8, 42.475), pad_world(f"C_VREG{ch}", "2")])
+        tr(f"M{ch}_VREG", 0.38, [a4, (a4[0], 39.65), (cx + 3.8, 41.825), pad_world(f"C_VREG{ch}", "2")])
 
         # C_VDD.1 (cx+0.5, 45.0) + C_VREG.1 (cx+3.8, 46.15) -> shared low-Z GND corridor right underneath C_VCP!
         cvdd_g = pad_world(f"C_VDD{ch}", "1")
@@ -1289,14 +1288,14 @@ def build_tracks() -> list[tuple[str, float, list[tuple[float, float]]]]:
     jp3c_1, jp3c_2 = pad_world("JP_3V3_C", "1"), pad_world("JP_3V3_C", "2")  # (41.99, 45.4), (49.61, 45.4)
     jp3r_1, jp3r_2 = pad_world("JP_3V3_R", "1"), pad_world("JP_3V3_R", "2")  # (56.65, 49.0), (69.35, 49.0)
 
-    # U1.12 -> C5.2 -> up x=42.55 (through R_EN2.2) -> JP_3V3_C.1 & LEFT along y=47.8 (below C_VREG2.1 GND, above M2_DIR!) -> UP x=20.85 into R_DIV2.2!
-    tr("+3V3", 1.10, [u1_3v3, (40.3, 59.74), c5_3v3, (42.55, 59.25), ren2_3v3, (42.55, 46.0), jp3c_1])
-    tr("+3V3", 0.75, [(42.55, 47.8), (20.85, 47.8), (20.85, 41.50), pad_world("R_DIV2", "2")])
+    # U1.12 -> C5.2 -> up x=42.55 (through R_EN2.2) -> JP_3V3_C.1 & LEFT along y=47.8 -> UP x=21.30 into R_DIV2.2!
+    tr("+3V3", 1.10, [u1_3v3, (40.3, 59.74), c5_3v3, (42.55, 59.25), ren2_3v3, (42.55, 45.6), jp3c_1])
+    tr("+3V3", 0.65, [(42.55, 47.8), (21.30, 47.8), (21.30, 41.50), pad_world("R_DIV2", "2")])
 
-    # +3V3_MID: JP_3V3_C.2 (49.61, 45.4) -> (52.5, 45.4) -> 45 deg down-right to (56.1, 49.0) -> JP_3V3_R.1 (56.65, 49.0)
-    tr("+3V3_MID", 0.90, [jp3c_2, (52.5, 45.4), (56.1, 49.0), jp3r_1])
-    # +3V3_A1: JP_3V3_R.2 (69.35, 49.0) -> LEFT to x=65.85 (between M1_STEP 63.9 & C_VDD1 68.0!) -> UP to R_DIV1.2, AND down-right to R_EN1.1!
-    tr("+3V3_A1", 0.75, [jp3r_2, (65.85, 49.0), (65.85, 41.50), pad_world("R_DIV1", "2")])
+    # +3V3_MID: JP_3V3_C.2 (49.61, 45.0) -> (52.1, 45.0) -> 45 deg down-right to (56.1, 49.0) -> JP_3V3_R.1 (56.65, 49.0)
+    tr("+3V3_MID", 0.90, [jp3c_2, (52.1, 45.0), (56.1, 49.0), jp3r_1])
+    # +3V3_A1: JP_3V3_R.2 (69.35, 49.0) -> LEFT to x=66.30 (between M1_STEP 63.9 & C_VDD1 68.3!) -> UP to R_DIV1.2, AND down-right to R_EN1.1!
+    tr("+3V3_A1", 0.65, [jp3r_2, (66.30, 49.0), (66.30, 41.50), pad_world("R_DIV1", "2")])
     tr("+3V3_A1", 0.90, [jp3r_2, (69.35, 52.0), pad_world("R_EN1", "1")])
 
     # 4b. Motor 2 Logic Signals (U1 left col -> A2)

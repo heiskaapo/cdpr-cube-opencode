@@ -110,8 +110,16 @@ Two easy-solder all-THT FR-2 boards combining **1× Seeed XIAO RP2040** and **2�
 
 ---
 
-## Next Planned SMT Variant: Modular XIAO RP2040 + 2× Allegro `A4982SLPT` (Single-Sided FR-2)
+## Modular SMT Variant: XIAO RP2040 + 2× Allegro `A4982SLPT` (Single-Sided FR-2)
 
-- **Target folder:** `pcb/xiao_a4982_2ch_1s/` (based on `pcb/xiao_2ch_1s/scripts/build_xiao_2ch_1s.py`, replacing the 2× TMC2208 StepStick sockets with 2× FabLab-stocked **`A4982SLPT`** `24-pin eTSSOP` EP drivers on `B.Cu` + `1206`/`0805` SMD passives and top-inserted THT connectors/sockets).
-- **Full verified datasheet spec, pinout, easy-solder `eTSSOP-24` land pattern, SSH headless commands, and FabLab storage double-check BOM:** See [`../HANDOFF.md`](../HANDOFF.md).
+Single-sided (`B.Cu` only, `0` vias) FR-2 board using **2× FabLab-stocked Allegro `A4982SLPT`** (`24-pin eTSSOP` EP) drivers and `1206`/`0805` SMD passives soldered flat on the bottom copper (`B.Cu`) side, paired with top-inserted THT components (Seeed XIAO RP2040 in sockets, `12 V` screw terminal, `2× 100 µF` electrolytics, `2× 10 kΩ` `VREF` trimmers, `2× 4-pin` motor headers, and `15×` straight `22 AWG` top-side jumpers — **0 jumpers on `12 V VMOT`**). Fabricate **4× identical units** for all 8 motors via a 4-port USB hub using `stepper_control/stepper_control.ino` (`M1: EN=D0, STEP=D1, DIR=D2`; `M2: DIR=D7, STEP=D8, EN=D9`):
+
+| Board | Folder | Size & Area | Copper / Jumpers / Vias | USB-Ready xTool F2 Ultra UV SVG | 3D Assembly Command |
+|---|---|---|---:|---|---|
+| **Modular XIAO + 2× `A4982SLPT` (1-Sided)** *(make 4×)* | `pcb/xiao_a4982_2ch_1s/` | `90.0 × 68.0 mm` (`6,120 mm²`) | `B.Cu` only · 15 jumpers · 0 vias | [`cdpr_xiao_a4982_2ch_1s_f2_uv.svg`](./xiao_a4982_2ch_1s/fab/xtool_f2_uv/cdpr_xiao_a4982_2ch_1s_f2_uv.svg) | `cad run pcb/xiao_a4982_2ch_1s/scripts/cdpr_xiao_a4982_2ch_1s_3d.py` |
+
+- **Easy-solder `A4982SLPT` features:** `0.38 × 1.80 mm` gull-wing toe pads (`0.270 mm` exact laser gap, `0.65 mm` pitch), `4.60 × 2.80 mm` solid-copper exposed thermal pad with a **`2.00 mm` center thru-hole** for optional top-side sweat-soldering, pins `5–10` (`MS1, MS2, RESET, ROSC, SLEEP, VDD`) tied directly together to `+3V3` (**`1/16` microstepping = 3,200 pulses/rev**, internal `30 µs` auto mixed decay, solder bridges across 5–10 harmless), rheostat-wired `VREF` trimmers (`0–1.65 V` → `0–2.06 A` peak with `0.1 Ω` sense resistors, `I_trip = VREF / 0.8 Ω`; FabLab fixed `1206` resistors `2.94 kΩ` / `4.99 kΩ` also fit directly across pads `2–3` on `B.Cu`), and dual `0805`/`1206` `C_VREG` pads.
+- **Verified 0 ERC / 0 DRC / 0 unconnected / 0 schematic parity errors** in KiCad (`kicad-cli`), with `0.00000 mm` drill alignment across all 70 holes (66 THT + 4 M3 NPTH), `0.2700 mm` minimum net-to-net clearance (strictly at the `0.65 mm` IC pins, zero tighter pinch points), and `0` shorts verified on effective copper.
+- **Assembly order:** Laser-engrave & cut on single-sided FR-2 → clean/tin → solder `A1`/`A2` (`eTSSOP-24`) & all `1206`/`0805` SMDs flat on `B.Cu` first (sweat-solder the `2.0 mm` EP holes if not using hot air) → flip and insert all THT parts & 15 jumpers from the top → solder THT pins on `B.Cu` → dial `VREF` (`0.80 V` = `1.0 A` peak) before plugging in motors.
+- **Firmware note:** Update steps/rev from `1,600` (`1/8` TMC2208) to **`3,200`** (`1/16` `A4982SLPT`), and keep `STEP` pins at `OUTPUT_12MA` with `>= 10 µs` pulse width. See [`../HANDOFF.md`](../HANDOFF.md) for full datasheet & FabLab stock notes.
 
