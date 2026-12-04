@@ -251,13 +251,14 @@ def cdpr_xiao_a4982_2ch_1s_3d():
 
 if __name__ == "__main__":
     asm = cdpr_xiao_a4982_2ch_1s_3d()
-    bb = asm.bounding_box()
-    print(
-        f"Built 3D assembly ({len(asm.children)} groups): "
-        f"X={bb.min.X:.1f}..{bb.max.X:.1f} mm, Y={bb.min.Y:.1f}..{bb.max.Y:.1f} mm, Z={bb.min.Z:.2f}..{bb.max.Z:.2f} mm"
-    )
-    if len(sys.argv) > 1:
-        out_path = pathlib.Path(sys.argv[1])
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        bd.export_step(asm, str(out_path))
-        print(f"Exported STEP to {out_path}")
+    if hasattr(asm, "bounding_box"):
+        bb = asm.bounding_box()
+        print(
+            f"Built 3D assembly ({len(asm.children)} groups): "
+            f"X={bb.min.X:.1f}..{bb.max.X:.1f} mm, Y={bb.min.Y:.1f}..{bb.max.Y:.1f} mm, Z={bb.min.Z:.2f}..{bb.max.Z:.2f} mm"
+        )
+        if len(sys.argv) > 1:
+            out_path = pathlib.Path(sys.argv[1])
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            bd.export_step(asm, str(out_path))
+            print(f"Exported STEP to {out_path}")
