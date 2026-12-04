@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Microstepping Explained — CDPR NEMA 17 Interactive Demo</title>
+  <style>
+    :root {
+      --bg: #0f131a;
+      --panel: #171d27;
+      --panel-2: #1f2735;
+      --border: #2c374b;
+      --text: #e6edf7;
+      --muted: #93a4bd;
+      --accent: #38bdf8;
+      --coil-a: #f97316;
+      --coil-b: #38bdf8;
+      --vector: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      padding: 18px 24px;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, #161d29, #11161f);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    header p {
+      margin: 2px 0 0;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .badge {
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    main {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 18px 20px 36px;
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 18px;
+    }
+    @media (max-width: 960px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 0.96rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .mode-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.05s;
+    }
+    button:hover { border-color: var(--accent); background: #263144; }
+    button:active { transform: translateY(1px); }
+    button.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary {
+      background: #0284c7;
+      border-color: #38bdf8;
+      color: #fff;
+    }
+    button.primary:hover { background: #0369a1; }
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+    }
+    .slider-group label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      margin-bottom: 4px;
+      color: var(--muted);
+    }
+    .slider-group label strong { color: var(--text); }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.84rem;
+    }
+    .toggle-row input { width: 18px; height: 18px; accent-color: var(--vector); cursor: pointer; }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .metric {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+    }
+    .metric .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .metric .v { font-size: 1.05rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .metric .sub { font-size: 0.72rem; color: var(--muted); }
+    .viz-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 740px) {
+      .viz-grid { grid-template-columns: 1fr; }
+    }
+    .span-2 { grid-column: 1 / -1; }
+    canvas {
+      width: 100%;
+      display: block;
+      background: #0c1017;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 8px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    .explain {
+      margin-top: 10px;
+      font-size: 0.85rem;
+      color: #c5d2e6;
+      background: var(--panel-2);
+      border-left: 3px solid var(--accent);
+      padding: 10px 12px;
+      border-radius: 0 8px 8px 0;
+    }
+    .warn-box {
+      margin-top: 10px;
+      font-size: 0.82rem;
+      color: #fde68a;
+      background: rgba(251, 191, 36, 0.09);
+      border: 1px solid rgba(251, 191, 36, 0.3);
+      padding: 9px 11px;
+      border-radius: 8px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>How Stepper Microstepping Works</h1>
+      <p>Interactive NEMA 17 (1.8° / 200 full steps) &amp; CDPR Spool Visualizer — Coil Currents, Magnetic Vector &amp; Cable Precision</p>
+    </div>
+    <div class="badge" id="modeBadge">1/8 Microstepping · 1,600 pulses/rev</div>
+  </header>
+
+  <main>
+    <!-- Left Control Column -->
+    <section class="controls">
+      <div class="card">
+        <h2>1. Microstepping Mode</h2>
+        <div class="mode-grid" id="modeButtons">
+          <button data-ms="1">1/1 Full</button>
+          <button data-ms="2">1/2 Half</button>
+          <button data-ms="4">1/4</button>
+          <button data-ms="8" class="active">1/8 (CDPR)</button>
+          <button data-ms="16">1/16</button>
+          <button data-ms="32">1/32</button>
+        </div>
+
+        <div class="toggle-row" style="margin-top: 12px;">
+          <div>
+            <strong>TMC2208 MicroPlyer (256×)</strong><br />
+            <span style="color: var(--muted); font-size: 0.77rem;">Smooths coarse steps internally to 1/256</span>
+          </div>
+          <input type="checkbox" id="microPlyerToggle" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>2. Motion &amp; Spool</h2>
+        <div class="btn-row" style="margin-bottom: 12px;">
+          <button id="stepBackBtn">−1 Pulse</button>
+          <button id="playBtn" class="primary">Play</button>
+          <button id="stepFwdBtn">+1 Pulse</button>
+        </div>
+
+        <div class="slider-group" style="margin-bottom: 10px;">
+          <label><span>Speed (Visual Slow-Mo)</span><strong id="rpmVal">10 RPM</strong></label>
+          <input type="range" id="rpmSlider" min="1" max="40" value="10" step="1" />
+        </div>
+
+        <div class="slider-group">
+          <label><span>CDPR Spool Diameter</span><strong id="spoolVal">20 mm</strong></label>
+          <input type="range" id="spoolSlider" min="10" max="30" value="20" step="1" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>3. Live CDPR Numbers</h2>
+        <div class="metrics">
+          <div class="metric">
+            <div class="k">Pulses / Rev</div>
+            <div class="v" id="mPulsesRev">1,600</div>
+            <div class="sub">200 × microsteps</div>
+          </div>
+          <div class="metric">
+            <div class="k">Cable / Pulse</div>
+            <div class="v" id="mMmPulse">0.039 mm</div>
+            <div class="sub" id="mMmRev">62.8 mm / rev</div>
+          </div>
+          <div class="metric">
+            <div class="k">STEP Rate</div>
+            <div class="v" id="mStepHz">267 Hz</div>
+            <div class="sub" id="mLinearSpeed">10.5 mm/s</div>
+          </div>
+          <div class="metric">
+            <div class="k">Step Torque %</div>
+            <div class="v" id="mIncTorque">19.5%</div>
+            <div class="sub">sin(90° / N)</div>
+          </div>
+        </div>
+
+        <div class="warn-box" id="torqueNote">
+          <strong>Key tradeoff:</strong> Holding torque stays ~100%, but the <em>incremental</em> force pushing the rotor from one microstep to the next shrinks by <code>sin(90°/N)</code>. Above 1/16, microstepping mostly reduces noise &amp; vibration rather than adding real load-bearing accuracy.
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Visualization Column -->
+    <section class="viz-grid">
+      <!-- Stator & Rotor -->
+      <div class="card">
+        <h2>Electrical Cycle: Stator Coils &amp; Magnetic Vector</h2>
+        <canvas id="motorCanvas" width="440" height="360"></canvas>
+        <div class="legend">
+          <span><i class="dot" style="background: var(--coil-a)"></i>Coil A (cos θ)</span>
+          <span><i class="dot" style="background: var(--coil-b)"></i>Coil B (sin θ)</span>
+          <span><i class="dot" style="background: var(--vector)"></i>Resultant Field / Rotor</span>
+        </div>
+        <div class="explain" id="motorExplain">
+          One 360° electrical cycle = <strong>4 full steps (7.2° mechanical)</strong> on a 200-step NEMA 17. By blending currents in Coil A and Coil B along a sine/cosine circle, the magnetic field pauses at intermediate angles instead of snapping 90° at a time.
+        </div>
+      </div>
+
+      <!-- Spool & Cable Zoom -->
+      <div class="card">
+        <h2>CDPR Spool &amp; Cable Resolution (Magnified)</h2>
+        <canvas id="spoolCanvas" width="440" height="360"></canvas>
+        <div class="legend">
+          <span><i class="dot" style="background: var(--warn)"></i>Fishing Wire Travel</span>
+          <span><i class="dot" style="background: var(--accent)"></i>Discrete Step Ticks</span>
+        </div>
+        <div class="explain" id="spoolExplain">
+          Compare <strong>1/1 Full Step</strong> (0.314 mm jumps) vs <strong>1/8</strong> (0.039 mm) on your Ø20 mm spool. Shrinking the spool to Ø12 mm also cuts required motor torque by 40%.
+        </div>
+      </div>
+
+      <!-- Coil Current Waveforms -->
+      <div class="card span-2">
+        <h2>Coil A &amp; Coil B Current Waveforms (2 Electrical Cycles = 8 Full Steps)</h2>
+        <canvas id="waveCanvas" width="900" height="220"></canvas>
+        <div class="legend">
+          <span><i class="dot" style="background: var(--coil-a)"></i>Coil A Current (I_A)</span>
+          <span><i class="dot" style="background: var(--coil-b)"></i>Coil B Current (I_B)</span>
+          <span><i class="dot" style="background: rgba(255,255,255,0.35)"></i>Ideal Pure Sine / Cosine</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      microsteps: 8,
+      microPlyer: false,
+      playing: true,
+      rpm: 10,
+      spoolMm: 20,
+      // Discrete step index (can be fractional only for animation timer)
+      stepIndex: 0,
+      // Electrical angle actually driven by driver (smooths when MicroPlyer is enabled)
+      displayElecRad: 0,
+      // Mechanical shaft angle in radians
+      mechRad: 0,
+      cableMm: 0,
+      accum: 0,
+      lastTime: performance.now(),
+    };
+
+    const FULL_STEPS_PER_REV = 200; // 1.8 deg NEMA 17
+
+    // DOM elements
+    const modeButtons = document.querySelectorAll('#modeButtons button');
+    const microPlyerToggle = document.getElementById('microPlyerToggle');
+    const playBtn = document.getElementById('playBtn');
+    const stepBackBtn = document.getElementById('stepBackBtn');
+    const stepFwdBtn = document.getElementById('stepFwdBtn');
+    const rpmSlider = document.getElementById('rpmSlider');
+    const spoolSlider = document.getElementById('spoolSlider');
+
+    const modeBadge = document.getElementById('modeBadge');
+    const rpmVal = document.getElementById('rpmVal');
+    const spoolVal = document.getElementById('spoolVal');
+    const mPulsesRev = document.getElementById('mPulsesRev');
+    const mMmPulse = document.getElementById('mMmPulse');
+    const mMmRev = document.getElementById('mMmRev');
+    const mStepHz = document.getElementById('mStepHz');
+    const mLinearSpeed = document.getElementById('mLinearSpeed');
+    const mIncTorque = document.getElementById('mIncTorque');
+
+    const motorCanvas = document.getElementById('motorCanvas');
+    const motorCtx = motorCanvas.getContext('2d');
+    const spoolCanvas = document.getElementById('spoolCanvas');
+    const spoolCtx = spoolCanvas.getContext('2d');
+    const waveCanvas = document.getElementById('waveCanvas');
+    const waveCtx = waveCanvas.getContext('2d');
+
+    function updateMetrics() {
+      const pulsesPerRev = FULL_STEPS_PER_REV * state.microsteps;
+      const mmPerRev = Math.PI * state.spoolMm;
+      const mmPerPulse = mmPerRev / pulsesPerRev;
+      const stepHz = (state.rpm * pulsesPerRev) / 60;
+      const linearMmS = (state.rpm * mmPerRev) / 60;
+      const incTorquePct = state.microsteps === 1
+        ? 100
+        : Math.sin((Math.PI / 2) / state.microsteps) * 100;
+
+      modeBadge.textContent = `1/${state.microsteps} Microstepping · ${pulsesPerRev.toLocaleString()} pulses/rev` +
+        (state.microPlyer ? ' (+256× MicroPlyer)' : '');
+      rpmVal.textContent = `${state.rpm} RPM`;
+      spoolVal.textContent = `${state.spoolMm} mm`;
+      mPulsesRev.textContent = pulsesPerRev.toLocaleString();
+      mMmPulse.textContent = `${mmPerPulse.toFixed(3)} mm`;
+      mMmRev.textContent = `${mmPerRev.toFixed(1)} mm / rev`;
+      mStepHz.textContent = `${Math.round(stepHz).toLocaleString()} Hz`;
+      mLinearSpeed.textContent = `${linearMmS.toFixed(1)} mm/s`;
+      mIncTorque.textContent = `${incTorquePct.toFixed(1)}%`;
+    }
+
+    function advanceSteps(delta) {
+      state.stepIndex += delta;
+      const pulsesPerRev = FULL_STEPS_PER_REV * state.microsteps;
+      state.mechRad = (state.stepIndex / pulsesPerRev) * Math.PI * 2;
+      state.cableMm = (state.stepIndex / pulsesPerRev) * Math.PI * state.spoolMm;
+    }
+
+    modeButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const prevMs = state.microsteps;
+        const newMs = Number(btn.dataset.ms);
+        // Preserve current electrical angle roughly when switching mode
+        state.stepIndex = Math.round((state.stepIndex / prevMs) * newMs);
+        state.microsteps = newMs;
+        modeButtons.forEach((b) => b.classList.toggle('active', b === btn));
+        updateMetrics();
+      });
+    });
+
+    microPlyerToggle.addEventListener('change', (e) => {
+      state.microPlyer = e.target.checked;
+      updateMetrics();
+    });
+
+    playBtn.addEventListener('click', () => {
+      state.playing = !state.playing;
+      playBtn.textContent = state.playing ? 'Pause' : 'Play';
+    });
+    playBtn.textContent = 'Pause';
+
+    stepFwdBtn.addEventListener('click', () => {
+      state.playing = false;
+      playBtn.textContent = 'Play';
+      advanceSteps(1);
+    });
+
+    stepBackBtn.addEventListener('click', () => {
+      state.playing = false;
+      playBtn.textContent = 'Play';
+      advanceSteps(-1);
+    });
+
+    rpmSlider.addEventListener('input', (e) => {
+      state.rpm = Number(e.target.value);
+      updateMetrics();
+    });
+
+    spoolSlider.addEventListener('input', (e) => {
+      state.spoolMm = Number(e.target.value);
+      updateMetrics();
+    });
+
+    function quantizeElecAngle(stepIdx, ms) {
+      // 4 full steps = 2*PI electrical radians
+      return (stepIdx / (4 * ms)) * Math.PI * 2;
+    }
+
+    function drawMotor(elecRad) {
+      const ctx = motorCtx;
+      const w = motorCanvas.width;
+      const h = motorCanvas.height;
+      const cx = w / 2;
+      const cy = h / 2;
+      const R = 108;
+
+      ctx.clearRect(0, 0, w, h);
+
+      const ia = Math.cos(elecRad);
+      const ib = Math.sin(elecRad);
+
+      // Draw discrete microstep target dots on circle
+      const totalDots = 4 * state.microsteps;
+      ctx.strokeStyle = '#253045';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.stroke();
+
+      for (let i = 0; i < totalDots; i++) {
+        const a = (i / totalDots) * Math.PI * 2;
+        const isFull = i % state.microsteps === 0;
+        const px = cx + Math.cos(a) * R;
+        const py = cy - Math.sin(a) * R;
+        ctx.fillStyle = isFull ? '#94a3b8' : '#3b4c6b';
+        ctx.beginPath();
+        ctx.arc(px, py, isFull ? 4 : 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Helper to draw stator pole coils
+      function drawPole(x, y, label, strength, baseColor) {
+        const mag = Math.abs(strength);
+        const radius = 26;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = baseColor;
+        ctx.globalAlpha = 0.12 + 0.55 * mag;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = baseColor;
+        ctx.stroke();
+
+        ctx.fillStyle = '#e6edf7';
+        ctx.font = 'bold 12px system-ui';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, x, y - 5);
+        ctx.font = '11px monospace';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(`${Math.round(strength * 100)}%`, x, y + 9);
+        ctx.restore();
+      }
+
+      const poleDist = R + 42;
+      drawPole(cx + poleDist, cy, 'A+', Math.max(0, ia), '#f97316');
+      drawPole(cx - poleDist, cy, 'A−', Math.max(0, -ia), '#f97316');
+      drawPole(cx, cy - poleDist, 'B+', Math.max(0, ib), '#38bdf8');
+      drawPole(cx, cy + poleDist, 'B−', Math.max(0, -ib), '#38bdf8');
+
+      // Component vectors (Coil A & Coil B)
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(249, 115, 22, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + ia * R, cy);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx, cy - ib * R);
+      ctx.stroke();
+
+      // Dashed projection lines
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)';
+      ctx.beginPath();
+      ctx.moveTo(cx + ia * R, cy);
+      ctx.lineTo(cx + ia * R, cy - ib * R);
+      ctx.lineTo(cx, cy - ib * R);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Resultant magnetic vector + rotor bar
+      const vx = cx + ia * R;
+      const vy = cy - ib * R;
+
+      // Rotor body
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-elecRad);
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-34, -12, 68, 24, 12);
+      ctx.fill();
+      ctx.stroke();
+      // North/South halves
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.roundRect(0, -10, 32, 20, [0, 10, 10, 0]);
+      ctx.fill();
+      ctx.fillStyle = '#3b82f6';
+      ctx.beginPath();
+      ctx.roundRect(-32, -10, 32, 20, [10, 0, 0, 10]);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 11px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('N', 16, 0);
+      ctx.fillText('S', -16, 0);
+      ctx.restore();
+
+      // Green resultant arrow
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(vx, vy);
+      ctx.stroke();
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.arc(vx, vy, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Corner readout
+      const elecDeg = (((elecRad * 180) / Math.PI) % 360 + 360) % 360;
+      ctx.fillStyle = '#93a4bd';
+      ctx.font = '12px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`Elec angle: ${elecDeg.toFixed(1)}°`, 12, 20);
+      ctx.fillText(`Pulse #${state.stepIndex}`, 12, 36);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#f97316';
+      ctx.fillText(`I_A: ${(ia * 100).toFixed(0)}%`, w - 12, 20);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillText(`I_B: ${(ib * 100).toFixed(0)}%`, w - 12, 36);
+    }
+
+    function drawSpool() {
+      const ctx = spoolCtx;
+      const w = spoolCanvas.width;
+      const h = spoolCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // Top section: Rotating ØspoolMm drum
+      const cx = 135;
+      const cy = 120;
+      const spoolR = 26 + state.spoolMm * 1.4;
+
+      // Spool drum
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, spoolR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fill();
+
+      // Spool spokes rotating with mechRad
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(state.mechRad);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(spoolR - 5, 0);
+        ctx.stroke();
+        ctx.rotate(Math.PI / 2);
+      }
+      // Shaft hub
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(0, 0, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Fishing wire coming off right side of spool down to load
+      const wireX = cx + spoolR;
+      const wireYStart = cy;
+      const travelPx = ((state.cableMm % 12) + 12) % 12 * 7;
+      const loadY = 170 + travelPx;
+
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(wireX, wireYStart);
+      ctx.lineTo(wireX, loadY);
+      ctx.stroke();
+
+      // Phone payload block
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(wireX - 28, loadY, 56, 26, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 10px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('240g Phone', wireX, loadY + 16);
+
+      // Right side: Magnified 1 mm ruler showing discrete step ticks!
+      const rx = 285;
+      const ryTop = 45;
+      const ryBot = 315;
+      const rulerH = ryBot - ryTop; // represents exactly 2.0 mm!
+      const pxPerMm = rulerH / 2.0;
+
+      ctx.fillStyle = '#131a26';
+      ctx.strokeStyle = '#2c374b';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(rx - 18, ryTop - 22, 145, rulerH + 44, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#93a4bd';
+      ctx.font = 'bold 11px system-ui';
+      ctx.textAlign = 'left';
+      ctx.fillText('MAGNIFIED 2.0 mm WINDOW', rx - 10, ryTop - 8);
+
+      // Draw 0.5 mm major grid lines
+      for (let mm = 0; mm <= 2.001; mm += 0.5) {
+        const y = ryTop + mm * pxPerMm;
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(rx, y);
+        ctx.lineTo(rx + 110, y);
+        ctx.stroke();
+        ctx.fillStyle = '#64748b';
+        ctx.font = '10px monospace';
+        ctx.fillText(`${mm.toFixed(1)}mm`, rx + 76, y - 3);
+      }
+
+      // Draw every discrete step tick inside this 2.0 mm window
+      const mmPerPulse = (Math.PI * state.spoolMm) / (FULL_STEPS_PER_REV * state.microsteps);
+      const numTicks = Math.floor(2.0 / mmPerPulse);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = state.microsteps >= 16 ? 1 : 1.8;
+      for (let t = 0; t <= numTicks; t++) {
+        const y = ryTop + t * mmPerPulse * pxPerMm;
+        const isFullStep = t % state.microsteps === 0;
+        ctx.strokeStyle = isFullStep ? '#f97316' : '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(rx, y);
+        ctx.lineTo(rx + (isFullStep ? 42 : 24), y);
+        ctx.stroke();
+      }
+
+      // Current cable marker inside the 2.0 mm window
+      const modMm = ((state.cableMm % 2.0) + 2.0) % 2.0;
+      const markerY = ryTop + modMm * pxPerMm;
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(rx - 12, markerY);
+      ctx.lineTo(rx - 2, markerY - 5);
+      ctx.lineTo(rx - 2, markerY + 5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Summary caption bottom-left
+      ctx.fillStyle = '#e6edf7';
+      ctx.font = '12px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`Spool: Ø${state.spoolMm} mm`, 16, 305);
+      ctx.fillText(`Step:  ${mmPerPulse.toFixed(3)} mm`, 16, 323);
+      ctx.fillStyle = '#93a4bd';
+      ctx.fillText(`Total: ${state.cableMm.toFixed(2)} mm`, 16, 341);
+    }
+
+    function drawWaveforms(elecRad) {
+      const ctx = waveCtx;
+      const w = waveCanvas.width;
+      const h = waveCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const padL = 48;
+      const padR = 20;
+      const padT = 22;
+      const padB = 26;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      const midY = padT + plotH / 2;
+      const amp = plotH * 0.42;
+
+      // Grid lines
+      ctx.strokeStyle = '#232e42';
+      ctx.lineWidth = 1;
+      [-1, 0, 1].forEach((lvl) => {
+        const y = midY - lvl * amp;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(w - padR, y);
+        ctx.stroke();
+        ctx.fillStyle = '#64748b';
+        ctx.font = '11px monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(lvl === 0 ? '0%' : `${lvl > 0 ? '+' : ''}${lvl * 100}%`, padL - 8, y + 4);
+      });
+
+      // Vertical full-step dividers (2 electrical cycles = 8 full steps)
+      const totalElecRad = Math.PI * 4;
+      for (let fs = 0; fs <= 8; fs++) {
+        const x = padL + (fs / 8) * plotW;
+        ctx.strokeStyle = fs % 4 === 0 ? '#334155' : '#1b2434';
+        ctx.beginPath();
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, h - padB);
+        ctx.stroke();
+        ctx.fillStyle = '#64748b';
+        ctx.font = '10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`FS ${fs}`, x, h - 8);
+      }
+
+      // Ideal smooth sine & cosine reference
+      function drawIdeal(fn, color) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        for (let px = 0; px <= plotW; px += 2) {
+          const rad = (px / plotW) * totalElecRad;
+          const y = midY - fn(rad) * amp;
+          if (px === 0) ctx.moveTo(padL + px, y);
+          else ctx.lineTo(padL + px, y);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      drawIdeal(Math.cos, 'rgba(249, 115, 22, 0.35)');
+      drawIdeal(Math.sin, 'rgba(56, 189, 248, 0.35)');
+
+      // Stepped actual waveform (or 256x MicroPlyer smoothed)
+      const effMs = state.microPlyer ? 256 : state.microsteps;
+      const totalSteps = 8 * effMs;
+
+      function drawStepped(fn, color) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let s = 0; s < totalSteps; s++) {
+          const rad = (s / totalSteps) * totalElecRad;
+          const val = fn(rad);
+          const x0 = padL + (s / totalSteps) * plotW;
+          const x1 = padL + ((s + 1) / totalSteps) * plotW;
+          const y = midY - val * amp;
+          if (s === 0) ctx.moveTo(x0, y);
+          else ctx.lineTo(x0, y);
+          ctx.lineTo(x1, y);
+        }
+        ctx.stroke();
+      }
+      drawStepped(Math.cos, '#f97316');
+      drawStepped(Math.sin, '#38bdf8');
+
+      // Live playhead
+      const wrappedRad = ((elecRad % totalElecRad) + totalElecRad) % totalElecRad;
+      const headX = padL + (wrappedRad / totalElecRad) * plotW;
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(headX, padT);
+      ctx.lineTo(headX, h - padB);
+      ctx.stroke();
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.1, (now - state.lastTime) / 1000);
+      state.lastTime = now;
+
+      if (state.playing) {
+        // Scale down visual speed slightly so individual steps are clearly visible
+        // At 10 RPM on a 200-step motor, real speed is 33.3 full steps/s.
+        // We show 1/12th real-time slow-mo so users can see the vector stepping cleanly.
+        const slowMo = 0.08;
+        const pulsesPerSec = ((state.rpm * FULL_STEPS_PER_REV * state.microsteps) / 60) * slowMo;
+        state.accum += pulsesPerSec * dt;
+        const whole = Math.floor(state.accum);
+        if (whole >= 1) {
+          state.accum -= whole;
+          advanceSteps(whole);
+        }
+      }
+
+      const targetElec = quantizeElecAngle(state.stepIndex, state.microsteps);
+      if (state.microPlyer) {
+        // Smoothly interpolate like TMC2208's 256x MicroPlyer
+        state.displayElecRad += (targetElec - state.displayElecRad) * Math.min(1, dt * 14);
+      } else {
+        state.displayElecRad = targetElec;
+      }
+
+      drawMotor(state.displayElecRad);
+      drawSpool();
+      drawWaveforms(state.displayElecRad);
+      requestAnimationFrame(loop);
+    }
+
+    updateMetrics();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
