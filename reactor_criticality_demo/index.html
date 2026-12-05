@@ -4,16 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#09111d" />
-  <title>Slow Neutrons, Sustained Fission — Interactive Explainer</title>
+  <title>Neutrons in a Reactor Core — Interactive Explainer</title>
   <link rel="stylesheet" href="style.css" />
   <script src="app.js" defer></script>
 </head>
 <body>
   <header class="hero">
     <div class="hero-copy">
-      <p class="eyebrow">A VISUAL GUIDE TO NEUTRON ECONOMY</p>
-      <h1>Slow the neutrons.<br /><span>Sustain the chain.</span></h1>
-      <p class="hero-lede">Explore why a moderator can help a uranium-235 reactor reach criticality—and how fission heat eventually reaches a turbine-generator.</p>
+      <p class="eyebrow">A VISUAL GUIDE TO A REACTOR CORE</p>
+      <h1>Neutrons in the core.<br /><span>Watch the chain.</span></h1>
+      <p class="hero-lede">Each moving dot is an illustrative neutron. Switch the neutron balance state and watch a reactor-core cutaway respond.</p>
     </div>
     <div class="hero-art" aria-hidden="true">
       <div class="orbit orbit-one"><i></i></div>
@@ -35,138 +35,139 @@
     <section class="simulator-section" aria-labelledby="simulator-title">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">01 / NEUTRON BALANCE</p>
-          <h2 id="simulator-title">What keeps one generation going?</h2>
+          <p class="eyebrow">01 / REACTOR-CORE ILLUSTRATION</p>
+          <h2 id="simulator-title">Neutrons through the core</h2>
         </div>
-        <p class="section-intro">A thermal-reactor example: slow neutrons are more likely to cause U-235 fission than fast neutrons are. Adjust the conceptual controls and watch the chain reaction trend.</p>
+        <p class="section-intro">Select a neutron-balance state. The dots are illustrative neutrons moving through fuel and moderator; their number and animation speed are not physical values.</p>
       </div>
 
-      <div class="simulator-layout">
-        <aside class="controls-card card">
-          <div class="card-heading">
-            <div>
-              <span class="step-label">INTERACTIVE MODEL</span>
-              <h3>Change the neutron conditions</h3>
-            </div>
-            <span class="controls-icon" aria-hidden="true">↗</span>
+      <div class="core-layout">
+        <aside class="mode-panel card">
+          <div class="mode-panel-title">
+            <span class="step-label">CHOOSE A STATE</span>
+            <h3>How does the chain behave?</h3>
           </div>
 
-          <div class="preset-group" role="group" aria-label="Choose a conceptual scenario">
-            <button type="button" class="preset-button" id="fastPreset" aria-pressed="false">Fast-only case</button>
-            <button type="button" class="preset-button selected" id="thermalPreset" aria-pressed="true">Thermal example</button>
+          <div class="mode-buttons" role="group" aria-label="Choose reactor neutron state">
+            <button type="button" class="mode-button" data-mode="subcritical" aria-pressed="false"><i></i><span>Subcritical</span></button>
+            <button type="button" class="mode-button active" data-mode="critical" aria-pressed="true"><i></i><span>Critical</span></button>
+            <button type="button" class="mode-button prompt-button" data-mode="prompt-critical" aria-pressed="false"><i></i><span>Prompt critical</span></button>
           </div>
 
-          <div class="range-control">
-            <label for="moderationRange">
-              <span><strong>Moderator effect</strong><small>More collisions slow neutrons</small></span>
-              <output id="moderationValue" for="moderationRange">76%</output>
-            </label>
-            <input id="moderationRange" type="range" min="0" max="100" value="76" step="1" />
-            <div class="range-endpoints"><span>Fast spectrum</span><span>Thermalized</span></div>
+          <div class="mode-summary" aria-live="polite">
+            <span class="mode-badge critical" id="modeBadge">Critical · steady</span>
+            <strong class="mode-rule" id="modeRule">k<sub>eff</sub> = 1</strong>
+            <p id="modeDescription">The full chain reaction, including delayed neutrons, is self-sustaining. On average, each generation replaces the last, so the neutron population stays about level.</p>
           </div>
 
-          <div class="range-control absorber-control">
-            <label for="boronRange">
-              <span><strong>Boron-10 absorption</strong><small>Absorbed neutrons cannot cause the next fission</small></span>
-              <output id="boronValue" for="boronRange">0%</output>
-            </label>
-            <input id="boronRange" type="range" min="0" max="100" value="0" step="1" />
-            <div class="range-endpoints"><span>Less absorption</span><span>More absorption</span></div>
+          <div class="mode-stats">
+            <div><span>Neutron dots</span><strong id="neutronCount">30</strong></div>
+            <div><span>Illustrative generation</span><strong id="generationCount">0</strong></div>
           </div>
 
-          <div class="slider-explainer" id="sliderExplainer" aria-live="polite">
-            In this simplified example, moderation improves the chance that a neutron will cause another U-235 fission. Boron captures some neutrons, pushing the chain toward subcritical.
+          <div class="prompt-warning" id="promptWarning" hidden>
+            <strong>Hazardous state · not an operating goal</strong>
+            <p>Prompt neutrons alone can sustain the chain. The rapid rise shown here is exaggerated and not to scale.</p>
           </div>
 
-          <div class="model-disclaimer"><strong>Not a reactor simulator.</strong> The slider-to-multiplication relationship uses invented, normalized values to teach the idea; it is not calibrated to any real core or operating procedure.</div>
+          <button type="button" class="animation-toggle" id="animationToggle" aria-pressed="false">Pause animation</button>
+
+          <div class="neutron-legend" aria-label="Illustration legend">
+            <span><i class="legend-neutron"></i> Neutron dot</span>
+            <span><i class="legend-fuel"></i> Fuel rods</span>
+            <span><i class="legend-moderator"></i> Moderator / coolant</span>
+          </div>
         </aside>
 
-        <div class="visual-card card">
-          <div class="visual-topline">
-            <div>
-              <span class="step-label">SIMPLIFIED NEUTRON GENERATIONS</span>
-              <h3>Does the chain shrink, hold, or grow?</h3>
-            </div>
-            <span class="state-pill critical" id="statePill"><span class="state-dot"></span><span id="stateLabel">Critical · steady</span></span>
+        <div class="core-card card" id="coreCard" data-mode="critical">
+          <div class="core-card-header">
+            <span class="step-label">REACTOR VESSEL · SIDE CUTAWAY</span>
+            <span class="not-to-scale">Conceptual · not to scale</span>
           </div>
 
-          <div class="metrics-row">
-            <div class="k-metric">
-              <span class="metric-label">Effective multiplication</span>
-              <div><strong id="kValue">1.00</strong><span class="k-symbol">k<sub>eff</sub></span></div>
-              <small id="kCaption">About one next-generation neutron per neutron now</small>
-            </div>
-            <div class="balance-meter" aria-label="Criticality scale from subcritical through critical to increasing">
-              <div class="meter-labels"><span>Fades</span><span>Steady</span><span>Rises</span></div>
-              <div class="meter-track"><span class="meter-zone zone-low"></span><span class="meter-zone zone-mid"></span><span class="meter-zone zone-high"></span><i class="meter-marker" id="meterMarker"></i></div>
-              <div class="meter-ticks"><span>k &lt; 1</span><span>k = 1</span><span>k &gt; 1</span></div>
-            </div>
-          </div>
-
-          <div class="neutron-scene">
-            <div class="scene-caption"><span class="scene-kicker">ONE POSSIBLE PATH</span><span>schematic, not to scale</span></div>
-            <svg class="neutron-svg" viewBox="0 0 800 226" role="img" aria-labelledby="sceneTitle sceneDesc">
-              <title id="sceneTitle">A fast neutron is slowed by moderator collisions before reaching another uranium-235 nucleus</title>
-              <desc id="sceneDesc">Fission in one fuel nucleus sends out neutrons. A moderator, such as water or graphite, slows some of them. A slower neutron is more likely to induce fission in uranium-235 in a thermal reactor.</desc>
+          <div class="reactor-diagram">
+            <svg class="reactor-svg" viewBox="0 0 1000 560" role="img" aria-labelledby="reactorTitle reactorDesc">
+              <title id="reactorTitle">Cutaway illustration of a reactor core with animated neutron dots</title>
+              <desc id="reactorDesc">A schematic pressure vessel contains fuel rods, absorber control rods, and moderator coolant. Moving dots represent neutrons. Select subcritical, critical, or prompt-critical to see a qualitative change in the neutron population.</desc>
               <defs>
-                <marker id="arrowHead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7992ac" /></marker>
-                <radialGradient id="fuelGlow"><stop offset="0" stop-color="#ffd166" stop-opacity=".35" /><stop offset="1" stop-color="#f6ad55" stop-opacity=".02" /></radialGradient>
+                <linearGradient id="vesselGradient" x1="0" x2="1">
+                  <stop offset="0" stop-color="#243a51" />
+                  <stop offset=".5" stop-color="#162a3d" />
+                  <stop offset="1" stop-color="#263c52" />
+                </linearGradient>
+                <linearGradient id="coolantGradient" x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0" stop-color="#103a50" />
+                  <stop offset="1" stop-color="#102c40" />
+                </linearGradient>
+                <pattern id="fuelSegments" width="12" height="24" patternUnits="userSpaceOnUse">
+                  <rect x="1" y="1" width="10" height="20" rx="3" fill="#d9a456" />
+                  <path d="M1 22 H11" stroke="#6d502f" stroke-width="2" />
+                </pattern>
+                <clipPath id="coreClip"><rect x="378" y="213" width="244" height="181" rx="17" /></clipPath>
+                <marker id="coolantArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="#58bdd5" /></marker>
               </defs>
-              <rect x="1" y="1" width="798" height="224" rx="18" fill="#0b1420" stroke="#213248" />
-              <rect x="198" y="24" width="386" height="178" rx="18" fill="#102538" stroke="#21445c" stroke-dasharray="5 6" />
-              <text x="391" y="47" text-anchor="middle" class="svg-small">MODERATOR REGION · WATER / HEAVY WATER / GRAPHITE</text>
 
-              <circle cx="94" cy="117" r="52" fill="url(#fuelGlow)" />
-              <circle cx="94" cy="117" r="33" fill="#31271c" stroke="#f6ad55" stroke-width="2" />
-              <text x="94" y="113" text-anchor="middle" class="svg-fuel">U-235</text>
-              <text x="94" y="132" text-anchor="middle" class="svg-micro">FISSION</text>
-              <path d="M 125 101 Q 152 78 183 88" fill="none" stroke="#f6ad55" stroke-width="2" />
-              <path d="M 125 133 Q 153 154 183 145" fill="none" stroke="#f6ad55" stroke-width="2" />
-              <text x="94" y="183" text-anchor="middle" class="svg-small">fuel nucleus</text>
+              <rect class="diagram-background" x="1" y="1" width="998" height="558" rx="18" />
+              <text class="svg-overline" x="26" y="34">THERMAL REACTOR · SIMPLIFIED CUTAWAY</text>
 
-              <path d="M 169 117 C 239 72, 259 159, 318 111 S 417 75, 464 116 S 543 158, 624 117" fill="none" stroke="#627a95" stroke-width="2" stroke-dasharray="5 7" marker-end="url(#arrowHead)" />
+              <path class="vessel-shell" d="M365 78 H635 Q690 78 690 133 V408 Q690 462 637 477 L522 507 Q500 513 478 507 L363 477 Q310 462 310 408 V133 Q310 78 365 78 Z" />
+              <path class="coolant-region" d="M379 99 H621 Q666 99 666 142 V405 Q666 441 628 452 L520 481 Q500 486 480 481 L372 452 Q334 441 334 405 V142 Q334 99 379 99 Z" />
 
-              <g class="moderator-molecule" transform="translate(274 98)">
-                <circle r="17" fill="#173c54" stroke="#45b8d8" /><circle cx="-11" cy="-12" r="6" fill="#80d8ec" /><circle cx="12" cy="-10" r="6" fill="#80d8ec" />
-                <text x="0" y="4" text-anchor="middle" class="svg-water">H₂O</text>
+              <path class="coolant-flow flow-up" d="M355 382 C343 337 343 270 355 229" marker-end="url(#coolantArrow)" />
+              <path class="coolant-flow flow-down" d="M645 229 C657 278 657 337 645 382" marker-end="url(#coolantArrow)" />
+              <text class="svg-core-label" x="500" y="199" text-anchor="middle">MODERATOR + COOLANT</text>
+              <text class="svg-small" x="500" y="216" text-anchor="middle">slows neutrons and carries heat away</text>
+
+              <rect class="active-core" x="378" y="221" width="244" height="177" rx="18" />
+              <text class="svg-core-label active-core-label" x="500" y="418" text-anchor="middle">FUEL REGION</text>
+
+              <g class="fuel-rods" aria-hidden="true">
+                <g><rect class="rod-cladding" x="392" y="234" width="18" height="157" rx="8" /><rect class="fuel-pellets" x="396" y="239" width="10" height="147" rx="5" /></g>
+                <g><rect class="rod-cladding" x="420" y="234" width="18" height="157" rx="8" /><rect class="fuel-pellets" x="424" y="239" width="10" height="147" rx="5" /></g>
+                <g><rect class="rod-cladding" x="448" y="234" width="18" height="157" rx="8" /><rect class="fuel-pellets" x="452" y="239" width="10" height="147" rx="5" /></g>
+                <g><rect class="rod-cladding" x="476" y="234" width="18" height="157" rx="8" /><rect class="fuel-pellets" x="480" y="239" width="10" height="147" rx="5" /></g>
+                <g><rect class="rod-cladding" x="504" y="234" width="18" height="157" rx="8" /><rect class="fuel-pellets" x="508" y="239" width="10" height="147" rx="5" /></g>
+                <g><rect class="rod-cladding" x="532" y="234" width="18" height="157" rx="8" /><rect class="fuel-pellets" x="536" y="239" width="10" height="147" rx="5" /></g>
+                <g><rect class="rod-cladding" x="560" y="234" width="18" height="157" rx="8" /><rect class="fuel-pellets" x="564" y="239" width="10" height="147" rx="5" /></g>
+                <g><rect class="rod-cladding" x="588" y="234" width="18" height="157" rx="8" /><rect class="fuel-pellets" x="592" y="239" width="10" height="147" rx="5" /></g>
               </g>
-              <g class="moderator-molecule" transform="translate(409 148)">
-                <circle r="17" fill="#173c54" stroke="#45b8d8" /><circle cx="-11" cy="-12" r="6" fill="#80d8ec" /><circle cx="12" cy="-10" r="6" fill="#80d8ec" />
-                <text x="0" y="4" text-anchor="middle" class="svg-water">H₂O</text>
-              </g>
-              <text x="342" y="184" text-anchor="middle" class="svg-small">collisions transfer neutron energy</text>
 
-              <circle id="neutronDot" cx="470" cy="111" r="8" fill="#45b8d8" stroke="#d7f6ff" stroke-width="2" />
-              <circle cx="706" cy="117" r="42" fill="url(#fuelGlow)" />
-              <circle cx="706" cy="117" r="30" fill="#31271c" stroke="#f6ad55" stroke-width="2" />
-              <text x="706" y="113" text-anchor="middle" class="svg-fuel">U-235</text>
-              <text x="706" y="132" text-anchor="middle" class="svg-micro">TARGET</text>
-              <text x="706" y="183" text-anchor="middle" class="svg-small">another fuel nucleus</text>
-              <path d="M 647 89 l-10 -12 M 650 144 l-14 11 M 674 77 l-3 -15" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" />
-              <text x="400" y="72" text-anchor="middle" class="svg-fast-label">FAST n</text>
-              <text x="519" y="92" text-anchor="middle" class="svg-thermal-label">SLOWED n</text>
+              <g class="control-rods" aria-hidden="true">
+                <path d="M426 112 V253 M500 112 V253 M574 112 V253" />
+                <path d="M402 110 H598" class="control-bridge" />
+                <circle cx="426" cy="111" r="5" /><circle cx="500" cy="111" r="5" /><circle cx="574" cy="111" r="5" />
+              </g>
+
+              <g id="fissionFlashes" clip-path="url(#coreClip)" aria-hidden="true"></g>
+              <g id="neutronsLayer" clip-path="url(#coreClip)" aria-hidden="true"></g>
+
+              <path class="callout-line" d="M174 142 H260 L315 158" />
+              <text class="svg-callout" x="42" y="136">PRESSURE VESSEL</text>
+              <text class="svg-small" x="42" y="155">contains the core and coolant</text>
+
+              <path class="callout-line" d="M174 270 H284 L341 270" />
+              <text class="svg-callout" x="42" y="264">COOLANT FLOW</text>
+              <text class="svg-small" x="42" y="283">removes fission heat</text>
+
+              <path class="callout-line" d="M695 149 H738" />
+              <text class="svg-callout" x="751" y="144">ABSORBER / CONTROL RODS</text>
+              <text class="svg-small" x="751" y="164">schematic, not adjusted by this demo</text>
+
+              <path class="callout-line" d="M623 318 H738" />
+              <text class="svg-callout" x="751" y="313">FUEL RODS</text>
+              <text class="svg-small" x="751" y="333">U-235 fissions release heat + neutrons</text>
+
+              <path class="callout-line" d="M620 445 H738" />
+              <text class="svg-callout" x="751" y="440">HEAT TO STEAM CYCLE</text>
+              <text class="svg-small" x="751" y="460">details vary by reactor type</text>
             </svg>
-            <div class="energy-scale">
-              <span>Fast / higher energy</span>
-              <div class="energy-track"><div class="energy-fill" id="energyFill"></div><i id="energyMarker" class="energy-marker"></i></div>
-              <span>Thermal / lower energy</span>
-            </div>
-            <p class="scene-note" id="energyCaption">Moderator collisions slow the neutron; they do not slow the U-235 nucleus.</p>
           </div>
 
-          <div class="generations-heading">
-            <div><strong>Neutrons carried into each generation</strong><small>Starting population = 100 arbitrary neutrons</small></div>
-            <span class="generation-formula">next ≈ current × k<sub>eff</sub></span>
+          <div class="core-status-line" aria-live="polite">
+            <span class="core-status-light"></span>
+            <p id="coreCaption">The chain is self-sustaining: the dot population stays about level from one generation to the next.</p>
+            <span class="motion-note">Animation time is illustrative</span>
           </div>
-          <div class="generation-chart" id="generationChart" aria-label="Illustrative neutron count by generation">
-            <div class="generation-row"><span>G₀</span><div class="generation-track"><i id="bar0"></i></div><b id="count0">100</b></div>
-            <div class="generation-row"><span>G₁</span><div class="generation-track"><i id="bar1"></i></div><b id="count1">100</b></div>
-            <div class="generation-row"><span>G₂</span><div class="generation-track"><i id="bar2"></i></div><b id="count2">100</b></div>
-            <div class="generation-row"><span>G₃</span><div class="generation-track"><i id="bar3"></i></div><b id="count3">100</b></div>
-            <div class="generation-row"><span>G₄</span><div class="generation-track"><i id="bar4"></i></div><b id="count4">100</b></div>
-            <div class="generation-row"><span>G₅</span><div class="generation-track"><i id="bar5"></i></div><b id="count5">100</b></div>
-          </div>
-          <p class="chart-footnote" id="chartFootnote">At k ≈ 1, each generation sustains about the same neutron population. This does not tell you the reactor's actual power.</p>
         </div>
       </div>
 
