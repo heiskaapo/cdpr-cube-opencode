@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111914">
+  <meta name="description" content="An independent, arcade-style driving experience. Take a lap around Pine Ridge Circuit.">
+  <title>APEX — Pine Ridge Circuit</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Apex Motor Club home"><span class="brand-mark">A<span>✦</span></span><span>APEX<small>MOTOR CLUB</small></span></a>
+      <div class="topbar-center"><span class="live-dot"></span> FREE DRIVE <span class="topbar-divider"></span> PINE RIDGE CIRCUIT</div>
+      <button class="icon-button" id="pauseButton" aria-label="Pause game" title="Pause game"><span id="pauseIcon">Ⅱ</span></button>
+    </header>
+
+    <section class="game" aria-label="Driving simulator">
+      <canvas id="gameCanvas" aria-label="Overhead view of the car and race circuit"></canvas>
+      <div class="game-shade"></div>
+
+      <div class="track-label"><span class="eyebrow"><span class="live-dot"></span> NOW DRIVING</span><h1>Pine Ridge <em>Circuit</em></h1><p>FIND YOUR LINE. ENJOY THE DRIVE.</p></div>
+
+      <div class="session-card"><div class="card-label">SESSION <span>01 / FREE DRIVE</span></div><div class="session-grid"><div><span class="stat-label">LAP TIME</span><strong id="lapTime">00:00.000</strong></div><div><span class="stat-label">BEST LAP</span><strong id="bestLap">--:--.---</strong></div><div><span class="stat-label">LAPS</span><strong id="lapCount">00</strong></div></div></div>
+
+      <div class="track-map"><div class="map-heading"><span>THE CIRCUIT</span><span>01</span></div><canvas id="mapCanvas" width="184" height="100" aria-label="Circuit map showing your position"></canvas><div class="map-footer"><span><i></i> YOUR POSITION</span><span>LOOP 01</span></div></div>
+
+      <div class="drive-status" id="driveStatus"><span class="status-dot"></span><span id="statusText">READY TO DRIVE</span></div>
+
+      <div class="speed-panel"><div class="speed-top"><span>VELOCITY</span><span class="gear">GEAR <b id="gear">N</b></span></div><div class="speed-number"><span id="speed">0</span><small>KM/H</small></div><div class="rpm-bars" id="rpmBars" aria-label="Engine speed"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="pedals"><span>THROTTLE <b id="throttleMeter"></b></span><span>BRAKE <b id="brakeMeter"></b></span></div></div>
+
+      <div class="start-overlay" id="startOverlay"><div class="intro-card"><div class="intro-kicker"><span></span> YOUR SESSION IS READY</div><h2>The road is<br><em>yours.</em></h2><p>A little room to breathe. A lot of room to drive. Settle in and find your rhythm at Pine Ridge.</p><button class="start-button" id="startButton">START DRIVING <span>↗</span></button><div class="intro-foot"><span>NO COMPETITION. JUST YOU & THE ROAD.</span><span>01 / 01</span></div></div></div>
+
+      <div class="touch-controls" aria-label="Touch driving controls"><div class="touch-group"><button data-control="left" aria-label="Steer left">←</button><button data-control="right" aria-label="Steer right">→</button></div><div class="touch-group"><button data-control="brake" aria-label="Brake or reverse">↓</button><button data-control="accelerate" aria-label="Accelerate">↑</button></div></div>
+    </section>
+
+    <footer class="bottom-bar"><div class="control-hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <b>DRIVE</b></span><span><kbd>SPACE</kbd> <b>HANDBRAKE</b></span><span><kbd>R</kbd> <b>RESET CAR</b></span></div><div class="footer-right"><span class="weather-icon">☀</span> CLEAR SKIES <span class="footer-divider"></span> TAKE THE SCENIC ROUTE <span class="footer-star">✳</span></div></footer>
+  </main>
+  <script src="game.js"></script>
+</body>
+</html>
