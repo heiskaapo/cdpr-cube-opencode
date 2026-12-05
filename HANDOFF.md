@@ -67,7 +67,7 @@ Some FabLab bins may be empty; verify these slots in person (backup bins include
 | [`.agents/skills/fablab-finder/references/makerspace_inventory.csv`](.agents/skills/fablab-finder/references/makerspace_inventory.csv) | 606-row Aalto FabLab component inventory snapshot. |
 | [`stepper_control/stepper_control.ino`](stepper_control/stepper_control.ino) | Shared XIAO SAMD21/RP2040 dual-motor firmware (`HELLO`/`LIVE`/`PING`/`JOG`/`RAMP`/`SET`/`STOP`, `OUTPUT_12MA`, `10 µs` pulses). |
 | [`stepper_cli_four.js`](stepper_cli_four.js), [`FOUR_MOTOR_CLI.md`](FOUR_MOTOR_CLI.md) | Four-motor keyboard CLI and operating guide (`node --test stepper_cli_four.test.js`). |
-| [`microstep_demo/`](microstep_demo/), [`motor_control/`](motor_control/), [`rig_app/`](rig_app/) | Interactive browser demos and local serial web interfaces. |
+| [`microstep_demo/`](microstep_demo/), [`reactor_criticality_demo/`](reactor_criticality_demo/), [`motor_control/`](motor_control/), [`rig_app/`](rig_app/) | Interactive browser demos and local serial web interfaces. |
 | [`cad/`](cad/) | 3D-printable NEMA 17 mounts, spools, and corner pulley CAD (`build123d`/FreeCAD/STL/3MF). |
 
 ### Headless PCB Commands (Works Over SSH)

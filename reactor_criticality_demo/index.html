@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#09111d" />
+  <title>Slow Neutrons, Sustained Fission — Interactive Explainer</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow">A VISUAL GUIDE TO NEUTRON ECONOMY</p>
+      <h1>Slow the neutrons.<br /><span>Sustain the chain.</span></h1>
+      <p class="hero-lede">Explore why a moderator can help a uranium-235 reactor reach criticality—and how fission heat eventually reaches a turbine-generator.</p>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <div class="orbit orbit-one"><i></i></div>
+      <div class="orbit orbit-two"><i></i></div>
+      <div class="hero-nucleus"><span>U</span><small>235</small></div>
+      <span class="hero-neutron neutron-one"></span>
+      <span class="hero-neutron neutron-two"></span>
+      <span class="hero-neutron neutron-three"></span>
+    </div>
+    <div class="model-badge"><span class="badge-dot"></span> Qualitative teaching model</div>
+  </header>
+
+  <main>
+    <section class="correction-note" aria-label="Important terminology">
+      <div class="note-icon" aria-hidden="true">i</div>
+      <p><strong>A small terminology correction:</strong> U-235 has natural radioactive decay, but the useful heat in a power reactor mainly comes from <em>neutron-induced fission</em>. It is the <strong>neutrons</strong>, not the uranium, that the moderator slows down.</p>
+    </section>
+
+    <section class="simulator-section" aria-labelledby="simulator-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">01 / NEUTRON BALANCE</p>
+          <h2 id="simulator-title">What keeps one generation going?</h2>
+        </div>
+        <p class="section-intro">A thermal-reactor example: slow neutrons are more likely to cause U-235 fission than fast neutrons are. Adjust the conceptual controls and watch the chain reaction trend.</p>
+      </div>
+
+      <div class="simulator-layout">
+        <aside class="controls-card card">
+          <div class="card-heading">
+            <div>
+              <span class="step-label">INTERACTIVE MODEL</span>
+              <h3>Change the neutron conditions</h3>
+            </div>
+            <span class="controls-icon" aria-hidden="true">↗</span>
+          </div>
+
+          <div class="preset-group" role="group" aria-label="Choose a conceptual scenario">
+            <button type="button" class="preset-button" id="fastPreset" aria-pressed="false">Fast-only case</button>
+            <button type="button" class="preset-button selected" id="thermalPreset" aria-pressed="true">Thermal example</button>
+          </div>
+
+          <div class="range-control">
+            <label for="moderationRange">
+              <span><strong>Moderator effect</strong><small>More collisions slow neutrons</small></span>
+              <output id="moderationValue" for="moderationRange">76%</output>
+            </label>
+            <input id="moderationRange" type="range" min="0" max="100" value="76" step="1" />
+            <div class="range-endpoints"><span>Fast spectrum</span><span>Thermalized</span></div>
+          </div>
+
+          <div class="range-control absorber-control">
+            <label for="boronRange">
+              <span><strong>Boron-10 absorption</strong><small>Absorbed neutrons cannot cause the next fission</small></span>
+              <output id="boronValue" for="boronRange">0%</output>
+            </label>
+            <input id="boronRange" type="range" min="0" max="100" value="0" step="1" />
+            <div class="range-endpoints"><span>Less absorption</span><span>More absorption</span></div>
+          </div>
+
+          <div class="slider-explainer" id="sliderExplainer" aria-live="polite">
+            In this simplified example, moderation improves the chance that a neutron will cause another U-235 fission. Boron captures some neutrons, pushing the chain toward subcritical.
+          </div>
+
+          <div class="model-disclaimer"><strong>Not a reactor simulator.</strong> The slider-to-multiplication relationship uses invented, normalized values to teach the idea; it is not calibrated to any real core or operating procedure.</div>
+        </aside>
+
+        <div class="visual-card card">
+          <div class="visual-topline">
+            <div>
+              <span class="step-label">SIMPLIFIED NEUTRON GENERATIONS</span>
+              <h3>Does the chain shrink, hold, or grow?</h3>
+            </div>
+            <span class="state-pill critical" id="statePill"><span class="state-dot"></span><span id="stateLabel">Critical · steady</span></span>
+          </div>
+
+          <div class="metrics-row">
+            <div class="k-metric">
+              <span class="metric-label">Effective multiplication</span>
+              <div><strong id="kValue">1.00</strong><span class="k-symbol">k<sub>eff</sub></span></div>
+              <small id="kCaption">About one next-generation neutron per neutron now</small>
+            </div>
+            <div class="balance-meter" aria-label="Criticality scale from subcritical through critical to increasing">
+              <div class="meter-labels"><span>Fades</span><span>Steady</span><span>Rises</span></div>
+              <div class="meter-track"><span class="meter-zone zone-low"></span><span class="meter-zone zone-mid"></span><span class="meter-zone zone-high"></span><i class="meter-marker" id="meterMarker"></i></div>
+              <div class="meter-ticks"><span>k &lt; 1</span><span>k = 1</span><span>k &gt; 1</span></div>
+            </div>
+          </div>
+
+          <div class="neutron-scene">
+            <div class="scene-caption"><span class="scene-kicker">ONE POSSIBLE PATH</span><span>schematic, not to scale</span></div>
+            <svg class="neutron-svg" viewBox="0 0 800 226" role="img" aria-labelledby="sceneTitle sceneDesc">
+              <title id="sceneTitle">A fast neutron is slowed by moderator collisions before reaching another uranium-235 nucleus</title>
+              <desc id="sceneDesc">Fission in one fuel nucleus sends out neutrons. A moderator, such as water or graphite, slows some of them. A slower neutron is more likely to induce fission in uranium-235 in a thermal reactor.</desc>
+              <defs>
+                <marker id="arrowHead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7992ac" /></marker>
+                <radialGradient id="fuelGlow"><stop offset="0" stop-color="#ffd166" stop-opacity=".35" /><stop offset="1" stop-color="#f6ad55" stop-opacity=".02" /></radialGradient>
+              </defs>
+              <rect x="1" y="1" width="798" height="224" rx="18" fill="#0b1420" stroke="#213248" />
+              <rect x="198" y="24" width="386" height="178" rx="18" fill="#102538" stroke="#21445c" stroke-dasharray="5 6" />
+              <text x="391" y="47" text-anchor="middle" class="svg-small">MODERATOR REGION · WATER / HEAVY WATER / GRAPHITE</text>
+
+              <circle cx="94" cy="117" r="52" fill="url(#fuelGlow)" />
+              <circle cx="94" cy="117" r="33" fill="#31271c" stroke="#f6ad55" stroke-width="2" />
+              <text x="94" y="113" text-anchor="middle" class="svg-fuel">U-235</text>
+              <text x="94" y="132" text-anchor="middle" class="svg-micro">FISSION</text>
+              <path d="M 125 101 Q 152 78 183 88" fill="none" stroke="#f6ad55" stroke-width="2" />
+              <path d="M 125 133 Q 153 154 183 145" fill="none" stroke="#f6ad55" stroke-width="2" />
+              <text x="94" y="183" text-anchor="middle" class="svg-small">fuel nucleus</text>
+
+              <path d="M 169 117 C 239 72, 259 159, 318 111 S 417 75, 464 116 S 543 158, 624 117" fill="none" stroke="#627a95" stroke-width="2" stroke-dasharray="5 7" marker-end="url(#arrowHead)" />
+
+              <g class="moderator-molecule" transform="translate(274 98)">
+                <circle r="17" fill="#173c54" stroke="#45b8d8" /><circle cx="-11" cy="-12" r="6" fill="#80d8ec" /><circle cx="12" cy="-10" r="6" fill="#80d8ec" />
+                <text x="0" y="4" text-anchor="middle" class="svg-water">H₂O</text>
+              </g>
+              <g class="moderator-molecule" transform="translate(409 148)">
+                <circle r="17" fill="#173c54" stroke="#45b8d8" /><circle cx="-11" cy="-12" r="6" fill="#80d8ec" /><circle cx="12" cy="-10" r="6" fill="#80d8ec" />
+                <text x="0" y="4" text-anchor="middle" class="svg-water">H₂O</text>
+              </g>
+              <text x="342" y="184" text-anchor="middle" class="svg-small">collisions transfer neutron energy</text>
+
+              <circle id="neutronDot" cx="470" cy="111" r="8" fill="#45b8d8" stroke="#d7f6ff" stroke-width="2" />
+              <circle cx="706" cy="117" r="42" fill="url(#fuelGlow)" />
+              <circle cx="706" cy="117" r="30" fill="#31271c" stroke="#f6ad55" stroke-width="2" />
+              <text x="706" y="113" text-anchor="middle" class="svg-fuel">U-235</text>
+              <text x="706" y="132" text-anchor="middle" class="svg-micro">TARGET</text>
+              <text x="706" y="183" text-anchor="middle" class="svg-small">another fuel nucleus</text>
+              <path d="M 647 89 l-10 -12 M 650 144 l-14 11 M 674 77 l-3 -15" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" />
+              <text x="400" y="72" text-anchor="middle" class="svg-fast-label">FAST n</text>
+              <text x="519" y="92" text-anchor="middle" class="svg-thermal-label">SLOWED n</text>
+            </svg>
+            <div class="energy-scale">
+              <span>Fast / higher energy</span>
+              <div class="energy-track"><div class="energy-fill" id="energyFill"></div><i id="energyMarker" class="energy-marker"></i></div>
+              <span>Thermal / lower energy</span>
+            </div>
+            <p class="scene-note" id="energyCaption">Moderator collisions slow the neutron; they do not slow the U-235 nucleus.</p>
+          </div>
+
+          <div class="generations-heading">
+            <div><strong>Neutrons carried into each generation</strong><small>Starting population = 100 arbitrary neutrons</small></div>
+            <span class="generation-formula">next ≈ current × k<sub>eff</sub></span>
+          </div>
+          <div class="generation-chart" id="generationChart" aria-label="Illustrative neutron count by generation">
+            <div class="generation-row"><span>G₀</span><div class="generation-track"><i id="bar0"></i></div><b id="count0">100</b></div>
+            <div class="generation-row"><span>G₁</span><div class="generation-track"><i id="bar1"></i></div><b id="count1">100</b></div>
+            <div class="generation-row"><span>G₂</span><div class="generation-track"><i id="bar2"></i></div><b id="count2">100</b></div>
+            <div class="generation-row"><span>G₃</span><div class="generation-track"><i id="bar3"></i></div><b id="count3">100</b></div>
+            <div class="generation-row"><span>G₄</span><div class="generation-track"><i id="bar4"></i></div><b id="count4">100</b></div>
+            <div class="generation-row"><span>G₅</span><div class="generation-track"><i id="bar5"></i></div><b id="count5">100</b></div>
+          </div>
+          <p class="chart-footnote" id="chartFootnote">At k ≈ 1, each generation sustains about the same neutron population. This does not tell you the reactor's actual power.</p>
+        </div>
+      </div>
+
+      <div class="takeaway-grid">
+        <article class="takeaway-card">
+          <span class="takeaway-number">01</span>
+          <h3>Fission makes heat and neutrons</h3>
+          <p>Fission fragments slow inside the fuel and deposit most of their kinetic energy as heat. Fission also releases neutrons that may cause later fissions.</p>
+        </article>
+        <article class="takeaway-card">
+          <span class="takeaway-number">02</span>
+          <h3>A moderator changes neutron energy</h3>
+          <p>Repeated collisions with light nuclei—often hydrogen in water—slow neutrons. A useful moderator slows them while absorbing relatively few.</p>
+        </article>
+        <article class="takeaway-card">
+          <span class="takeaway-number">03</span>
+          <h3>Thermal U-235 fission is more likely</h3>
+          <p>In many thermal-reactor designs, a slow neutron has a higher chance of inducing U-235 fission. Fast neutrons can fission U-235 too; the probability and whole-core neutron balance differ.</p>
+        </article>
+        <article class="takeaway-card">
+          <span class="takeaway-number">04</span>
+          <h3>Criticality is neutron balance</h3>
+          <p>At <em>k</em><sub>eff</sub> = 1, one generation sustains the next. Below 1 the chain fades; above 1 it grows. Criticality can be at very low power.</p>
+        </article>
+      </div>
+
+      <aside class="fast-reactor-note"><strong>Not every reactor needs a moderator.</strong> Fast reactors are designed to sustain a chain reaction with fast neutrons; they use a different neutron economy and core design. The “fast-only is subcritical” comparison here applies to this illustrative thermal-reactor example, not all reactors.</aside>
+    </section>
+
+    <section class="heat-section" aria-labelledby="heat-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">02 / HEAT TO ELECTRICITY</p>
+          <h2 id="heat-title">Critical does not mean “the generator is on”</h2>
+        </div>
+        <p class="section-intro">First criticality is a neutron-physics milestone. Making electricity is a later part of a plant startup.</p>
+      </div>
+
+      <div class="heat-flow" aria-label="Simplified path from fission heat to grid electricity">
+        <article class="flow-card">
+          <div class="flow-icon fuel-icon" aria-hidden="true"><span>U</span><small>235</small></div>
+          <span class="flow-step">01 · CORE</span>
+          <h3>Fission heats fuel</h3>
+          <p>Energy from fission is deposited in the fuel as heat.</p>
+        </article>
+        <div class="flow-arrow" aria-hidden="true">→</div>
+        <article class="flow-card">
+          <div class="flow-icon coolant-icon" aria-hidden="true"><span>≈</span></div>
+          <span class="flow-step">02 · COOLANT</span>
+          <h3>Heat is carried away</h3>
+          <p>Circulating coolant removes heat from the reactor core.</p>
+        </article>
+        <div class="flow-arrow" aria-hidden="true">→</div>
+        <article class="flow-card">
+          <div class="flow-icon turbine-icon" aria-hidden="true"><span>✳</span></div>
+          <span class="flow-step">03 · STEAM CYCLE</span>
+          <h3>Steam turns a turbine</h3>
+          <p>In a pressurized-water plant, a steam generator transfers heat to a separate water loop.</p>
+        </article>
+        <div class="flow-arrow" aria-hidden="true">→</div>
+        <article class="flow-card">
+          <div class="flow-icon generator-icon" aria-hidden="true"><span>⚡</span></div>
+          <span class="flow-step">04 · GENERATOR</span>
+          <h3>Rotation makes electricity</h3>
+          <p>The turbine drives a generator; it is synchronized with the grid later.</p>
+        </article>
+      </div>
+      <p class="flow-footnote">This is a pressurized-water-reactor-style heat path. In a boiling-water reactor, water boils in the reactor vessel and the steam path is different.</p>
+    </section>
+
+    <section class="startup-section" aria-labelledby="startup-title">
+      <div class="startup-card card">
+        <div class="startup-copy">
+          <p class="eyebrow">03 / COLD START OR WARM RESTART?</p>
+          <h2 id="startup-title">Is the generator hot before criticality?</h2>
+          <p class="startup-answer"><strong>Usually, the generator is not “heated by the reactor” before first criticality.</strong> The turbine is the steam-driven machine that is warmed before it is brought up to speed; the generator sits on the turbine shaft, has its own cooling, and is synchronized with the grid later.</p>
+        </div>
+        <div class="startup-interactive">
+          <div class="choice-group" role="group" aria-label="Choose a plant starting condition">
+            <button type="button" id="coldStartButton" class="choice-button active" aria-pressed="true">Cold start</button>
+            <button type="button" id="warmStartButton" class="choice-button" aria-pressed="false">Warm / hot restart</button>
+          </div>
+          <div class="startup-state" id="startupState" aria-live="polite">
+            <span class="startup-state-icon" id="startupIcon" aria-hidden="true">❄</span>
+            <div><strong id="startupStateTitle">Starting from a cooler plant</strong><p id="startupStateText">At first criticality, the chain reaction may be self-sustaining at very low power. The primary system and turbine are not necessarily at operating temperature. Heat-up and turbine warm-up happen as startup proceeds, following plant-specific limits.</p></div>
+          </div>
+          <ol class="startup-sequence">
+            <li><span>1</span><div><strong>First criticality</strong><small>Steady chain reaction; not yet a statement about turbine temperature or grid output.</small></div></li>
+            <li><span>2</span><div><strong>Raise thermal power</strong><small>Fission heat increases and the plant builds the required steam conditions.</small></div></li>
+            <li><span>3</span><div><strong>Warm and roll the turbine</strong><small>Steam conditions and equipment temperatures are managed before rotation and synchronization.</small></div></li>
+            <li><span>4</span><div><strong>Synchronize the generator</strong><small>Electrical output is connected to the grid after the turbine-generator is ready.</small></div></li>
+          </ol>
+          <p class="warm-note" id="warmNote">A cold start begins from a cooler condition, but the exact heat-up path varies by plant.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer class="page-footer">
+      <p><strong>One last distinction:</strong> radioactive decay products keep producing <em>decay heat</em> after fission is stopped, so a shut-down reactor still needs cooling. That is different from the self-sustaining fission chain reaction described by criticality.</p>
+      <span>For learning only · conceptual model · not operating guidance</span>
+    </footer>
+  </main>
+</body>
+</html>
