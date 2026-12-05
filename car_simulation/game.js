@@ -32,13 +32,16 @@
       points.push({ x: coordinate(0), y: coordinate(1) });
     }
   }
+  // One world unit is 7 cm: the 62-unit car is 4.34 m long and the road is 12.6 m wide.
+  const metersPerUnit = 0.07;
   const roadWidth = 180;
+  const wheelbase = 38 * metersPerUnit;
   const input = { left: false, right: false, accelerate: false, brake: false, handbrake: false };
   let best = null;
-  try { const saved = Number(localStorage.getItem('apex-pine-ridge-best')); if (saved > 0 && Number.isFinite(saved)) best = saved; } catch (_) { /* Storage is optional. */ }
+  try { const saved = Number(localStorage.getItem('apex-pine-ridge-best-v2')); if (saved > 0 && Number.isFinite(saved)) best = saved; } catch (_) { /* Storage is optional. */ }
   let laps = 0, lapTime = 0, checkpoint = 0, running = false, hasStarted = false, previousTime = 0;
   let cameraX = 0, cameraY = 0, cameraAngle = 0, lastPositionIndex = 0;
-  const car = { x: 0, y: 520, angle: 0, speed: 0, lateral: 0 };
+  const car = { x: 0, y: 520, angle: 0, speed: 0, lateral: 0, steering: 0 };
 
   function nearestTrack(x, y) {
     let index = 0, distance2 = Infinity;
@@ -53,7 +56,7 @@
     return Math.atan2(b.y - a.y, b.x - a.x);
   }
   function resetCar() {
-    car.x = points[0].x; car.y = points[0].y; car.angle = tangent(0); car.speed = 0; car.lateral = 0;
+    car.x = points[0].x; car.y = points[0].y; car.angle = tangent(0); car.speed = 0; car.lateral = 0; car.steering = 0;
     cameraX = car.x; cameraY = car.y; cameraAngle = car.angle;
     lapTime = 0; checkpoint = 0; lastPositionIndex = 0;
   }
@@ -164,21 +167,29 @@
   function update(dt) {
     const near = nearestTrack(car.x, car.y);
     const onRoad = near.distance < roadWidth/2;
-    const acceleration = onRoad ? 165 : 75;
-    if (input.accelerate) car.speed += acceleration * dt;
-    if (input.brake) car.speed -= (car.speed > 5 ? 290 : 105) * dt;
-    if (!input.accelerate && !input.brake) car.speed *= Math.exp(-.35 * dt);
-    car.speed *= Math.exp(-(onRoad ? .12 : 1.05) * dt);
-    if (input.handbrake) car.speed *= Math.exp(-1.4 * dt);
-    car.speed = Math.max(-90, Math.min(onRoad ? 405 : 155, car.speed));
-    if (Math.abs(car.speed) < .2 && !input.accelerate && !input.brake) car.speed = 0;
+    // Integrate longitudinal forces in m/s, then convert back to world units/s.
+    let velocity = car.speed * metersPerUnit;
+    const drive = onRoad ? 3.8 : 2.0; // m/s²
+    const braking = onRoad ? 7.0 : 4.0;
+    if (input.accelerate) velocity += (velocity < 0 ? braking : drive) * dt;
+    if (input.brake) velocity -= (velocity > 0.1 ? braking : 2.0) * dt;
+    const resistance = (onRoad ? 0.18 : 1.8) + 0.0025 * velocity * velocity;
+    velocity -= Math.sign(velocity) * Math.min(Math.abs(velocity), resistance * dt);
+    if (input.handbrake) velocity -= Math.sign(velocity) * Math.min(Math.abs(velocity), 4 * dt);
+    velocity = Math.max(-10, Math.min(34, velocity));
+    car.speed = velocity / metersPerUnit;
+
+    // Bicycle-model steering, with a speed-dependent steering limit and tire-grip cap.
     const steer = Number(input.right) - Number(input.left);
-    const grip = input.handbrake ? .45 : onRoad ? 1 : .72;
-    const turning = steer * 1.85 * Math.min(Math.abs(car.speed) / 80, 1) * (car.speed < 0 ? -1 : 1) * grip;
+    const targetSteering = steer * .48 / (1 + Math.abs(velocity) / 18);
+    car.steering += (targetSteering - car.steering) * (1 - Math.exp(-6 * dt));
+    const desiredYaw = velocity / wheelbase * Math.tan(car.steering);
+    const maxYaw = (input.handbrake ? 3.5 : onRoad ? 8 : 3) / Math.max(Math.abs(velocity), 0.1);
+    const turning = Math.max(-maxYaw, Math.min(maxYaw, desiredYaw));
     car.angle += turning * dt;
-    // A little lateral slip gives the handbrake and fast corners a distinct feel.
-    car.lateral += -turning * car.speed * (input.handbrake ? .32 : .08) * dt;
-    car.lateral *= Math.exp(-(onRoad && !input.handbrake ? 5 : 2) * dt);
+    // Small sideways drift on loose surfaces and under the handbrake.
+    car.lateral += -turning * car.speed * (input.handbrake ? .12 : onRoad ? .015 : .06) * dt;
+    car.lateral *= Math.exp(-(onRoad && !input.handbrake ? 6 : 2) * dt);
     car.x += (Math.cos(car.angle)*car.speed - Math.sin(car.angle)*car.lateral) * dt;
     car.y += (Math.sin(car.angle)*car.speed + Math.cos(car.angle)*car.lateral) * dt;
     car.x = Math.max(-2300, Math.min(2300, car.x)); car.y = Math.max(-1800, Math.min(1800, car.y));
@@ -193,21 +204,21 @@
         laps++;
         if (best === null || lapTime < best) {
           best = lapTime;
-          try { localStorage.setItem('apex-pine-ridge-best', String(best)); } catch (_) { /* Storage is optional. */ }
+          try { localStorage.setItem('apex-pine-ridge-best-v2', String(best)); } catch (_) { /* Storage is optional. */ }
         }
         lapTime = 0; checkpoint = 0;
       }
     }
     lastPositionIndex = position.index;
-    const smooth = 1 - Math.exp(-5 * dt);
-    cameraX += (car.x - cameraX) * smooth; cameraY += (car.y - cameraY) * smooth;
+    // Lock position to the car so scenery displacement matches the speedometer immediately.
+    cameraX = car.x; cameraY = car.y;
     const angleDifference = Math.atan2(Math.sin(car.angle - cameraAngle), Math.cos(car.angle - cameraAngle));
     cameraAngle += angleDifference * (1 - Math.exp(-3 * dt));
     ui.status.classList.toggle('off-track', !onRoad);
     ui.statusText.textContent = onRoad ? (Math.abs(car.speed) < 1 ? 'READY TO DRIVE' : 'ENJOY THE DRIVE') : 'OFF TRACK · FIND YOUR WAY BACK';
   }
   function updateUI() {
-    const kmh = Math.round(Math.abs(car.speed) * .55);
+    const kmh = Math.round(Math.hypot(car.speed, car.lateral) * metersPerUnit * 3.6);
     ui.speed.textContent = kmh;
     ui.gear.textContent = car.speed < -2 ? 'R' : kmh < 2 ? 'N' : String(Math.min(5, 1 + Math.floor(kmh / 48)));
     ui.lap.textContent = formatTime(lapTime); ui.best.textContent = best === null ? '--:--.---' : formatTime(best);
@@ -227,9 +238,10 @@
     drawMap(); updateUI();
   }
   function frame(time) {
-    const dt = previousTime ? Math.min((time - previousTime) / 1000, .05) : 0;
+    let dt = previousTime ? Math.min((time - previousTime) / 1000, .25) : 0;
     previousTime = time;
-    if (running) update(dt);
+    // Substeps keep handling consistent when rendering is slower than 60 fps.
+    if (running) while (dt > 0) { const step = Math.min(dt, 1 / 60); update(step); dt -= step; }
     render(); requestAnimationFrame(frame);
   }
   function clearInput() { Object.keys(input).forEach(key => { input[key] = false; }); document.querySelectorAll('.touch-group button').forEach(button => button.classList.remove('active')); }
