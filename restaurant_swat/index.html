@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111719">
+  <meta name="description" content="LAST ORDER — a stylized, civilian-safe first-person rescue game set in a neighborhood restaurant.">
+  <title>LAST ORDER — Restaurant Rescue</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="City Police SWAT simulation">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="brand-copy">CITY POLICE<small>SWAT SIMULATION</small></span>
+      </a>
+      <div class="incident-chip"><span class="live-dot"></span><span>SCENARIO 07</span><i></i><span>RIVERSIDE GRILL</span></div>
+      <button class="pause-button" id="pauseButton" type="button" aria-label="Pause scenario" title="Pause scenario"><span id="pauseIcon">Ⅱ</span></button>
+    </header>
+
+    <main class="game-stage" id="gameStage" aria-label="First-person restaurant rescue game">
+      <canvas id="gameCanvas" aria-label="Stylized first-person view inside a restaurant"></canvas>
+      <div class="scene-vignette" aria-hidden="true"></div>
+      <div class="scanline" aria-hidden="true"></div>
+
+      <section class="mission-title" aria-label="Mission">
+        <div class="eyebrow"><span></span> ACTIVE INCIDENT</div>
+        <h1>LAST <em>ORDER</em></h1>
+        <p>RIVERSIDE GRILL <i></i> 21:14</p>
+      </section>
+
+      <section class="objective-card" aria-label="Mission objectives">
+        <div class="objective-heading"><span>MISSION OBJECTIVES</span><b id="missionStatus">LIVE SCENARIO</b></div>
+        <div class="objective-row" id="threatObjective">
+          <span class="objective-icon threat-icon" aria-hidden="true">!</span>
+          <span class="objective-copy">Secure all threats<small>Keep civilians safe</small></span>
+          <strong id="threatCount">03</strong>
+        </div>
+        <div class="objective-row" id="hostageObjective">
+          <span class="objective-icon civilian-icon" aria-hidden="true">+</span>
+          <span class="objective-copy">Guide civilians out<small>Approach and press E</small></span>
+          <strong id="hostageCount">00 / 03</strong>
+        </div>
+      </section>
+
+      <div class="crosshair" id="crosshair" aria-hidden="true">
+        <i class="top"></i><i class="right"></i><i class="bottom"></i><i class="left"></i><b></b>
+      </div>
+      <div class="hit-marker" id="hitMarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="damage-flash" id="damageFlash" aria-hidden="true"></div>
+
+      <div class="interaction-prompt" id="interactionPrompt" aria-live="polite"></div>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+      <section class="map-card" aria-label="Restaurant floor plan">
+        <div class="mini-heading"><span>FLOOR PLAN</span><span>RIVERSIDE / 01</span></div>
+        <canvas id="mapCanvas" width="200" height="128" aria-label="Map with your position"></canvas>
+        <div class="map-legend"><span><i class="you-dot"></i> YOU</span><span><i class="exit-dot"></i> EXIT</span></div>
+      </section>
+
+      <section class="operator-card" aria-label="Operator status and ammunition">
+        <div class="operator-heading"><span>FIELD OPERATOR</span><b><i class="health-dot"></i> <span id="healthValue">100</span>%</b></div>
+        <div class="health-track"><span id="healthFill"></span></div>
+        <div class="ammo-divider"></div>
+        <div class="ammo-row"><span class="weapon-label"><i></i> SERVICE SIDEARM <small>SIMULATION</small></span><span class="ammo-value"><b id="ammoValue">12</b><small>/ <span id="reserveValue">60</span></small></span></div>
+        <div class="reload-track" id="reloadTrack"><span id="reloadFill"></span></div>
+      </section>
+
+      <div class="scenario-toast" id="scenarioToast"><span class="status-indicator"></span><span id="scenarioText">SCENARIO READY</span></div>
+
+      <div class="touch-controls" aria-label="Touch controls">
+        <div class="move-pad" aria-label="Movement">
+          <button type="button" data-control="forward" aria-label="Move forward">▲</button>
+          <button type="button" data-control="left" aria-label="Move left">◀</button>
+          <button type="button" data-control="back" aria-label="Move backward">▼</button>
+          <button type="button" data-control="right" aria-label="Move right">▶</button>
+        </div>
+        <div class="action-pad">
+          <button type="button" data-action="interact" class="touch-action">SECURE <small>E</small></button>
+          <button type="button" data-action="reload" class="touch-action">RELOAD <small>R</small></button>
+          <button type="button" data-control="fire" class="fire-button">HOLD<br>FIRE</button>
+        </div>
+      </div>
+
+      <div class="start-overlay" id="startOverlay">
+        <section class="brief-card" aria-labelledby="overlayTitle">
+          <div class="brief-topline"><span class="brief-emblem" aria-hidden="true"><i></i></span><span id="overlayKicker">SIMULATED POLICE SWAT SCENARIO</span><span class="brief-index">07 <i>/ 12</i></span></div>
+          <h2 id="overlayTitle">Last <em>Order.</em></h2>
+          <p class="brief-copy" id="overlayText">A quiet evening at the Riverside Grill has turned into a hostage emergency. Secure the room, keep civilians safe, and guide everyone to the exit.</p>
+          <div class="brief-objectives" id="briefObjectives">
+            <div><span class="brief-number">01</span><span><b>SECURE THE SCENE</b><small>Stop the active threats.</small></span></div>
+            <div><span class="brief-number">02</span><span><b>PROTECT CIVILIANS</b><small>Hold fire when a civilian is in your sights.</small></span></div>
+            <div><span class="brief-number">03</span><span><b>GUIDE THEM OUT</b><small>Approach each civilian and press E.</small></span></div>
+          </div>
+          <div class="debrief-stats" id="debriefStats" hidden>
+            <div><span>TIME</span><b id="resultTime">00:00</b></div>
+            <div><span>THREATS SECURED</span><b id="resultThreats">0 / 3</b></div>
+            <div><span>CIVILIANS SAFE</span><b id="resultCivilians">0 / 3</b></div>
+            <div><span>ASSESSMENT</span><b id="resultGrade">—</b></div>
+            <div><span>BEST TIME</span><b id="resultBest">--:--</b></div>
+          </div>
+          <button class="deploy-button" id="startButton" type="button"><span>BEGIN OPERATION</span><b>↗</b></button>
+          <div class="brief-footer"><span>WASD MOVE <i>·</i> MOUSE AIM <i>·</i> CLICK / SPACE FIRE</span><span>R RELOAD <i>·</i> E SECURE</span></div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="control-bar">
+      <div class="control-hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> <b>MOVE</b></span><span><kbd>MOUSE</kbd> <b>AIM</b></span><span><kbd>CLICK</kbd> <b>FIRE</b></span><span><kbd>E</kbd> <b>SECURE CIVILIAN</b></span><span><kbd>R</kbd> <b>RELOAD</b></span></div>
+      <div class="control-note"><span class="note-dot"></span> CIVILIAN SAFETY IS THE PRIORITY</div>
+    </footer>
+  </div>
+  <script src="game.js"></script>
+</body>
+</html>
