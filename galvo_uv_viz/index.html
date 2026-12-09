@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>xTool F2 Ultra UV — Galvo Laser PCB Etching &amp; Drilling</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Full-bleed interactive 3D optical cutaway canvas -->
+    <canvas id="sceneCanvas"></canvas>
+
+    <!-- Minimal floating title & subtle gesture whisper (no button clutter) -->
+    <header class="hud-header">
+      <div class="title-group">
+        <span class="uv-dot" aria-hidden="true"></span>
+        <div>
+          <h1>xTool F2 Ultra UV <span class="sep">/</span> <span class="sub">Galvo PCB Etching &amp; Drilling</span></h1>
+          <p class="gesture-hint" id="gestureHint">
+            Drag space to orbit · Drag the laser beam or FR-2 board · Hover or click optics to inspect · Scroll to zoom
+          </p>
+        </div>
+      </div>
+    </header>
+
+    <!-- Contextual Floating Micro-Inspector (morphs dynamically on hover/click/phase) -->
+    <aside class="inspector" id="inspector" aria-live="polite">
+      <div class="inspector-top">
+        <span class="inspector-tag" id="inspectorTag">LIVE CROSS-SECTION</span>
+        <span class="inspector-lock" id="inspectorLock"></span>
+      </div>
+      <h2 class="inspector-title" id="inspectorTitle">355 nm Cold Copper Ablation</h2>
+      <div class="micro-canvas-wrap">
+        <canvas id="microCanvas" width="360" height="196"></canvas>
+      </div>
+      <p class="inspector-desc" id="inspectorDesc"></p>
+      <div class="telemetry-grid" id="telemetryGrid"></div>
+    </aside>
+
+    <!-- Dynamic warning pill (only appears when PCB is dragged into dead-center back-reflection zone or out of focus) -->
+    <div class="optics-alert" id="opticsAlert" role="status" aria-live="polite"></div>
+
+    <!-- Hover label following cursor for 3D parts -->
+    <div class="part-tooltip" id="partTooltip"></div>
+
+    <!-- Single ultra-minimal scrub rail along bottom (drag anywhere on track to explore phases) -->
+    <footer class="scrub-dock" id="scrubDock">
+      <div class="scrub-header">
+        <span class="scrub-phase-label" id="scrubPhaseLabel">02 · Isolation Etching (FR2 Traces)</span>
+        <span class="scrub-mode-hint" id="scrubModeHint">Space to pause · Drag bar to scrub</span>
+      </div>
+      <div class="scrub-track" id="scrubTrack" role="slider" aria-label="Fabrication process timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="25" tabindex="0">
+        <div class="scrub-segments">
+          <div class="seg" data-start="0" data-end="0.14" style="width:14%"><span>01 Focus</span></div>
+          <div class="seg" data-start="0.14" data-end="0.56" style="width:42%"><span>02 Etch Traces</span></div>
+          <div class="seg" data-start="0.56" data-end="0.84" style="width:28%"><span>03 Drill Holes</span></div>
+          <div class="seg" data-start="0.84" data-end="1.0" style="width:16%"><span>04 Cutout</span></div>
+        </div>
+        <div class="scrub-fill" id="scrubFill"></div>
+        <div class="scrub-thumb" id="scrubThumb"></div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
