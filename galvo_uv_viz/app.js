@@ -224,9 +224,9 @@
     source: {
       tag: 'OPTICAL SOURCE · 355 nm UV',
       title: 'Frequency-Tripled UV Resonator',
-      hint: 'Click to inspect THG crystal',
+      hint: 'Click to inspect · Dbl-click for full lab',
       cam: { yaw: -0.25, pitch: 0.22, zoom: 1.48, x: -102, y: 242, z: 0 },
-      desc: 'Starts with an <strong>808 nm</strong> diode pumping an Nd:YVO₄ crystal at <strong>1064 nm (IR)</strong>, then doubles to <strong>532 nm (green)</strong> and triples to <strong>355 nm (UV)</strong>. Each UV photon packs <strong>3.49 eV</strong>—enough to break copper &amp; polymer bonds directly (<em>cold ablation</em>) with almost zero charred heat-affected zone.'
+      desc: 'Starts with an <strong>808 nm</strong> diode pumping an Nd:YVO₄ crystal at <strong>1064 nm (IR)</strong>, then doubles to <strong>532 nm (green)</strong> and triples to <strong>355 nm (UV)</strong>. Each UV photon packs <strong>3.49 eV</strong>—enough to break copper &amp; polymer bonds directly (<em>cold ablation</em>). <a class="inline-deep-link" href="uv-physics.html">Open full UV source &amp; cold-ablation lab →</a>'
     },
     expander: {
       tag: 'BEAM SHAPING OPTICS',
@@ -2418,6 +2418,8 @@
 
     if (hitId === 'focusCollar') {
       state.zDefocus = 0; // Snap back to LiDAR Auto-Focus!
+    } else if (hitId === 'source') {
+      window.location.href = 'uv-physics.html';
     } else if (hitId === 'beam' || hitId === 'pcbEdge') {
       // Double-click PCB: clear manual strokes & resume automatic fabrication cycle
       state.manualMode = false;

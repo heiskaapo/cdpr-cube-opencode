@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>355 nm UV Source &amp; Cold Ablation Physics — xTool F2 Ultra UV</title>
+  <link rel="stylesheet" href="uv-physics.css" />
+</head>
+<body>
+  <div id="uv-app">
+    <header class="top-bar">
+      <div class="brand">
+        <span class="uv-dot" aria-hidden="true"></span>
+        <div>
+          <h1>xTool F2 Ultra UV <span class="sep">/</span> <span class="sub">355 nm Source &amp; Cold Ablation Physics</span></h1>
+          <p class="hint" id="topHint">
+            Hover cavity crystals · Drag Q-Switch or LBO crystal tilt · Drag wavelength (1064 nm ↔ 355 nm) or beam across the atomic lattice
+          </p>
+        </div>
+      </div>
+      <nav class="view-nav" aria-label="Visualization views">
+        <a href="index.html" class="nav-link">3D Machine</a>
+        <span class="nav-sep">·</span>
+        <a href="uv-physics.html" class="nav-link active" aria-current="page">UV Source &amp; Cold Ablation</a>
+      </nav>
+    </header>
+
+    <main class="lab-grid">
+      <!-- TOP STAGE: Interactive 355 nm DPSS Frequency-Tripled Cavity -->
+      <section class="stage-card" id="cavityStage">
+        <div class="stage-head">
+          <div>
+            <span class="stage-kicker">STAGE 01 · HOW 355 nm UV LIGHT IS CREATED</span>
+            <h2 id="cavityHeading">DPSS Frequency-Tripled Resonator (808 → 1064 → 532 → 355 nm)</h2>
+          </div>
+          <div class="live-readout" id="cavityReadout"></div>
+        </div>
+        <div class="canvas-shell">
+          <canvas id="cavityCanvas"></canvas>
+        </div>
+        <p class="stage-caption" id="cavityCaption"></p>
+      </section>
+
+      <!-- BOTTOM STAGE: Interactive Atomic Lattice — Cold Ablation vs Hot Thermal Melting -->
+      <section class="stage-card" id="ablationStage">
+        <div class="stage-head">
+          <div>
+            <span class="stage-kicker">STAGE 02 · WHAT "COLD ABLATION" ACTUALLY MEANS</span>
+            <h2 id="ablationHeading">Photochemical Bond Breaking vs. Photothermal Heating</h2>
+          </div>
+          <div class="live-readout" id="ablationReadout"></div>
+        </div>
+        <div class="canvas-shell">
+          <canvas id="ablationCanvas"></canvas>
+        </div>
+        <p class="stage-caption" id="ablationCaption"></p>
+      </section>
+    </main>
+
+    <div class="floating-tip" id="floatingTip"></div>
+  </div>
+
+  <script src="uv-physics.js"></script>
+</body>
+</html>
