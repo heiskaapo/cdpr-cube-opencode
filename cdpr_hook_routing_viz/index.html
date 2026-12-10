@@ -3,554 +3,107 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CDPR Z-Column Linear-Rail Hook Routing — Dynamic Elevated Cable Architecture</title>
+  <title>CDPR 3030 · Z-Rail Hook Routing</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- Sticky Navigation Bar -->
-  <header class="site-nav">
-    <div class="nav-inner">
-      <a class="brand" href="#simulator">
-        <span class="brand-badge">CDPR · 3030</span>
-        <span class="brand-title">Z-Column Linear-Rail Hook Routing</span>
-      </a>
-      <nav class="nav-links" aria-label="Page sections">
-        <a href="#simulator" class="active">3D Simulator</a>
-        <a href="#ratio-problem">Area/Height Ratio</a>
-        <a href="#hook-mechanism">Z-Axis Linear Rail</a>
-        <a href="#kinematics">Kinematics &amp; Physics</a>
-        <a href="#current-design">Current Robot Specs</a>
-      </nav>
-    </div>
-  </header>
+  <div id="app">
+    <!-- Full-bleed interactive canvas (renders 3D System OR Route/Remove Procedure) -->
+    <canvas id="sceneCanvas" aria-label="Interactive CDPR Z-rail hook routing visualization"></canvas>
 
-  <main>
-    <!-- =================================================================== -->
-    <!-- HERO: INTERACTIVE 3D SIMULATOR                                      -->
-    <!-- =================================================================== -->
-    <section id="simulator" class="hero-sim">
-      <div class="sim-intro-bar">
-        <div class="sim-intro-left">
-          <div class="eyebrow">Reconfigurable 8-Cable 30×30 CDPR · Corner Z-Axis Linear-Rail Routing</div>
-          <h1>Modifiable Z-Column Linear-Rail Hooks for Obstacle-Free Reach</h1>
-          <p class="lead">
-            When the XY operating area grows large relative to Z-column height, bottom-corner cables sweep low across the floor and snag on blockages.
-            Mounting each bottom wire's <strong>outreaching routing hook on a vertical linear rail</strong> along the 30×30 corner Z-columns lets the routing point glide continuously up or down — lifting the cable cleanly over blockages to work far across the workspace, then sliding back down when unobstructed.
-          </p>
+    <!-- Minimal floating top-left header & 2-view switch -->
+    <header class="hud-top-left">
+      <div class="title-line">
+        <span class="status-dot clear" id="statusDot"></span>
+        <h1>CDPR 3030 <span class="sep">/</span> <span class="sub">Z-Rail Hook</span></h1>
+        <nav class="view-tabs" aria-label="Views">
+          <button class="tab-btn active" data-view="system">3D System</button>
+          <button class="tab-btn" data-view="procedure">Route / Remove</button>
+        </nav>
+      </div>
+      <div class="status-whisper" id="statusLine">C3 rail 235 mm · +53 mm clear · +30% unlocked</div>
+      <div class="gesture-whisper" id="gestureLine">Drag corner rail ↕ · payload · blockage · space to orbit</div>
+    </header>
+
+    <!-- Compact floating 2D elevation slice (3D System view only) -->
+    <aside class="hud-top-right" id="sliceHud">
+      <div class="slice-card">
+        <div class="slice-bar">
+          <span class="slice-tag" id="sliceTag">C3 SLICE</span>
+          <span class="slice-pill ok" id="sliceRegime">Downward</span>
+          <button class="icon-btn" id="btnDrawer" title="Dimensions" aria-expanded="false" aria-controls="settingsDrawer">⚙</button>
         </div>
-        <div class="preset-strip" role="group" aria-label="Simulation presets">
-          <button class="preset-btn active" data-preset="wide-blockage" title="High aspect ratio frame with floor blockage; C3 linear-rail carriage elevated">
-            <span class="preset-dot warn"></span>
-            Wide Area + Blockage (3.6:1)
-          </button>
-          <button class="preset-btn" data-preset="current-cube" title="Exact 500×500×450 mm desktop 3030 cube from rig_app/robot_config.json">
-            <span class="preset-dot cyan"></span>
-            Current 500×500×450 Cube
-          </button>
-          <button class="preset-btn" data-preset="tall-wall" title="Very tall partition requiring high linear-rail carriage elevation (hybrid mode)">
-            <span class="preset-dot purple"></span>
-            Tall Partition (Hybrid Mode)
-          </button>
-          <button class="preset-btn" data-preset="auto-sweep" title="Live sweep where Z-axis linear-rail carriages dynamically climb and descend to clear the blockage">
-            <span class="preset-dot ok"></span>
-            Dynamic Z-Rail Sweep
-          </button>
+        <canvas id="sliceCanvas" width="260" height="118"></canvas>
+        <div class="slice-stats">
+          <span>Clearance <strong id="statClear">+53 mm</strong></span>
+          <span>Unlocked <strong id="statUnlock" class="ok">+30%</strong></span>
         </div>
       </div>
 
-      <!-- Main Interactive Workbench Grid -->
-      <div class="sim-workbench">
-        <!-- Left/Center: 3D Interactive Canvas -->
-        <div class="viewport-card">
-          <canvas id="sceneCanvas" aria-label="Interactive 3D Cable-Driven Parallel Robot with corner Z-axis linear rails"></canvas>
-
-          <!-- Floating Top-Left Status Banner -->
-          <div class="canvas-hud-top">
-            <div id="statusPill" class="status-pill status-clear">
-              <span class="status-dot"></span>
-              <span id="statusText">CLEAR — C3 Z-Rail Carriage at 260 mm clears blockage</span>
-            </div>
-            <div class="view-pills" role="group" aria-label="Camera view presets">
-              <button class="view-btn active" data-view="iso">Iso 3D</button>
-              <button class="view-btn" data-view="side">Side</button>
-              <button class="view-btn" data-view="front">Front</button>
-              <button class="view-btn" data-view="top">Top Plan</button>
-              <button class="view-btn" id="btnToggleSweep" title="Animate end-effector along manipulation path">▶ Sweep</button>
-            </div>
-          </div>
-
-          <!-- Floating Bottom-Left Interactive Legend & Hints -->
-          <div class="canvas-hud-bottom">
-            <div class="legend-row">
-              <span class="legend-item"><i class="swatch sw-upper"></i>Upper 4 cables (top pulleys)</span>
-              <span class="legend-item"><i class="swatch sw-lower-direct"></i>Bottom cable (rail parked low)</span>
-              <span class="legend-item"><i class="swatch sw-lower-hook"></i>Elevated Z-rail routed cable</span>
-              <span class="legend-item"><i class="swatch sw-rail"></i>Corner Z linear rail &amp; carriage</span>
-              <span class="legend-item"><i class="swatch sw-ghost"></i>Blocked floor-level path</span>
-              <span class="legend-item"><i class="swatch sw-zone"></i>Unlocked far workspace</span>
-            </div>
-            <div class="gesture-whisper">
-              Drag <strong>any Z-Rail Carriage ↕</strong> up/down on its corner column · Drag <strong>Payload</strong> or <strong>Blockage</strong> in 3D · <strong>Shift+Drag</strong> payload for Z · Drag space to orbit
-            </div>
-          </div>
+      <!-- Hidden-by-default compact settings popover -->
+      <div class="drawer" id="settingsDrawer" hidden>
+        <div class="drawer-row">
+          <label for="sliderW">Width X <span id="valW">1600 mm</span></label>
+          <input id="sliderW" type="range" min="500" max="2400" step="50" value="1600" />
         </div>
-
-        <!-- Right: Live Controls + Synchronized 2D Elevation Cutaway -->
-        <aside class="control-panel">
-          <!-- Primary Mode Switch -->
-          <div class="panel-block">
-            <div class="block-header">
-              <span class="block-title">Corner Z-Linear Rail Control</span>
-              <span class="badge-mini" id="ratioBadge">Ratio 3.56 : 1</span>
-            </div>
-            <div class="mode-segmented" role="group" aria-label="Z-rail routing mode">
-              <button class="mode-btn" data-mode="parked" title="All 4 linear-rail carriages parked at bottom corner (Z = 35 mm)">Parked Bottom</button>
-              <button class="mode-btn active" data-mode="manual" title="Manually set or drag each corner's linear-rail carriage along Z">Manual Z-Rail</button>
-              <button class="mode-btn" data-mode="auto" title="Each corner's linear-rail carriage dynamically glides to minimum clearance height">Auto Z-Track</button>
-            </div>
-            <div class="corner-grid" aria-label="Select corner linear rail carriage">
-              <button class="corner-chip" data-corner="0">
-                <span class="c-id">C1</span>
-                <span class="c-lbl">+X/-Y oikea-takana</span>
-                <span class="c-state">Z = 35 mm</span>
-              </button>
-              <button class="corner-chip" data-corner="1">
-                <span class="c-id">C2</span>
-                <span class="c-lbl">+X/+Y oikea-edessä</span>
-                <span class="c-state">Z = 35 mm</span>
-              </button>
-              <button class="corner-chip selected active" data-corner="2">
-                <span class="c-id">C3</span>
-                <span class="c-lbl">-X/-Y vasen-takana</span>
-                <span class="c-state">Z = 260 mm</span>
-              </button>
-              <button class="corner-chip" data-corner="3">
-                <span class="c-id">C4</span>
-                <span class="c-lbl">-X/+Y vasen-edessä</span>
-                <span class="c-state">Z = 35 mm</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Synchronized 2D Vertical Slice Diagram -->
-          <div class="panel-block cutaway-block">
-            <div class="block-header">
-              <span class="block-title">Vertical Slice · <span id="sliceCornerName">C3</span> Linear Rail → Payload</span>
-              <span class="badge-mini" id="sliceRegimeBadge">Downward Tension</span>
-            </div>
-            <canvas id="sliceCanvas" width="380" height="170"></canvas>
-          </div>
-
-          <!-- Live Engineering Telemetry -->
-          <div class="telemetry-strip">
-            <div class="metric-card">
-              <span class="metric-label">Blockage Clearance</span>
-              <strong class="metric-val" id="metricClearance">+78 mm</strong>
-              <span class="metric-sub" id="metricClearanceSub">Parked: -54 mm (hit)</span>
-            </div>
-            <div class="metric-card">
-              <span class="metric-label">Workspace Unlocked</span>
-              <strong class="metric-val ok" id="metricWorkspace">+24%</strong>
-              <span class="metric-sub" id="metricWorkspaceSub">Free area at Z_ee</span>
-            </div>
-            <div class="metric-card">
-              <span class="metric-label">Rail Feed ΔL</span>
-              <strong class="metric-val cyan" id="metricDeltaL">+185 mm</strong>
-              <span class="metric-sub" id="metricAngleSub">Angle: -6.4°</span>
-            </div>
-          </div>
-
-          <!-- Interactive Parameter Sliders -->
-          <div class="panel-block sliders-block">
-            <div class="slider-group accent-ok">
-              <label for="sliderHookZ">
-                <span><strong id="selectedCornerTag">C3</strong> Rail Carriage Z<sub>hook</sub></span>
-                <span class="val" id="valHookZ">260 mm (58%)</span>
-              </label>
-              <input id="sliderHookZ" type="range" min="35" max="410" step="5" value="260" />
-            </div>
-            <div class="slider-group accent-ok">
-              <label for="sliderHookOut"><span>Hook Outreach R<sub>hook</sub></span> <span class="val" id="valHookOut">75 mm</span></label>
-              <input id="sliderHookOut" type="range" min="25" max="180" step="5" value="75" />
-            </div>
-            <label class="checkbox-label compact">
-              <input id="chkSyncAll" type="checkbox" />
-              <span>Sync all 4 corner linear-rail carriages together</span>
-            </label>
-            <div class="slider-divider"></div>
-            <div class="slider-group">
-              <label for="sliderW">Operating Width X <span class="val" id="valW">1600 mm</span></label>
-              <input id="sliderW" type="range" min="500" max="2400" step="50" value="1600" />
-            </div>
-            <div class="slider-group">
-              <label for="sliderD">Operating Depth Y <span class="val" id="valD">1200 mm</span></label>
-              <input id="sliderD" type="range" min="500" max="1800" step="50" value="1200" />
-            </div>
-            <div class="slider-group">
-              <label for="sliderH">Z-Column Height H <span class="val" id="valH">450 mm</span></label>
-              <input id="sliderH" type="range" min="350" max="1000" step="25" value="450" />
-            </div>
-            <div class="slider-divider"></div>
-            <div class="slider-group accent-warn">
-              <label for="sliderObsH"><span>Blockage Height H<sub>obs</sub></span> <span class="val" id="valObsH">190 mm</span></label>
-              <input id="sliderObsH" type="range" min="50" max="360" step="10" value="190" />
-            </div>
-            <div class="slider-group accent-cyan">
-              <label for="sliderEeZ"><span>End-Effector Height Z<sub>ee</sub></span> <span class="val" id="valEeZ">230 mm</span></label>
-              <input id="sliderEeZ" type="range" min="50" max="400" step="10" value="230" />
-            </div>
-            <div class="toggle-row">
-              <label class="checkbox-label">
-                <input id="chkWorkspaceMap" type="checkbox" checked />
-                <span>Show Floor Workspace Recovery Map</span>
-              </label>
-              <label class="checkbox-label">
-                <input id="chkGhostDirect" type="checkbox" checked />
-                <span>Show Blocked Floor-Level Ghost Wire</span>
-              </label>
-            </div>
-          </div>
-        </aside>
-      </div>
-    </section>
-
-    <!-- =================================================================== -->
-    <!-- SECTION 2: THE OPERATING AREA VS Z-HEIGHT RATIO PROBLEM             -->
-    <!-- =================================================================== -->
-    <section id="ratio-problem" class="content-section">
-      <div class="section-container">
-        <div class="section-head">
-          <span class="section-num">01 · THE GEOMETRIC BOTTLENECK</span>
-          <h2>Why Wide Operating Areas Trap Fixed Bottom-Corner Cables</h2>
-          <p>
-            Your current desktop prototype is a nearly cubic <code>500 × 500 × 450 mm</code> 3030 frame (aspect ratio <strong>1.11 : 1</strong>).
-            When you scale the XY footprint across a wide workbench, inspection table, or greenhouse bed while keeping Z-columns compact, fixed bottom-corner exit points force the lower cables into shallow, floor-skimming paths.
-          </p>
+        <div class="drawer-row">
+          <label for="sliderD">Depth Y <span id="valD">1200 mm</span></label>
+          <input id="sliderD" type="range" min="500" max="1800" step="50" value="1200" />
         </div>
-
-        <div class="card-grid-3">
-          <article class="info-card">
-            <div class="card-icon warn">∠</div>
-            <h3>Grazing Floor Angles</h3>
-            <p>
-              In a wide <code>1600 × 1200 × 450 mm</code> frame (diagonal <code>2000 mm</code>), a fixed wire from bottom corner <code>B3</code> at <code>Z = 35 mm</code> to a payload at <code>Z = 220 mm</code> climbs at only <strong>~6–8°</strong> above the table. For the first meter from that corner, the wire runs below <code>150 mm</code>.
-            </p>
-          </article>
-          <article class="info-card">
-            <div class="card-icon danger">✕</div>
-            <h3>Large "Cable Shadow" Dead Zones</h3>
-            <p>
-              Any fixture, workpiece, PCB rack, or partition sitting near that bottom corner casts a huge triangular shadow behind it. Even though the <strong>upper 4 cables</strong> and the <strong>other 3 corners</strong> are clear, that single obstructed bottom cable blocks the robot from reaching the entire far quadrant.
-            </p>
-          </article>
-          <article class="info-card">
-            <div class="card-icon ok">↕</div>
-            <h3>Sliding Z-Rail Breaks the Shadow</h3>
-            <p>
-              Placing the bottom cable's outreaching hook on a <strong>vertical linear rail</strong> along each corner Z-column lets the anchor slide smoothly from <code>Z = 35 mm</code> up to <code>Z = H − 40 mm</code>. It climbs just high enough to clear the obstacle — preserving maximum downward tension — then glides back down when the path is clear.
-            </p>
-          </article>
+        <div class="drawer-row">
+          <label for="sliderH">Height Z <span id="valH">450 mm</span></label>
+          <input id="sliderH" type="range" min="350" max="1000" step="25" value="450" />
+        </div>
+        <div class="drawer-row">
+          <label for="sliderHookOut">Outreach <span id="valHookOut">75 mm</span></label>
+          <input id="sliderHookOut" type="range" min="25" max="180" step="5" value="75" />
+        </div>
+        <div class="drawer-row">
+          <label for="sliderObsH">Blockage H <span id="valObsH">185 mm</span></label>
+          <input id="sliderObsH" type="range" min="50" max="360" step="10" value="185" />
+        </div>
+        <div class="drawer-row">
+          <label for="sliderEeZ">Payload Z <span id="valEeZ">255 mm</span></label>
+          <input id="sliderEeZ" type="range" min="50" max="400" step="10" value="255" />
         </div>
       </div>
-    </section>
+    </aside>
 
-    <!-- =================================================================== -->
-    <!-- SECTION 3: 3030 Z-COLUMN LINEAR RAIL + OUTREACHING HOOK MECHANISM   -->
-    <!-- =================================================================== -->
-    <section id="hook-mechanism" class="content-section alt-bg">
-      <div class="section-container">
-        <div class="section-head">
-          <span class="section-num">02 · MECHANICAL DESIGN ON YOUR 3030 Z-COLUMNS</span>
-          <h2>Corner Z-Axis Linear-Rail Routing Carriage (30×30 Slot-8 Frame)</h2>
-          <p>
-            Mounting a linear rail (such as an <strong>MGN12H miniature profile rail</strong> bolted directly to the 30×30 Slot-8 T-slot, or a <strong>3D-printed POM V-wheel / PTFE slider</strong> riding in the aluminum extrusion's own 8 mm groove) turns each corner Z-column into a continuously adjustable routing axis — creating a true <strong>Reconfigurable CDPR (RCDPR)</strong>.
-          </p>
-        </div>
+    <!-- Minimal bottom dock (3D System view) -->
+    <footer class="hud-dock" id="systemDock">
+      <div class="pill-group" role="group" aria-label="Z-rail mode">
+        <button class="dock-btn" data-mode="parked">Parked</button>
+        <button class="dock-btn active" data-mode="manual">Manual Rail</button>
+        <button class="dock-btn" data-mode="auto">Auto Track</button>
+      </div>
+      <span class="dock-div"></span>
+      <button class="dock-btn" id="btnRatio" title="Toggle wide frame / desktop cube">3.6:1 Wide</button>
+      <button class="dock-btn play-btn" id="btnSweep" title="Play manipulation sweep">▶</button>
+    </footer>
 
-        <div class="blueprint-grid">
-          <!-- Technical SVG Blueprint of the 3030 Z-Column Linear Rail Carriage -->
-          <div class="blueprint-card">
-            <div class="blueprint-header">
-              <span>CONCEPT BLUEPRINT · 3030 Z-COLUMN LINEAR RAIL + SLIDING OUTREACHING HOOK</span>
-              <span class="mono-tag">MGN12 / SLOT-8 · CONTINUOUS Z(t)</span>
-            </div>
-            <svg viewBox="0 0 640 390" class="tech-svg" role="img" aria-label="Technical cross-section of a 30x30 Z-column with linear rail, leadscrew, and sliding outreaching hook carriage">
-              <defs>
-                <pattern id="gridMinor" width="20" height="20" patternUnits="userSpaceOnUse">
-                  <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(56,189,248,0.07)" stroke-width="1"/>
-                </pattern>
-                <linearGradient id="aluGrad" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stop-color="#475569"/>
-                  <stop offset="45%" stop-color="#94a3b8"/>
-                  <stop offset="100%" stop-color="#334155"/>
-                </linearGradient>
-                <linearGradient id="railSteel" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stop-color="#cbd5e1"/>
-                  <stop offset="50%" stop-color="#f8fafc"/>
-                  <stop offset="100%" stop-color="#64748b"/>
-                </linearGradient>
-                <linearGradient id="armGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="#10b981" stop-opacity="0.34"/>
-                  <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0.18"/>
-                </linearGradient>
-              </defs>
-
-              <rect width="640" height="390" fill="#070c16"/>
-              <rect width="640" height="390" fill="url(#gridMinor)"/>
-
-              <!-- Floor Reference Line -->
-              <line x1="25" y1="338" x2="615" y2="338" stroke="#334155" stroke-width="2"/>
-              <text x="455" y="356" fill="#64748b" font-size="11" font-family="monospace">WORK FLOOR Z = 0 mm</text>
-
-              <!-- 3030 Vertical Aluminum Z-Column -->
-              <rect x="64" y="28" width="42" height="310" fill="url(#aluGrad)" stroke="#cbd5e1" stroke-width="1.5"/>
-              <rect x="79" y="28" width="12" height="310" fill="#0f172a" stroke="#64748b" stroke-width="1"/>
-              <text x="44" y="218" fill="#94a3b8" font-size="11" font-family="monospace" transform="rotate(-90 44 218)">30×30 SLOT-8 Z-COLUMN</text>
-
-              <!-- Linear Rail Strip (MGN12H) bolted to inward face of 3030 column -->
-              <rect x="106" y="42" width="10" height="278" fill="url(#railSteel)" stroke="#38bdf8" stroke-width="1.2"/>
-              <!-- Rail Mounting Bolts -->
-              <g fill="#1e293b">
-                <circle cx="111" cy="58" r="2"/><circle cx="111" cy="96" r="2"/><circle cx="111" cy="134" r="2"/>
-                <circle cx="111" cy="172" r="2"/><circle cx="111" cy="210" r="2"/><circle cx="111" cy="248" r="2"/>
-                <circle cx="111" cy="286" r="2"/>
-              </g>
-              <!-- Top & Bottom Linear Rail Drive Blocks (GT2 Pulley / T8 Leadscrew Bearing) -->
-              <rect x="106" y="30" width="24" height="14" rx="2" fill="#1e293b" stroke="#38bdf8" stroke-width="1.3"/>
-              <rect x="106" y="318" width="24" height="18" rx="2" fill="#1e293b" stroke="#38bdf8" stroke-width="1.3"/>
-              <!-- Leadscrew / Belt Shaft running parallel to linear rail -->
-              <line x1="123" y1="44" x2="123" y2="318" stroke="#7dd3fc" stroke-width="2" stroke-dasharray="3 2"/>
-
-              <!-- Bottom Corner NEMA 17 Winch + Fixed Lower Guide Sheave -->
-              <rect x="20" y="302" width="44" height="36" rx="3" fill="#1e293b" stroke="#64748b" stroke-width="1.5"/>
-              <circle cx="136" cy="322" r="7" fill="#0f172a" stroke="#f59e0b" stroke-width="2"/>
-              <text x="16" y="362" fill="#94a3b8" font-size="10.5" font-family="monospace">BOTTOM WINCH + ENTRY SHEAVE B_i</text>
-
-              <!-- Ghosted Parked Position at Bottom of Rail -->
-              <rect x="114" y="256" width="24" height="44" rx="3" fill="none" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.55"/>
-              <text x="145" y="274" fill="#fbbf24" font-size="10" font-family="monospace" opacity="0.8">Parked Z = 35 mm</text>
-
-              <!-- Travel Direction Arrow along Linear Rail -->
-              <line x1="150" y1="246" x2="150" y2="184" stroke="#38bdf8" stroke-width="1.8"/>
-              <polygon points="150,178 145,188 155,188" fill="#38bdf8"/>
-              <polygon points="150,252 145,242 155,242" fill="#38bdf8"/>
-              <text x="158" y="220" fill="#7dd3fc" font-size="10.5" font-family="monospace" font-weight="700">Z_hook(t)</text>
-              <text x="158" y="233" fill="#94a3b8" font-size="9.5" font-family="monospace">Linear Travel</text>
-
-              <!-- Obstacle / Blockage -->
-              <rect x="285" y="206" width="112" height="132" rx="4" fill="rgba(239,68,68,0.16)" stroke="#ef4444" stroke-width="1.8" stroke-dasharray="6 4"/>
-              <text x="341" y="230" text-anchor="middle" fill="#fca5a5" font-size="12" font-weight="700" font-family="system-ui">BLOCKAGE</text>
-              <text x="341" y="312" text-anchor="middle" fill="#f87171" font-size="10.5" font-family="monospace">Workpiece / Fixture</text>
-
-              <!-- Blocked Direct Wire (dashed red) -->
-              <line x1="136" y1="322" x2="570" y2="178" stroke="#ef4444" stroke-width="2" stroke-dasharray="7 5" opacity="0.72"/>
-              <circle cx="285" cy="272" r="7" fill="rgba(239,68,68,0.35)" stroke="#ef4444" stroke-width="2"/>
-              <path d="M 280 267 L 290 277 M 290 267 L 280 277" stroke="#fecaca" stroke-width="2"/>
-              <text x="166" y="316" fill="#f87171" font-size="10" font-family="monospace">Parked wire SNAGS</text>
-
-              <!-- Active Sliding Linear Carriage Block (MGN12H + Cantilever Outreaching Hook) -->
-              <rect x="112" y="100" width="26" height="62" rx="4" fill="#0f766e" stroke="#34d399" stroke-width="2"/>
-              <!-- Bearing Truck Detail -->
-              <rect x="115" y="110" width="12" height="42" rx="2" fill="#064e3b" stroke="#6ee7b7" stroke-width="1"/>
-              <!-- Outreaching Cantilever Truss Arm -->
-              <path d="M 138 106 L 230 106 L 230 126 L 186 126 L 138 158 Z" fill="url(#armGrad)" stroke="#34d399" stroke-width="2"/>
-              <!-- Swivel V-Groove Fairlead Hook Tip -->
-              <circle cx="230" cy="116" r="15" fill="#0b1324" stroke="#34d399" stroke-width="2.4"/>
-              <circle cx="230" cy="116" r="9" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 2"/>
-              <circle cx="230" cy="116" r="3" fill="#34d399"/>
-              <path d="M 242 105 Q 254 116 242 128" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round"/>
-
-              <!-- Rerouted Bottom Wire: Up parallel to Z-rail -> out to swivel hook sheave -> cleanly over blockage -> payload -->
-              <polyline points="136,322 142,158 230,116 570,178" fill="none" stroke="#34d399" stroke-width="3" stroke-linejoin="round"/>
-
-              <!-- End-Effector Platform at Far Side -->
-              <rect x="534" y="164" width="72" height="22" rx="4" fill="rgba(56,189,248,0.22)" stroke="#38bdf8" stroke-width="2"/>
-              <circle cx="570" cy="178" r="4" fill="#38bdf8"/>
-              <text x="570" y="153" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700" font-family="monospace">END-EFFECTOR P</text>
-
-              <!-- Clearance Dimension Arrow -->
-              <line x1="341" y1="138" x2="341" y2="204" stroke="#34d399" stroke-width="1.6"/>
-              <polygon points="341,136 337,144 345,144" fill="#34d399"/>
-              <polygon points="341,206 337,198 345,198" fill="#34d399"/>
-              <rect x="350" y="158" width="106" height="22" rx="4" fill="rgba(16,185,129,0.2)" stroke="#34d399" stroke-width="1"/>
-              <text x="403" y="173" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700" font-family="monospace">CLEAR +Δc mm</text>
-
-              <!-- Callout Labels -->
-              <line x1="112" y1="74" x2="162" y2="50" stroke="#7dd3fc" stroke-width="1"/>
-              <text x="166" y="46" fill="#e2e8f0" font-size="11" font-family="system-ui" font-weight="600">MGN12 Linear Rail + Leadscrew / Belt</text>
-              <text x="166" y="60" fill="#94a3b8" font-size="10" font-family="monospace">Bolts directly into 3030 Slot-8 T-nuts</text>
-
-              <line x1="236" y1="102" x2="306" y2="82" stroke="#34d399" stroke-width="1"/>
-              <text x="310" y="78" fill="#6ee7b7" font-size="11" font-family="system-ui" font-weight="600">Outreaching Swivel Fairlead Hook</text>
-              <text x="310" y="92" fill="#94a3b8" font-size="10" font-family="monospace">Ø24–30 mm V-groove sheave on sliding truck</text>
-
-              <!-- Outreach Dimension -->
-              <line x1="116" y1="88" x2="230" y2="88" stroke="#38bdf8" stroke-width="1.2" stroke-dasharray="3 2"/>
-              <text x="173" y="84" text-anchor="middle" fill="#38bdf8" font-size="10" font-family="monospace">R_hook</text>
-            </svg>
+    <!-- Single ultra-minimal scrub rail (Route / Remove Procedure view) -->
+    <footer class="scrub-dock" id="procedureDock" hidden>
+      <div class="scrub-top">
+        <span class="scrub-phase" id="procPhaseLabel">02 · Snatch-Gate Clip In</span>
+        <span class="scrub-hint" id="procHint">Space to pause · Drag bar to scrub</span>
+      </div>
+      <div class="scrub-row">
+        <button class="dock-btn play-btn active" id="btnProcPlay" title="Play / Pause procedure">⏸</button>
+        <div class="scrub-track" id="scrubTrack" role="slider" aria-label="Wire routing and removal timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="20" tabindex="0">
+          <div class="scrub-segs">
+            <span class="seg route" style="width:16%">01 Park</span>
+            <span class="seg route" style="width:18%">02 Clip In</span>
+            <span class="seg route" style="width:18%">03 Climb</span>
+            <span class="seg remove" style="width:16%">04 Descend</span>
+            <span class="seg remove" style="width:16%">05 Release</span>
+            <span class="seg remove" style="width:16%">06 Free</span>
           </div>
-
-          <!-- Three Implementation Variants -->
-          <div class="variant-stack">
-            <div class="variant-card featured-variant">
-              <div class="variant-head">
-                <span class="tier-badge tier-3">Recommended · Active Linear Rail (RCDPR)</span>
-                <h3>Motorized MGN12 + Leadscrew / GT2 Belt Carriage</h3>
-              </div>
-              <p>
-                Bolt an <strong>MGN12 linear rail</strong> (or run a 3D-printed 3030 Slot-8 V-wheel carriage) directly along each corner Z-column, driven by a compact NEMA 14 / 28BYJ / NEMA 17 leadscrew (T8) or GT2 belt. A T8 leadscrew is <strong>self-locking</strong> when unpowered — so the outreaching hook holds full cable tension with zero holding current once positioned!
-              </p>
-            </div>
-
-            <div class="variant-card">
-              <div class="variant-head">
-                <span class="tier-badge tier-1">Zero-Motor Rail · Quick-Release Clamp</span>
-                <h3>Manual Linear-Rail Slider with Cam Lock</h3>
-              </div>
-              <p>
-                Use the exact same linear rail or 3030 Slot-8 sliding carriage, but lock the height by hand with a printed quarter-turn cam lever or thumb-screw at any continuous height <code>Z_hook</code> before a job. Zero extra drivers or wiring — just enter the carriage's millimeter scale reading into the kinematics config.
-              </p>
-            </div>
-
-            <div class="variant-card">
-              <div class="variant-head">
-                <span class="tier-badge tier-2">Smart Routing · Coupled Length Compensation</span>
-                <h3>Synchronized Winch + Z-Rail Feed</h3>
-              </div>
-              <p>
-                As the linear-rail carriage glides upward by <code>+Δz</code>, the bottom-corner winch smoothly pays out the exact cable length delta <code>ΔL = Δ‖H_i(z) − B_i‖ + Δ‖P − H_i(z)‖</code> simultaneously. The end-effector stays rock-steady in XYZ while the bottom wire lifts cleanly over obstacles in real time!
-              </p>
-            </div>
-          </div>
+          <div class="scrub-fill" id="scrubFill"></div>
+          <div class="scrub-thumb" id="scrubThumb"></div>
         </div>
       </div>
-    </section>
-
-    <!-- =================================================================== -->
-    <!-- SECTION 4: KINEMATICS, STATICS & HONEST ENGINEERING TRADEOFFS       -->
-    <!-- =================================================================== -->
-    <section id="kinematics" class="content-section">
-      <div class="section-container">
-        <div class="section-head">
-          <span class="section-num">03 · KINEMATICS &amp; ENGINEERING FEASIBILITY</span>
-          <h2>Dynamic Z-Rail Kinematics &amp; Tension Envelope</h2>
-          <p>
-            Because the routing hook rides on a known vertical linear rail <code>H_i(z_i) = (x_i, y_i, z_i)</code>, your existing <code>rig_app/kinematics.js</code> solver extends cleanly to continuous reconfigurable anchor heights — even while the robot is moving!
-          </p>
-        </div>
-
-        <div class="math-grid">
-          <div class="math-card">
-            <h3>1. Dynamic Linear-Rail Inverse Kinematics</h3>
-            <p>
-              With bottom entry sheave <code>B_i</code> at the foot of the column and sliding carriage tip <code>H_i(z_i)</code> moving along Z:
-            </p>
-            <div class="formula-box">
-              <div><span class="f-lbl">Length:</span> <code>L_i(P, z_i) = ‖H_i(z_i) − B_i‖ + ‖P − H_i(z_i)‖</code></div>
-              <div><span class="f-lbl">Coupled L̇:</span> <code>L̇_i = u_i · v_P + (1 − u_i,z) · ż_i</code></div>
-              <div><span class="f-lbl">Unit vec:</span> <code>u_i = (P − H_i) / ‖P − H_i‖</code></div>
-            </div>
-            <p class="math-note">
-              Notice the extra term <code>(1 − u_i,z) · ż_i</code>: when the carriage slides up at speed <code>ż_i</code> while <code>P</code> stays still, the winch simply feeds out <code>(1 − sin θ) · ż_i</code> so cable tension stays constant with zero payload drift!
-            </p>
-          </div>
-
-          <div class="math-card">
-            <h3>2. Two Tension Regimes (Z<sub>hook</sub> vs. Z<sub>ee</sub>)</h3>
-            <p>
-              Drag any corner's <strong>Z-Rail Carriage</strong> in the 3D simulator above or switch to <strong>Auto Z-Track</strong> to watch both regimes:
-            </p>
-            <ul class="regime-list">
-              <li>
-                <strong class="ok">Regime A · Sweet Spot (H<sub>obs</sub> &lt; Z<sub>hook</sub> &lt; Z<sub>ee</sub>):</strong>
-                The linear rail climbs just high enough to clear the obstacle while staying below the end-effector. That cable still pulls downward — preserving full 8-cable over-constrained stiffness!
-              </li>
-              <li>
-                <strong class="warn">Regime B · High-Clearance Hybrid (Z<sub>hook</sub> ≥ Z<sub>ee</sub>):</strong>
-                For tall blockages exceeding <code>Z_ee</code>, the carriage climbs above the payload. That cable pulls horizontally + slightly upward, while gravity and the remaining 3 lower cables hold downward pre-tension.
-              </li>
-            </ul>
-          </div>
-
-          <div class="math-card">
-            <h3>3. Mechanical Best Practices on 3030 Rails</h3>
-            <ul class="regime-list">
-              <li>
-                <strong>Self-Locking T8 Leadscrew:</strong> A small 2 mm-lead trapezoidal screw holds high cable tension passively with zero motor heat when stationary, unlike a timing belt that requires continuous holding torque.
-              </li>
-              <li>
-                <strong>Swivel V-Groove Pulley Tip:</strong> Mount a <code>Ø24–30 mm</code> shrouded V-groove swivel wheel (same principle as <code>cad/corner_pulley.py</code>) at the cantilever tip so the wire rolls smoothly as the carriage slides and payload moves.
-              </li>
-              <li>
-                <strong>Cantilever Moment Resistance:</strong> Because an outreaching arm (<code>R_hook = 50–120 mm</code>) applies a pitching moment to the linear rail truck, use a long <strong>MGN12H</strong> block (or dual spaced trucks) bolted securely to the 3030 column.
-              </li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- =================================================================== -->
-    <!-- SECTION 5: CURRENT CDPR DESIGN GROUNDING                            -->
-    <!-- =================================================================== -->
-    <section id="current-design" class="content-section alt-bg">
-      <div class="section-container">
-        <div class="section-head">
-          <span class="section-num">04 · GROUNDED IN THIS REPOSITORY</span>
-          <h2>Mapped Directly to Your Current 3030 CDPR Hardware</h2>
-          <p>
-            Every frame extrusion, motor mount, pulley wheel, and corner label in the 3D simulator reflects the real prototype hardware in <code>cdpr-robot</code>.
-          </p>
-        </div>
-
-        <div class="spec-table-wrap">
-          <table class="spec-table">
-            <thead>
-              <tr>
-                <th>Subsystem</th>
-                <th>Current Prototype Implementation</th>
-                <th>Corner Z-Axis Linear-Rail Extension</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong>Frame &amp; Z-Columns</strong></td>
-                <td>30×30 B-type Slot-8 aluminum extrusions (<code>8.0 mm</code> slot, <code>16.5 mm</code> cavity, <code>28 mm</code> cast gussets), baseline <code>500 × 500 × 450 mm</code>.</td>
-                <td>Each corner 3030 Z-column carries an inward-facing MGN12 linear rail (or Slot-8 slider) supporting continuous carriage travel from <code>Z = 35 mm</code> to <code>H − 40 mm</code>.</td>
-              </tr>
-              <tr>
-                <td><strong>Actuators &amp; Spools</strong></td>
-                <td>8× Shenli SL42S247A NEMA 17 steppers (<code>0.49 N·m</code>, boltless twin-key rail cradles) with <code>Ø20 mm</code> drums (<code>62.8 mm/rev</code>).</td>
-                <td>Winch motors stay fixed at the bottom corners; optional compact leadscrew steppers (or manual lockable sliders) position the 4 Z-rail carriages.</td>
-              </tr>
-              <tr>
-                <td><strong>Cable Guidance</strong></td>
-                <td>4× top boltless swivel pulleys (<code>Ø30 mm</code> 90° V-groove) + twist-fit 3030 wire-guide clips (<code>cad/wire_guide_clip.py</code>).</td>
-                <td>Sliding outreaching hook arm on each Z-rail carriage terminates in a shrouded swivel V-groove sheave aligned with the vertical column feed.</td>
-              </tr>
-              <tr>
-                <td><strong>End-Effector</strong></td>
-                <td>Horizontal OnePlus 8 cradle (<code>160.2 × 72.9 mm</code>, 4× <code>Ø4.5 mm</code> corner eyelets) / suspended manipulator payload.</td>
-                <td>4 upper + 4 lower attachment lugs; dynamic Z-rail tracking clears floor blockages automatically while reaching far quadrants.</td>
-              </tr>
-              <tr>
-                <td><strong>Electronics &amp; Control</strong></td>
-                <td>Seeed XIAO RP2040 (<code>OUTPUT_12MA</code>, <code>≥ 10 µs</code> STEP) + TMC2208 / <code>A4982SLPT</code> FR-2 PCBs + <code>rig_app/kinematics.js</code>.</td>
-                <td>Drop-in software extension: add per-corner <code>railZMm</code> &amp; <code>hookOutreachMm</code> state + coupled velocity term <code>(1 − u_z)·ż</code>.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer class="site-footer">
-    <div class="footer-inner">
-      <span>CDPR 3030 Prototype · Z-Column Linear-Rail Hook Routing Explorer</span>
-      <span>Built directly from <code>cad/params.py</code>, <code>cad/corner_pulley.py</code>, <code>cad/wire_guide_clip.py</code> &amp; <code>rig_app/kinematics.js</code></span>
-    </div>
-  </footer>
+    </footer>
+  </div>
 
   <script src="app.js"></script>
 </body>

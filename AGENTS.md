@@ -24,3 +24,10 @@
 - **Stable `cad` Daemon & Interactive Viewers Over SSH:** Start the `cad` engine with `CAD_UPDATE_CHECK=0 cad server start` so background auto-updates do not restart the daemon mid-session. Both `cad viewer` (`127.0.0.1:<port>`) and `pcb_viewer` (`node pcb_viewer/server.js`, `127.0.0.1:8767`) bind to localhost—instruct the user to inspect them via SSH port forwarding (`ssh -L ...`) and always deliver rendered PNG previews plus manufacturing files (`.svg`/`.step`/`.stl`/`.3mf`).
 - **Use `x86_64` (`amd64`) Linux Only for Full `cad` Backends:** Keep cloud CAD/PCB boxes on `x86_64` (`cad[netgen]` and `cad[blender]` lack Linux ARM64 wheels).
 
+## Web & UI Design Style (Minimalistic First)
+
+- **Minimal UI, Fewer Buttons, Less Text:** For every website, interactive visualization, dashboard, or UI design you create or update, default to a **clean, minimalistic, full-bleed visual interface** rather than cluttered control panels or walls of prose.
+  - **Direct Manipulation Over Button Clutter:** Prefer letting the user drag, hover, click, or scrub directly on the canvas/scene rather than adding rows of mode buttons, camera presets, checkboxes, and slider stacks. Keep visible controls to the bare essentials (at most a compact floating pill, single scrub bar, or collapsible drawer for secondary settings).
+  - **Visuals First, Minimal Copy:** Let graphics, motion, color cues, and clean inline callouts explain the concept—avoid multi-paragraph prose, repetitive legends, sticky navbars, and long below-the-fold text sections unless the user explicitly asks for written documentation.
+  - **Generous Breathing Room:** Use subtle floating glass/transparent overlays that stay out of the canvas's way, concise 1–4 word labels, and hide advanced telemetry/controls behind a single toggle or hover inspector.
+
