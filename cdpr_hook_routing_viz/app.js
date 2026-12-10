@@ -1,10 +1,12 @@
 'use strict';
 
 /**
- * Minimalistic Full-Bleed Interactive Visualizer for the 30x30 CDPR
- * with Corner Z-Axis Linear-Rail Outreaching Hooks + Animated Route/Remove Procedure.
+ * Minimalistic Visual-First 3D Explorer for the 30x30 8-Cable CDPR
+ * with Static Passive Corner J-Hooks (Zero Additional Motors).
  *
- * Coordinate convention (mm): X right (+X), Y front (+Y), Z up (+Z). Floor Z = 0.
+ * View 1 ("3D System"): Interactive 3D CDPR + clickable static corner J-hooks + workspace map.
+ * View 2 ("Hook / Unhook"): Live 3D 0-motor choreography where the remaining 7 motors fly the
+ *   payload around corner C3 to hook & unhook wire C3 over a passive J-hook horn + 3x close-up loupe.
  */
 (() => {
   const sceneCanvas = document.getElementById('sceneCanvas');
@@ -12,10 +14,9 @@
   const sliceCanvas = document.getElementById('sliceCanvas');
   const vCtx = sliceCanvas.getContext('2d');
 
-  // HUD elements
+  // Minimal HUD elements
   const statusDot = document.getElementById('statusDot');
   const statusLine = document.getElementById('statusLine');
-  const gestureLine = document.getElementById('gestureLine');
   const sliceHud = document.getElementById('sliceHud');
   const sliceTag = document.getElementById('sliceTag');
   const sliceRegime = document.getElementById('sliceRegime');
@@ -36,11 +37,11 @@
   const scrubTrack = document.getElementById('scrubTrack');
   const scrubFill = document.getElementById('scrubFill');
   const scrubThumb = document.getElementById('scrubThumb');
-  const procPhaseLabel = document.getElementById('procPhaseLabel');
 
   const sliderW = document.getElementById('sliderW');
   const sliderD = document.getElementById('sliderD');
   const sliderH = document.getElementById('sliderH');
+  const sliderHookZ = document.getElementById('sliderHookZ');
   const sliderHookOut = document.getElementById('sliderHookOut');
   const sliderObsH = document.getElementById('sliderObsH');
   const sliderEeZ = document.getElementById('sliderEeZ');
@@ -48,6 +49,7 @@
   const valW = document.getElementById('valW');
   const valD = document.getElementById('valD');
   const valH = document.getElementById('valH');
+  const valHookZ = document.getElementById('valHookZ');
   const valHookOut = document.getElementById('valHookOut');
   const valObsH = document.getElementById('valObsH');
   const valEeZ = document.getElementById('valEeZ');
@@ -60,27 +62,28 @@
   ];
 
   const Z_PARK = 35;
-  const SAFETY_MARGIN = 32;
   const INV_SQRT2 = Math.SQRT1_2;
 
-  let cam = { yaw: -0.62, pitch: 0.42, zoom: 0.94 };
-  let targetCam = { ...cam };
+  const CAM_SYSTEM = { yaw: -0.62, pitch: 0.42, zoom: 0.94 };
+  const CAM_PROC = { yaw: -0.82, pitch: 0.34, zoom: 1.06 };
+  let cam = { ...CAM_SYSTEM };
+  let targetCam = { ...CAM_SYSTEM };
 
   const state = {
     view: 'system', // 'system' | 'procedure'
     preset: 'wide', // 'wide' | 'cube'
     frame: { w: 1600, d: 1200, h: 450 },
-    mode: 'manual', // 'parked' | 'manual' | 'auto'
-    selectedCorner: 2,
-    hookOutreach: 75,
-    railZ: [Z_PARK, Z_PARK, 235, Z_PARK],
-    targetRailZ: [Z_PARK, Z_PARK, 235, Z_PARK],
+    mode: 'hooked', // 'direct' | 'hooked' | 'auto'
+    selectedCorner: 2, // C3
+    hookZ: 235,        // Static passive hook mounting height (mm)
+    hookOutreach: 90,  // Static cantilever outreach (mm)
+    hooked: [false, false, true, false], // Per-corner wire engagement on static hook
     ee: { x: 430, y: 290, z: 255 },
     obs: { x: -240, y: -155, w: 230, d: 230, h: 185 },
     sweeping: false,
     sweepPhase: 0,
-    // Procedure timeline state [0..1]
-    procT: 0.22,
+    // Procedure choreography timeline [0..1]
+    procT: 0.24,
     procPlaying: true,
     procScrubbing: false,
   };
@@ -88,7 +91,7 @@
   let lastProj = null;
   let hitPayload = { x: 0, y: 0, r: 32 };
   let hitObstacle = { x: 0, y: 0, r: 36 };
-  let hitCarriages = [];
+  let hitHooks = [];
   let hoveredTarget = null;
   let drag = null;
 
@@ -100,17 +103,17 @@
     return Math.max(lo, Math.min(hi, v));
   }
 
-  function smoothstep(a, b, x) {
-    const t = clamp((x - a) / (b - a), 0, 1);
-    return t * t * (3 - 2 * t);
-  }
-
   function lerp(a, b, t) {
     return a + (b - a) * t;
   }
 
-  function maxRailZ() {
-    return Math.max(Z_PARK + 40, state.frame.h - 40);
+  function lerp3(a, b, t) {
+    return { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) };
+  }
+
+  function smoothstep(a, b, x) {
+    const t = clamp((x - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
   }
 
   function cornerCol(i) {
@@ -123,31 +126,33 @@
     return { dx: -c.sx * INV_SQRT2, dy: -c.sy * INV_SQRT2 };
   }
 
-  function getCornerGeom(i, zOverride = null) {
+  function getCornerGeom(i) {
     const col = cornerCol(i);
     const dir = cornerDir(i);
-    const rz = clamp(zOverride !== null ? zOverride : state.railZ[i], Z_PARK, maxRailZ());
-    const isElevated = rz > Z_PARK + 3;
-    const effOut = isElevated ? state.hookOutreach : Math.min(state.hookOutreach, 30);
+    const hz = clamp(state.hookZ, 90, state.frame.h - 55);
+    const out = state.hookOutreach;
+    // Lateral perpendicular unit vector for rendering the curved J-hook horn
+    const lat = { x: -dir.dy, y: dir.dx };
 
     return {
       col,
       dir,
-      rz,
-      isElevated,
+      lat,
+      hz,
       topPulley: { x: col.x + dir.dx * 36, y: col.y + dir.dy * 36, z: state.frame.h - 22 },
       bottomEntry: { x: col.x + dir.dx * 26, y: col.y + dir.dy * 26, z: Z_PARK },
-      carriageBase: { x: col.x + dir.dx * 26, y: col.y + dir.dy * 26, z: rz },
-      hookTip: { x: col.x + dir.dx * (26 + effOut), y: col.y + dir.dy * (26 + effOut), z: rz },
-      parkedAnchor: {
-        x: col.x + dir.dx * (26 + Math.min(state.hookOutreach, 30)),
-        y: col.y + dir.dy * (26 + Math.min(state.hookOutreach, 30)),
-        z: Z_PARK,
+      mountBase: { x: col.x + dir.dx * 18, y: col.y + dir.dy * 18, z: hz },
+      hookSeat: { x: col.x + dir.dx * (18 + out), y: col.y + dir.dy * (18 + out), z: hz },
+      // Flared side-opening J-hook horn tip (curves slightly upward & laterally to entry side)
+      hookHorn: {
+        x: col.x + dir.dx * (18 + out + 16) + lat.x * 16,
+        y: col.y + dir.dy * (18 + out + 16) + lat.y * 16,
+        z: hz + 26,
       },
     };
   }
 
-  function getAttachments(eePos = state.ee) {
+  function getAttachments(eePos) {
     const hx = 62;
     const hy = 42;
     const topZ = eePos.z + 10;
@@ -212,33 +217,20 @@
     };
   }
 
-  function computeOptimalRailZ(i, eePos = state.ee) {
-    const g = getCornerGeom(i, state.frame.h * 0.5);
+  function shouldAutoHook(i, eePos) {
+    const g = getCornerGeom(i);
     const att = getAttachments(eePos)[i].bot;
-    const hookXY = { x: g.hookTip.x, y: g.hookTip.y, z: Z_PARK };
-    const rParked = analyzeSegment(g.parkedAnchor, att, state.obs);
-    const rHook = analyzeSegment(hookXY, att, state.obs);
-
-    if (!rParked.crossesXY && !rHook.crossesXY) return Z_PARK;
-    const res = rHook.crossesXY ? rHook : rParked;
-    if (res.clearanceMm >= SAFETY_MARGIN && !rParked.hit && rParked.clearanceMm >= SAFETY_MARGIN) {
-      return Z_PARK;
-    }
-
-    const targetTop = state.obs.h + SAFETY_MARGIN;
-    let zReq = Z_PARK;
-    for (const t of [res.txyMin, res.txyMax]) {
-      const needed = (targetTop - t * att.z) / Math.max(0.06, 1 - t);
-      if (needed > zReq) zReq = needed;
-    }
-    return clamp(Math.round(zReq), Z_PARK, maxRailZ());
+    const directRes = analyzeSegment(g.bottomEntry, att, state.obs);
+    if (!directRes.hit && directRes.clearanceMm > 18) return false;
+    const hookRes = analyzeSegment(g.hookSeat, att, state.obs);
+    return !hookRes.hit || hookRes.clearanceMm > directRes.clearanceMm;
   }
 
   function computeWorkspaceGrid() {
     const key = [
       state.frame.w, state.frame.d, state.frame.h, state.mode,
-      Math.round(state.hookOutreach),
-      ...state.railZ.map((z) => Math.round(z / 4)),
+      Math.round(state.hookZ), Math.round(state.hookOutreach),
+      ...state.hooked.map((b) => (b ? 1 : 0)),
       Math.round(state.obs.x / 5), Math.round(state.obs.y / 5),
       Math.round(state.obs.w), Math.round(state.obs.d), Math.round(state.obs.h),
       Math.round(state.ee.z / 4),
@@ -256,12 +248,10 @@
     const dx = (x1 - x0) / nx;
     const dy = (y1 - y0) / ny;
 
-    const parkedAnchors = CORNERS.map((_, i) => getCornerGeom(i, Z_PARK).parkedAnchor);
-    const activeAnchors = CORNERS.map((_, i) => getCornerGeom(i).hookTip);
-
+    const geoms = CORNERS.map((_, i) => getCornerGeom(i));
     const cells = [];
     let valid = 0;
-    let parkedFree = 0;
+    let directFree = 0;
     let activeFree = 0;
     let unlocked = 0;
 
@@ -278,22 +268,23 @@
 
         const testPos = { x: cx, y: cy, z: state.ee.z };
         const atts = getAttachments(testPos);
-        let clearP = true;
+        let clearD = true;
         let clearA = true;
 
         for (let i = 0; i < 4; i++) {
-          if (analyzeSegment(parkedAnchors[i], atts[i].bot, state.obs).hit) clearP = false;
-          const anchor = state.mode === 'auto'
-            ? getCornerGeom(i, computeOptimalRailZ(i, testPos)).hookTip
-            : activeAnchors[i];
+          if (analyzeSegment(geoms[i].bottomEntry, atts[i].bot, state.obs).hit) clearD = false;
+          const useHook = state.mode === 'auto'
+            ? shouldAutoHook(i, testPos)
+            : state.mode === 'hooked' && state.hooked[i];
+          const anchor = useHook ? geoms[i].hookSeat : geoms[i].bottomEntry;
           if (analyzeSegment(anchor, atts[i].bot, state.obs).hit) clearA = false;
         }
 
-        if (clearP) parkedFree++;
+        if (clearD) directFree++;
         if (clearA) activeFree++;
-        if (!clearP && clearA) unlocked++;
+        if (!clearD && clearA) unlocked++;
 
-        if (!clearP && clearA) {
+        if (!clearD && clearA) {
           cells.push({ x0: x0 + ix * dx, x1: x0 + (ix + 1) * dx, y0: y0 + iy * dy, y1: y0 + (iy + 1) * dy, status: 'unlocked' });
         } else if (!clearA) {
           cells.push({ x0: x0 + ix * dx, x1: x0 + (ix + 1) * dx, y0: y0 + iy * dy, y1: y0 + (iy + 1) * dy, status: 'blocked' });
@@ -305,14 +296,87 @@
     wsStats = {
       unlockedPct: Math.round((unlocked / d) * 100),
       activeFreePct: Math.round((activeFree / d) * 100),
-      parkedFreePct: Math.round((parkedFree / d) * 100),
+      parkedFreePct: Math.round((directFree / d) * 100),
     };
     wsGrid = cells;
     return cells;
   }
 
   // =========================================================================
-  // VIEW 1: FULL-BLEED 3D SYSTEM
+  // 0-MOTOR PASSIVE J-HOOK CHOREOGRAPHY (3D PAYLOAD TRAJECTORY AROUND C3)
+  // =========================================================================
+  function getChoreographyState(t) {
+    // Key 3D waypoints around corner C3 (-W/2, -D/2) using ONLY the remaining 7 motors:
+    const c3 = cornerCol(2);
+    const hMax = Math.max(state.hookZ + 115, state.frame.h - 52);
+
+    // W0: Direct lower working start (near center-left, clear of obstacle)
+    const W0 = { x: -160, y: 120, z: 215 };
+    // W1: High & close to C3 on OPEN-THROAT side (-Y/+X side of diagonal) -> wire steep above horn
+    const W1 = { x: c3.x + 220, y: c3.y + 85, z: hMax };
+    // W2: Swept laterally across diagonal over the J-hook horn (+Y side) -> wire drops into throat
+    const W2 = { x: c3.x + 110, y: c3.y + 245, z: hMax - 12 };
+    // W3: Working far across workspace behind blockage -> wire pulled taut into V-groove seat
+    const W3 = { x: 430, y: 290, z: 245 };
+    // W4: Return close to C3 & lift high on seated side -> wire lifts off V-groove toward open throat
+    const W4 = { x: c3.x + 115, y: c3.y + 240, z: hMax };
+    // W5: Reverse lateral sweep back to open-throat side -> wire exits cleanly over horn
+    const W5 = { x: c3.x + 235, y: c3.y + 80, z: hMax };
+
+    let pos;
+    let phaseIdx = 0;
+    if (t < 0.16) {
+      phaseIdx = 0;
+      pos = lerp3(W0, W1, smoothstep(0.0, 0.16, t));
+    } else if (t < 0.32) {
+      phaseIdx = 1;
+      // Slight upward arc as payload sweeps laterally over the horn
+      const u = smoothstep(0.16, 0.32, t);
+      pos = lerp3(W1, W2, u);
+      pos.z += Math.sin(u * Math.PI) * 18;
+    } else if (t < 0.52) {
+      phaseIdx = 2;
+      pos = lerp3(W2, W3, smoothstep(0.32, 0.48, t));
+    } else if (t < 0.68) {
+      phaseIdx = 3;
+      pos = lerp3(W3, W4, smoothstep(0.52, 0.68, t));
+    } else if (t < 0.84) {
+      phaseIdx = 4;
+      const u = smoothstep(0.68, 0.84, t);
+      pos = lerp3(W4, W5, u);
+      pos.z += Math.sin(u * Math.PI) * 18;
+    } else {
+      phaseIdx = 5;
+      pos = lerp3(W5, W0, smoothstep(0.84, 1.0, t));
+    }
+
+    // Wire capture state on static J-hook C3:
+    // Engages smoothly at midpoint of sweep-in (t ~ 0.24..0.33), stays hooked through work & lift,
+    // releases cleanly during sweep-out (t ~ 0.74..0.83).
+    const engage = smoothstep(0.24, 0.33, t);
+    const release = smoothstep(0.73, 0.82, t);
+    const hookedBlend = engage * (1 - release);
+
+    const LABELS = [
+      { txt: '01 · 7 motors approach high', dot: 'cyan', badge: 'APPROACH' },
+      { txt: '02 · Sweep over J-horn', dot: 'clear', badge: 'HOOKING IN' },
+      { txt: '03 · Seated · Clears blockage', dot: 'clear', badge: 'SEATED' },
+      { txt: '04 · Lift off V-groove', dot: 'hybrid', badge: 'LIFTING' },
+      { txt: '05 · Sweep out open throat', dot: 'hybrid', badge: 'UNHOOKING' },
+      { txt: '06 · Direct bottom path', dot: 'cyan', badge: 'DIRECT' },
+    ];
+
+    return {
+      pos,
+      hookedBlend,
+      phaseIdx,
+      meta: LABELS[phaseIdx],
+      waypoints: [W0, W1, W2, W3, W4, W5],
+    };
+  }
+
+  // =========================================================================
+  // 3D CAMERA & RENDERING PRIMITIVES
   // =========================================================================
   function buildBasis(center, span) {
     const cy = Math.cos(cam.yaw);
@@ -422,14 +486,279 @@
       });
   }
 
-  function render3D(dpr, w, h) {
+  // Draw the static passive J-Hook (boltless 3030 clamp + cantilever truss + curved J-horn + V-groove pulley)
+  function drawStaticJHook3D(g, col, basis, w, h, fov, dpr, isSelected, isHover) {
+    const trussBot = { x: g.mountBase.x, y: g.mountBase.y, z: g.mountBase.z - 34 };
+    // 3030 T-slot static clamp block (zero linear rail, zero motor)
+    line3D(g.mountBase, trussBot, basis, w, h, fov, '#cbd5e1', 5.2 * dpr);
+    // Cantilever arm & 45-deg gusset rib
+    line3D(g.mountBase, g.hookSeat, basis, w, h, fov, col, 3.8 * dpr);
+    line3D(trussBot, g.hookSeat, basis, w, h, fov, col, 2.0 * dpr);
+    // Flared side-opening J-hook horn curving up from the V-groove pulley seat
+    const hornMid = {
+      x: (g.hookSeat.x + g.hookHorn.x) * 0.5 + g.dir.dx * 10,
+      y: (g.hookSeat.y + g.hookHorn.y) * 0.5 + g.dir.dy * 10,
+      z: g.hookSeat.z + 6,
+    };
+    line3D(g.hookSeat, hornMid, basis, w, h, fov, col, 2.8 * dpr);
+    line3D(hornMid, g.hookHorn, basis, w, h, fov, '#fde68a', 2.6 * dpr);
+
+    const pSeat = project(g.hookSeat, basis, w, h, fov);
+    const pBase = project(g.mountBase, basis, w, h, fov);
+
+    sCtx.save();
+    if (isSelected || isHover) {
+      sCtx.strokeStyle = isHover ? '#ffffff' : 'rgba(56, 189, 248, 0.7)';
+      sCtx.lineWidth = (isHover ? 2.2 : 1.4) * dpr;
+      sCtx.beginPath();
+      sCtx.arc(pSeat.x, pSeat.y, 12.5 * dpr, 0, Math.PI * 2);
+      sCtx.stroke();
+    }
+    // Passive V-groove pulley wheel
+    sCtx.fillStyle = '#070c16';
+    sCtx.strokeStyle = col;
+    sCtx.lineWidth = 2.2 * dpr;
+    sCtx.beginPath();
+    sCtx.arc(pSeat.x, pSeat.y, 6 * dpr, 0, Math.PI * 2);
+    sCtx.fill();
+    sCtx.stroke();
+    sCtx.fillStyle = '#38bdf8';
+    sCtx.beginPath();
+    sCtx.arc(pSeat.x, pSeat.y, 2 * dpr, 0, Math.PI * 2);
+    sCtx.fill();
+    sCtx.restore();
+
+    return { pSeat, pBase };
+  }
+
+  // =========================================================================
+  // 3x MAGNIFIED PASSIVE J-HOOK CLOSE-UP LOUPE (ZERO MOVING PARTS!)
+  // =========================================================================
+  function renderJHookLoupe(dpr, w, h, choreo, pSeatC3) {
+    if (w < 680 * dpr) return;
+    const loupeR = Math.min(w * 0.145, h * 0.225);
+    const lx = w - loupeR - 30 * dpr;
+    const ly = loupeR + 48 * dpr;
+
+    // Subtle leader lines from 3D C3 J-hook -> 3x close-up loupe
+    sCtx.save();
+    sCtx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
+    sCtx.lineWidth = 1.1 * dpr;
+    sCtx.setLineDash([4 * dpr, 4 * dpr]);
+    sCtx.beginPath();
+    sCtx.moveTo(pSeatC3.x, pSeatC3.y);
+    sCtx.lineTo(lx - loupeR * 0.72, ly + loupeR * 0.62);
+    sCtx.stroke();
+    sCtx.restore();
+
+    const t = state.procT;
+    const S = loupeR / 108;
+    const isSeated = choreo.hookedBlend > 0.5;
+
+    // Loupe circle backdrop
+    sCtx.save();
+    sCtx.beginPath();
+    sCtx.arc(lx, ly, loupeR, 0, Math.PI * 2);
+    sCtx.fillStyle = 'rgba(6, 11, 20, 0.92)';
+    sCtx.fill();
+    sCtx.strokeStyle = isSeated ? 'rgba(52, 211, 153, 0.62)' : 'rgba(56, 189, 248, 0.45)';
+    sCtx.lineWidth = 2 * dpr;
+    sCtx.stroke();
+    sCtx.clip();
+
+    // Subtle grid inside loupe
+    sCtx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+    sCtx.lineWidth = 1 * dpr;
+    sCtx.beginPath();
+    sCtx.moveTo(lx - loupeR, ly); sCtx.lineTo(lx + loupeR, ly);
+    sCtx.moveTo(lx, ly - loupeR); sCtx.lineTo(lx, ly + loupeR);
+    sCtx.stroke();
+
+    // Cantilever support arm from right-back 3030 Z-column
+    sCtx.fillStyle = '#0f1f30';
+    sCtx.strokeStyle = '#64748b';
+    sCtx.lineWidth = 2 * S;
+    sCtx.beginPath();
+    sCtx.moveTo(lx + 115 * S, ly - 18 * S);
+    sCtx.lineTo(lx + 24 * S, ly - 18 * S);
+    sCtx.lineTo(lx + 24 * S, ly + 22 * S);
+    sCtx.lineTo(lx + 115 * S, ly + 42 * S);
+    sCtx.closePath();
+    sCtx.fill();
+    sCtx.stroke();
+
+    // Passive V-Groove Pulley Wheel (rotates when wire feeds under tension)
+    const wheelSpin = smoothstep(0.32, 0.52, t) * 4.5 - smoothstep(0.52, 0.68, t) * 4.5;
+    sCtx.save();
+    sCtx.translate(lx, ly + 10 * S);
+    sCtx.fillStyle = '#0b1322';
+    sCtx.strokeStyle = '#38bdf8';
+    sCtx.lineWidth = 3 * S;
+    sCtx.beginPath();
+    sCtx.arc(0, 0, 27 * S, 0, Math.PI * 2);
+    sCtx.fill();
+    sCtx.stroke();
+    // Inner V-groove track
+    sCtx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    sCtx.lineWidth = 2 * S;
+    sCtx.beginPath();
+    sCtx.arc(0, 0, 18 * S, 0, Math.PI * 2);
+    sCtx.stroke();
+    sCtx.rotate(wheelSpin);
+    sCtx.strokeStyle = '#64748b';
+    sCtx.lineWidth = 2.2 * S;
+    for (let a = 0; a < 3; a++) {
+      const ang = (a * Math.PI) / 3;
+      sCtx.beginPath();
+      sCtx.moveTo(Math.cos(ang) * -15 * S, Math.sin(ang) * -15 * S);
+      sCtx.lineTo(Math.cos(ang) * 15 * S, Math.sin(ang) * 15 * S);
+      sCtx.stroke();
+    }
+    sCtx.fillStyle = '#e2e8f0';
+    sCtx.beginPath();
+    sCtx.arc(0, 0, 5 * S, 0, Math.PI * 2);
+    sCtx.fill();
+    sCtx.restore();
+
+    // 100% STATIC PASSIVE J-HOOK / SHEPHERD'S-CROOK HORN (Solid printed body, zero moving parts!)
+    // Wraps cleanly around right & bottom of pulley, curls up on the left into a flared retention horn,
+    // leaving a narrow top-left entry slot that faces away from the working pull!
+    sCtx.save();
+    sCtx.strokeStyle = '#e2e8f0';
+    sCtx.lineWidth = 9 * S;
+    sCtx.lineCap = 'round';
+    sCtx.lineJoin = 'round';
+    sCtx.beginPath();
+    // Spine on right -> under pulley saddle -> up left side -> curved J-horn lip
+    sCtx.moveTo(lx + 40 * S, ly - 30 * S);
+    sCtx.lineTo(lx + 40 * S, ly + 18 * S);
+    sCtx.arc(lx, ly + 10 * S, 40 * S, 0.18, Math.PI * 1.06, false);
+    // Curved upper entry horn tip flaring outward to catch sweeping wire
+    sCtx.quadraticCurveTo(lx - 44 * S, ly - 32 * S, lx - 22 * S, ly - 38 * S);
+    sCtx.stroke();
+
+    // Highlighted amber horn guide tip
+    sCtx.strokeStyle = '#fbbf24';
+    sCtx.lineWidth = 4.5 * S;
+    sCtx.beginPath();
+    sCtx.moveTo(lx - 39 * S, ly - 8 * S);
+    sCtx.quadraticCurveTo(lx - 44 * S, ly - 32 * S, lx - 22 * S, ly - 38 * S);
+    sCtx.stroke();
+    sCtx.restore();
+
+    // Wire cross-section path gliding over the horn and into/out of the V-groove!
+    // Define exact 2D arc points inside the loupe:
+    // P_out (entry side, outside horn) -> P_over (above horn) -> P_throat (top slot) -> P_seat (V-groove roller)
+    const P_out = { x: lx - 66 * S, y: ly - 16 * S };
+    const P_over = { x: lx - 36 * S, y: ly - 60 * S };
+    const P_throat = { x: lx + 4 * S, y: ly - 44 * S };
+    const P_seat = { x: lx, y: ly - 8 * S };
+
+    // Draw subtle dotted sweep guide arc inside loupe
+    sCtx.save();
+    sCtx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    sCtx.lineWidth = 1.4 * S;
+    sCtx.setLineDash([3 * S, 3 * S]);
+    sCtx.beginPath();
+    sCtx.moveTo(P_out.x, P_out.y);
+    sCtx.quadraticCurveTo(P_over.x, P_over.y, P_throat.x, P_throat.y);
+    sCtx.lineTo(P_seat.x, P_seat.y);
+    sCtx.stroke();
+    sCtx.restore();
+
+    let wx, wy;
+    if (t < 0.16) {
+      // Approaching high on entry side
+      const u = smoothstep(0.0, 0.16, t);
+      wx = lerp(lx - 78 * S, P_out.x, u);
+      wy = lerp(ly + 42 * S, P_out.y, u);
+    } else if (t < 0.26) {
+      // Sweeping up and over the curved J-horn lip
+      const u = smoothstep(0.16, 0.26, t);
+      const qx = lerp(P_out.x, P_over.x, u);
+      const qy = lerp(P_out.y, P_over.y, u);
+      const rx = lerp(P_over.x, P_throat.x, u);
+      const ry = lerp(P_over.y, P_throat.y, u);
+      wx = lerp(qx, rx, u);
+      wy = lerp(qy, ry, u);
+    } else if (t < 0.36) {
+      // Dropping into V-groove seat
+      const u = smoothstep(0.26, 0.36, t);
+      wx = lerp(P_throat.x, P_seat.x, u);
+      wy = lerp(P_throat.y, P_seat.y, u);
+    } else if (t < 0.56) {
+      // Locked tightly in V-groove seat during far work
+      wx = P_seat.x;
+      wy = P_seat.y;
+    } else if (t < 0.68) {
+      // Lifting up out of V-groove seat toward open throat
+      const u = smoothstep(0.56, 0.68, t);
+      wx = lerp(P_seat.x, P_throat.x, u);
+      wy = lerp(P_seat.y, P_throat.y, u);
+    } else if (t < 0.84) {
+      // Reverse sweep out over the J-horn lip
+      const u = smoothstep(0.68, 0.84, t);
+      const qx = lerp(P_throat.x, P_over.x, u);
+      const qy = lerp(P_throat.y, P_over.y, u);
+      const rx = lerp(P_over.x, P_out.x, u);
+      const ry = lerp(P_over.y, P_out.y, u);
+      wx = lerp(qx, rx, u);
+      wy = lerp(qy, ry, u);
+    } else {
+      // Dropping clear back to direct bottom-corner routing
+      const u = smoothstep(0.84, 1.0, t);
+      wx = lerp(P_out.x, lx - 78 * S, u);
+      wy = lerp(P_out.y, ly + 42 * S, u);
+    }
+
+    // Wire line entering from bottom corner & glowing cross-section bead
+    const wireCol = isSeated ? '#34d399' : '#fbbf24';
+    sCtx.save();
+    sCtx.strokeStyle = wireCol;
+    sCtx.lineWidth = 3.2 * S;
+    sCtx.beginPath();
+    sCtx.moveTo(lx + 10 * S, ly + loupeR);
+    sCtx.lineTo(wx, wy);
+    sCtx.stroke();
+
+    // Glowing wire bead + tension direction arrow when seated
+    sCtx.fillStyle = '#ffffff';
+    sCtx.strokeStyle = wireCol;
+    sCtx.lineWidth = 2.4 * S;
+    sCtx.beginPath();
+    sCtx.arc(wx, wy, 5.2 * S, 0, Math.PI * 2);
+    sCtx.fill();
+    sCtx.stroke();
+    sCtx.restore();
+
+    sCtx.restore(); // End clip
+
+    // Clean unclipped 2-word labels outside the circular loupe
+    sCtx.save();
+    sCtx.font = `700 ${10 * dpr}px "JetBrains Mono", monospace`;
+    sCtx.textAlign = 'center';
+    sCtx.fillStyle = '#94a3b8';
+    sCtx.fillText('3× PASSIVE J-HOOK', lx, ly - loupeR - 11 * dpr);
+    sCtx.fillStyle = isSeated ? '#6ee7b7' : '#fde68a';
+    sCtx.fillText(choreo.meta.badge, lx, ly + loupeR + 18 * dpr);
+    sCtx.restore();
+  }
+
+  // =========================================================================
+  // MAIN 3D SCENE RENDERER (POWERS BOTH "3D SYSTEM" & "HOOK / UNHOOK")
+  // =========================================================================
+  function renderScene3D(dpr, w, h) {
     sCtx.clearRect(0, 0, w, h);
-    const bg = sCtx.createRadialGradient(w * 0.48, h * 0.46, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.65);
-    bg.addColorStop(0, '#101a2e');
+    const bg = sCtx.createRadialGradient(w * 0.46, h * 0.46, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.68);
+    bg.addColorStop(0, '#101b30');
     bg.addColorStop(0.62, '#070c16');
     bg.addColorStop(1, '#04070d');
     sCtx.fillStyle = bg;
     sCtx.fillRect(0, 0, w, h);
+
+    const isProc = state.view === 'procedure';
+    const choreo = isProc ? getChoreographyState(state.procT) : null;
+    const activeEe = isProc ? choreo.pos : state.ee;
 
     const fw = state.frame.w;
     const fd = state.frame.d;
@@ -437,133 +766,152 @@
     const hw = fw / 2;
     const hd = fd / 2;
     const span = Math.max(fw, fd, fh * 1.45);
-    const basis = buildBasis({ x: 0, y: 0, z: fh * 0.34 }, span);
+    const camCenter = isProc ? { x: -130, y: -40, z: fh * 0.42 } : { x: 0, y: 0, z: fh * 0.34 };
+    const basis = buildBasis(camCenter, span);
     const fov = Math.min(w, h) * 1.42;
     lastProj = { basis, w, h, fov, dpr };
 
+    // 1. Floor plate & grid
     poly3D(
       [{ x: -hw, y: -hd, z: 0 }, { x: hw, y: -hd, z: 0 }, { x: hw, y: hd, z: 0 }, { x: -hw, y: hd, z: 0 }],
-      basis, w, h, fov, 'rgba(13, 20, 34, 0.55)', 'rgba(56, 189, 248, 0.14)', 1 * dpr
+      basis, w, h, fov, 'rgba(13, 20, 34, 0.54)', 'rgba(56, 189, 248, 0.14)', 1 * dpr
     );
     const step = fw > 1200 ? 200 : 100;
     for (let gx = -Math.floor(hw / step) * step; gx <= hw; gx += step) {
-      line3D({ x: gx, y: -hd, z: 0 }, { x: gx, y: hd, z: 0 }, basis, w, h, fov, 'rgba(56,189,248,0.065)', 1 * dpr);
+      line3D({ x: gx, y: -hd, z: 0 }, { x: gx, y: hd, z: 0 }, basis, w, h, fov, 'rgba(56,189,248,0.06)', 1 * dpr);
     }
     for (let gy = -Math.floor(hd / step) * step; gy <= hd; gy += step) {
-      line3D({ x: -hw, y: gy, z: 0 }, { x: hw, y: gy, z: 0 }, basis, w, h, fov, 'rgba(56,189,248,0.065)', 1 * dpr);
+      line3D({ x: -hw, y: gy, z: 0 }, { x: hw, y: gy, z: 0 }, basis, w, h, fov, 'rgba(56,189,248,0.06)', 1 * dpr);
     }
 
-    for (const c of computeWorkspaceGrid()) {
-      poly3D(
-        [{ x: c.x0, y: c.y0, z: 1 }, { x: c.x1, y: c.y0, z: 1 }, { x: c.x1, y: c.y1, z: 1 }, { x: c.x0, y: c.y1, z: 1 }],
-        basis, w, h, fov,
-        c.status === 'unlocked' ? 'rgba(16, 185, 129, 0.24)' : 'rgba(239, 68, 68, 0.18)',
-        c.status === 'unlocked' ? 'rgba(52, 211, 153, 0.18)' : 'rgba(239, 68, 68, 0.12)',
-        0.6 * dpr
-      );
+    // 2. Floor workspace recovery heatmap (System view)
+    if (!isProc) {
+      for (const c of computeWorkspaceGrid()) {
+        poly3D(
+          [{ x: c.x0, y: c.y0, z: 1 }, { x: c.x1, y: c.y0, z: 1 }, { x: c.x1, y: c.y1, z: 1 }, { x: c.x0, y: c.y1, z: 1 }],
+          basis, w, h, fov,
+          c.status === 'unlocked' ? 'rgba(16, 185, 129, 0.24)' : 'rgba(239, 68, 68, 0.18)',
+          c.status === 'unlocked' ? 'rgba(52, 211, 153, 0.18)' : 'rgba(239, 68, 68, 0.12)',
+          0.6 * dpr
+        );
+      }
     }
 
+    // 3. 3D Choreography Trajectory Ribbon (Hook / Unhook view)
+    if (isProc) {
+      const sampleRibbon = (t0, t1, color, width) => {
+        sCtx.save();
+        sCtx.strokeStyle = color;
+        sCtx.lineWidth = width * dpr;
+        sCtx.beginPath();
+        for (let k = 0; k <= 36; k++) {
+          const tt = lerp(t0, t1, k / 36);
+          const p = project(getChoreographyState(tt).pos, basis, w, h, fov);
+          if (k === 0) sCtx.moveTo(p.x, p.y);
+          else sCtx.lineTo(p.x, p.y);
+        }
+        sCtx.stroke();
+        sCtx.restore();
+      };
+      // Hook-in ribbon (emerald) vs Unhook-out ribbon (amber)
+      sampleRibbon(0.0, 0.50, state.procT < 0.52 ? 'rgba(52, 211, 153, 0.65)' : 'rgba(52, 211, 153, 0.18)', 2.4);
+      sampleRibbon(0.52, 1.0, state.procT >= 0.52 ? 'rgba(245, 158, 11, 0.65)' : 'rgba(245, 158, 11, 0.18)', 2.4);
+    }
+
+    // 4. 3030 aluminum frame
     const topC = CORNERS.map((_, i) => ({ ...cornerCol(i), z: fh }));
     const botC = CORNERS.map((_, i) => ({ ...cornerCol(i), z: 0 }));
     for (const [a, b] of [[0, 1], [1, 3], [3, 2], [2, 0]]) {
-      line3D(botC[a], botC[b], basis, w, h, fov, 'rgba(100,116,139,0.52)', 3.4 * dpr);
-      line3D(topC[a], topC[b], basis, w, h, fov, 'rgba(148,163,184,0.6)', 4 * dpr);
+      line3D(botC[a], botC[b], basis, w, h, fov, 'rgba(100,116,139,0.5)', 3.2 * dpr);
+      line3D(topC[a], topC[b], basis, w, h, fov, 'rgba(148,163,184,0.58)', 3.8 * dpr);
     }
 
-    const atts = getAttachments(state.ee);
+    // Analyze all 4 bottom cables
+    const atts = getAttachments(activeEe);
     const analyses = CORNERS.map((_, i) => {
       const g = getCornerGeom(i);
+      const isEngaged = isProc
+        ? (i === 2 && choreo.hookedBlend > 0.5)
+        : state.mode === 'auto'
+          ? shouldAutoHook(i, activeEe)
+          : state.mode === 'hooked' && state.hooked[i];
+      const anchor = isEngaged ? g.hookSeat : g.bottomEntry;
       return {
         g,
-        active: analyzeSegment(g.hookTip, atts[i].bot, state.obs),
-        parked: analyzeSegment(g.parkedAnchor, atts[i].bot, state.obs),
+        isEngaged,
+        active: analyzeSegment(anchor, atts[i].bot, state.obs),
+        direct: analyzeSegment(g.bottomEntry, atts[i].bot, state.obs),
       };
     });
 
-    hitCarriages = [];
+    // Depth-sorted 3030 Z-columns + static passive J-hooks
+    hitHooks = [];
+    let pSeatC3 = { x: w * 0.25, y: h * 0.5 };
     const order = [0, 1, 2, 3].sort((a, b) =>
       project({ ...cornerCol(b), z: fh * 0.5 }, basis, w, h, fov).depth -
       project({ ...cornerCol(a), z: fh * 0.5 }, basis, w, h, fov).depth
     );
 
     for (const i of order) {
-      const { g, active } = analyses[i];
-      const selected = i === state.selectedCorner;
-      const hoverCar = hoveredTarget?.kind === 'carriage' && hoveredTarget.index === i;
+      const { g, isEngaged, active } = analyses[i];
+      const selected = isProc ? i === 2 : i === state.selectedCorner;
+      const hoverHook = !isProc && hoveredTarget?.kind === 'hook' && hoveredTarget.index === i;
 
+      // 3030 Z-column
       line3D({ x: g.col.x, y: g.col.y, z: 0 }, { x: g.col.x, y: g.col.y, z: fh }, basis, w, h, fov,
-        selected ? 'rgba(186,230,253,0.85)' : 'rgba(148,163,184,0.68)', 6 * dpr);
+        selected ? 'rgba(186,230,253,0.86)' : 'rgba(148,163,184,0.65)', 5.8 * dpr);
 
-      const rBot = { x: g.col.x + g.dir.dx * 22, y: g.col.y + g.dir.dy * 22, z: Z_PARK - 8 };
-      const rTop = { x: g.col.x + g.dir.dx * 22, y: g.col.y + g.dir.dy * 22, z: maxRailZ() + 10 };
-      line3D(rBot, rTop, basis, w, h, fov, '#0b1220', 4.6 * dpr);
-      line3D(rBot, rTop, basis, w, h, fov, selected ? '#38bdf8' : 'rgba(125,211,252,0.58)', 2.1 * dpr);
-
+      // Bottom NEMA 17 stepper block
       box3D(g.col.x - g.dir.dx * 22, g.col.y - g.dir.dy * 22, 4, 42, 42, 46, basis, w, h, fov, {
-        top: 'rgba(148,163,184,0.8)', bot: 'rgba(30,41,59,0.9)',
-        sideA: 'rgba(30,41,59,0.9)', sideB: 'rgba(51,65,85,0.9)', stroke: 'rgba(148,163,184,0.4)', lw: 0.8,
+        top: 'rgba(148,163,184,0.78)', bot: 'rgba(30,41,59,0.9)',
+        sideA: 'rgba(30,41,59,0.9)', sideB: 'rgba(51,65,85,0.9)', stroke: 'rgba(148,163,184,0.38)', lw: 0.8,
       }, dpr);
 
+      // Top corner swivel pulley
       const pTop = project(g.topPulley, basis, w, h, fov);
-      line3D({ x: g.col.x, y: g.col.y, z: fh }, g.topPulley, basis, w, h, fov, '#64748b', 2.8 * dpr);
+      line3D({ x: g.col.x, y: g.col.y, z: fh }, g.topPulley, basis, w, h, fov, '#64748b', 2.6 * dpr);
       sCtx.save();
       sCtx.fillStyle = '#0f172a';
       sCtx.strokeStyle = '#38bdf8';
       sCtx.lineWidth = 1.6 * dpr;
       sCtx.beginPath();
-      sCtx.arc(pTop.x, pTop.y, 4.6 * dpr, 0, Math.PI * 2);
+      sCtx.arc(pTop.x, pTop.y, 4.4 * dpr, 0, Math.PI * 2);
       sCtx.fill();
       sCtx.stroke();
       sCtx.restore();
 
-      const isHybrid = g.isElevated && g.rz >= atts[i].bot.z;
-      const col = active.hit ? '#ef4444' : g.isElevated ? (isHybrid ? '#f59e0b' : '#34d399') : '#f59e0b';
-      const trussBot = { x: g.carriageBase.x, y: g.carriageBase.y, z: Math.max(15, g.carriageBase.z - 26) };
-      line3D(g.carriageBase, g.hookTip, basis, w, h, fov, col, 4 * dpr);
-      line3D(trussBot, g.hookTip, basis, w, h, fov, col, 2 * dpr);
-      line3D(g.carriageBase, trussBot, basis, w, h, fov, '#cbd5e1', 5 * dpr);
+      // Static Passive J-Hook on Z-column (NO linear rail, NO extra motor!)
+      const isHybrid = isEngaged && g.hz >= atts[i].bot.z;
+      const hookCol = active.hit
+        ? '#ef4444'
+        : isEngaged
+          ? (isHybrid ? '#f59e0b' : '#34d399')
+          : '#64748b';
 
-      const pCar = project(g.carriageBase, basis, w, h, fov);
-      const pTip = project(g.hookTip, basis, w, h, fov);
-      hitCarriages.push({
+      const { pSeat, pBase } = drawStaticJHook3D(g, hookCol, basis, w, h, fov, dpr, selected, hoverHook);
+      if (i === 2) pSeatC3 = pSeat;
+
+      hitHooks.push({
         index: i,
-        x: (pCar.x + pTip.x) * 0.5,
-        y: (pCar.y + pTip.y) * 0.5,
-        r: Math.max(24 * dpr, Math.hypot(pTip.x - pCar.x, pTip.y - pCar.y) * 0.68 + 14 * dpr),
+        x: (pBase.x + pSeat.x) * 0.5,
+        y: (pBase.y + pSeat.y) * 0.5,
+        r: Math.max(24 * dpr, Math.hypot(pSeat.x - pBase.x, pSeat.y - pBase.y) * 0.68 + 14 * dpr),
       });
 
-      sCtx.save();
-      if (selected || hoverCar) {
-        sCtx.strokeStyle = hoverCar ? '#ffffff' : 'rgba(56,189,248,0.68)';
-        sCtx.lineWidth = (hoverCar ? 2.2 : 1.4) * dpr;
-        sCtx.beginPath();
-        sCtx.arc(pTip.x, pTip.y, 12 * dpr, 0, Math.PI * 2);
-        sCtx.stroke();
-      }
-      sCtx.fillStyle = '#0f172a';
-      sCtx.strokeStyle = col;
-      sCtx.lineWidth = 2 * dpr;
-      sCtx.fillRect(pCar.x - 5.5 * dpr, pCar.y - 7.5 * dpr, 11 * dpr, 15 * dpr);
-      sCtx.strokeRect(pCar.x - 5.5 * dpr, pCar.y - 7.5 * dpr, 11 * dpr, 15 * dpr);
-
-      sCtx.fillStyle = '#060a12';
-      sCtx.beginPath();
-      sCtx.arc(pTip.x, pTip.y, 5.8 * dpr, 0, Math.PI * 2);
-      sCtx.fill();
-      sCtx.stroke();
-
-      if (selected || g.isElevated || hoverCar) {
+      if (selected || isEngaged || hoverHook) {
+        sCtx.save();
         sCtx.font = `700 ${10 * dpr}px "JetBrains Mono", monospace`;
-        sCtx.fillStyle = col;
+        sCtx.fillStyle = isEngaged ? '#6ee7b7' : '#94a3b8';
         sCtx.textAlign = 'left';
         sCtx.textBaseline = 'middle';
-        sCtx.fillText(`${CORNERS[i].id} ${Math.round(g.rz)}mm ↕`, pTip.x + 11 * dpr, pTip.y - 2 * dpr);
+        sCtx.fillText(`${CORNERS[i].id}`, pSeat.x + 11 * dpr, pSeat.y - 2 * dpr);
+        sCtx.restore();
       }
-      sCtx.restore();
     }
 
+    // 5. Blockage 3D box
     const anyHit = analyses.some((a) => a.active.hit);
-    const hoverObs = hoveredTarget?.kind === 'obstacle';
+    const hoverObs = !isProc && hoveredTarget?.kind === 'obstacle';
     box3D(state.obs.x, state.obs.y, 0, state.obs.w, state.obs.d, state.obs.h, basis, w, h, fov, anyHit
       ? { top: 'rgba(239,68,68,0.42)', bot: 'rgba(127,29,29,0.5)', sideA: 'rgba(185,28,28,0.34)', sideB: 'rgba(153,27,27,0.42)', stroke: '#f87171', strokeTop: '#fecaca', lw: hoverObs ? 2.2 : 1.5 }
       : { top: 'rgba(245,158,11,0.28)', bot: 'rgba(120,53,15,0.4)', sideA: 'rgba(180,83,9,0.26)', sideB: 'rgba(146,64,14,0.34)', stroke: hoverObs ? '#fde68a' : 'rgba(245,158,11,0.78)', strokeTop: '#fcd34d', lw: hoverObs ? 2.2 : 1.4 },
@@ -572,18 +920,22 @@
     const pObs = project({ x: state.obs.x, y: state.obs.y, z: state.obs.h * 0.55 }, basis, w, h, fov);
     hitObstacle = { x: pObs.x, y: pObs.y, r: Math.max(30 * dpr, state.obs.w * 0.44 * pObs.scale) };
 
+    // 6. All 8 cables
     for (let i = 0; i < 4; i++) {
-      const { g, active, parked } = analyses[i];
+      const { g, isEngaged, active, direct } = analyses[i];
+
+      // Upper 4 cables (driving payload in 3D)
       line3D(g.topPulley, atts[i].top, basis, w, h, fov, 'rgba(56,189,248,0.62)', 1.6 * dpr);
 
-      if (g.isElevated && parked.hit) {
-        line3D(g.parkedAnchor, atts[i].bot, basis, w, h, fov, 'rgba(239,68,68,0.55)', 1.5 * dpr, [6 * dpr, 5 * dpr]);
-        if (parked.hitPoint) {
-          const ph = project(parked.hitPoint, basis, w, h, fov);
+      // Blocked direct ghost line when hooked and clearing the blockage
+      if (isEngaged && direct.hit) {
+        line3D(g.bottomEntry, atts[i].bot, basis, w, h, fov, 'rgba(239,68,68,0.52)', 1.5 * dpr, [6 * dpr, 5 * dpr]);
+        if (direct.hitPoint) {
+          const ph = project(direct.hitPoint, basis, w, h, fov);
           sCtx.save();
           sCtx.strokeStyle = '#ef4444';
           sCtx.lineWidth = 2 * dpr;
-          const r = 4.8 * dpr;
+          const r = 4.6 * dpr;
           sCtx.beginPath();
           sCtx.moveTo(ph.x - r, ph.y - r); sCtx.lineTo(ph.x + r, ph.y + r);
           sCtx.moveTo(ph.x + r, ph.y - r); sCtx.lineTo(ph.x - r, ph.y + r);
@@ -592,42 +944,73 @@
         }
       }
 
-      const isHybrid = g.isElevated && g.rz >= atts[i].bot.z;
-      const wCol = active.hit ? '#ef4444' : g.isElevated ? (isHybrid ? '#fbbf24' : '#34d399') : '#f59e0b';
-      if (g.isElevated) {
-        line3D(g.bottomEntry, g.carriageBase, basis, w, h, fov, wCol, 2.4 * dpr);
-        line3D(g.carriageBase, g.hookTip, basis, w, h, fov, wCol, 2.4 * dpr);
-      }
-      line3D(g.hookTip, atts[i].bot, basis, w, h, fov, wCol, (g.isElevated || active.hit ? 2.7 : 2) * dpr);
+      // Smooth morph of wire C3 over the J-hook horn during Hook/Unhook choreography
+      if (isProc && i === 2 && choreo.hookedBlend > 0.01 && choreo.hookedBlend < 0.99) {
+        // Wire bends smoothly over the horn tip into the seat
+        const bendPt = lerp3(
+          lerp3(g.bottomEntry, atts[2].bot, 0.42),
+          g.hookSeat,
+          choreo.hookedBlend
+        );
+        line3D(g.bottomEntry, bendPt, basis, w, h, fov, '#34d399', 2.6 * dpr);
+        line3D(bendPt, atts[2].bot, basis, w, h, fov, '#34d399', 2.6 * dpr);
+      } else {
+        const isHybrid = isEngaged && g.hz >= atts[i].bot.z;
+        const wCol = active.hit
+          ? '#ef4444'
+          : isEngaged
+            ? (isHybrid ? '#fbbf24' : '#34d399')
+            : (isProc && i === 2 ? '#fbbf24' : 'rgba(245, 158, 11, 0.72)');
 
-      if (active.hit && active.hitPoint) {
-        const ph = project(active.hitPoint, basis, w, h, fov);
-        sCtx.save();
-        sCtx.fillStyle = 'rgba(239,68,68,0.35)';
-        sCtx.strokeStyle = '#ef4444';
-        sCtx.lineWidth = 2.2 * dpr;
-        sCtx.beginPath();
-        sCtx.arc(ph.x, ph.y, 8.5 * dpr, 0, Math.PI * 2);
-        sCtx.fill();
-        sCtx.stroke();
-        sCtx.restore();
+        if (isEngaged) {
+          line3D(g.bottomEntry, g.hookSeat, basis, w, h, fov, wCol, 2.5 * dpr);
+          line3D(g.hookSeat, atts[i].bot, basis, w, h, fov, wCol, 2.7 * dpr);
+        } else {
+          line3D(g.bottomEntry, atts[i].bot, basis, w, h, fov, wCol, (active.hit || (isProc && i === 2) ? 2.6 : 1.9) * dpr);
+        }
+
+        if (active.hit && active.hitPoint) {
+          const ph = project(active.hitPoint, basis, w, h, fov);
+          sCtx.save();
+          sCtx.fillStyle = 'rgba(239,68,68,0.35)';
+          sCtx.strokeStyle = '#ef4444';
+          sCtx.lineWidth = 2.2 * dpr;
+          sCtx.beginPath();
+          sCtx.arc(ph.x, ph.y, 8.5 * dpr, 0, Math.PI * 2);
+          sCtx.fill();
+          sCtx.stroke();
+          sCtx.restore();
+        }
       }
     }
 
-    line3D({ x: state.ee.x, y: state.ee.y, z: 0 }, { x: state.ee.x, y: state.ee.y, z: state.ee.z - 12 }, basis, w, h, fov, 'rgba(56,189,248,0.28)', 1.1 * dpr, [4 * dpr, 4 * dpr]);
-    const hoverEe = hoveredTarget?.kind === 'payload';
-    box3D(state.ee.x, state.ee.y, state.ee.z - 12, 124, 84, 22, basis, w, h, fov, {
+    // 7. End-effector payload
+    line3D({ x: activeEe.x, y: activeEe.y, z: 0 }, { x: activeEe.x, y: activeEe.y, z: activeEe.z - 12 }, basis, w, h, fov, 'rgba(56,189,248,0.26)', 1.1 * dpr, [4 * dpr, 4 * dpr]);
+    const hoverEe = !isProc && hoveredTarget?.kind === 'payload';
+    box3D(activeEe.x, activeEe.y, activeEe.z - 12, 124, 84, 22, basis, w, h, fov, {
       top: hoverEe ? 'rgba(56,189,248,0.58)' : 'rgba(56,189,248,0.36)',
       bot: 'rgba(15,23,42,0.9)', sideA: 'rgba(30,64,175,0.62)', sideB: 'rgba(14,116,144,0.68)',
       stroke: hoverEe ? '#ffffff' : '#7dd3fc', strokeTop: '#bae6fd', lw: hoverEe ? 2 : 1.4,
     }, dpr);
 
-    const pEe = project(state.ee, basis, w, h, fov);
+    const pEe = project(activeEe, basis, w, h, fov);
     hitPayload = { x: pEe.x, y: pEe.y, r: Math.max(30 * dpr, 72 * pEe.scale) };
+
+    // 8. In Hook / Unhook view, overlay the synchronized 3x Close-Up Loupe!
+    if (isProc) {
+      renderJHookLoupe(dpr, w, h, choreo, pSeatC3);
+      statusDot.className = 'status-dot ' + choreo.meta.dot;
+      statusLine.textContent = choreo.meta.txt;
+      const pct = (state.procT * 100).toFixed(2) + '%';
+      scrubFill.style.width = pct;
+      scrubThumb.style.left = pct;
+      scrubTrack.setAttribute('aria-valuenow', String(Math.round(state.procT * 100)));
+    }
 
     return analyses;
   }
 
+  // Compact 2D slice (3D System view)
   function renderSlice(analyses) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = sliceCanvas.getBoundingClientRect();
@@ -641,13 +1024,13 @@
 
     vCtx.clearRect(0, 0, w, h);
     const i = state.selectedCorner;
-    const { g, active, parked } = analyses[i];
+    const { g, isEngaged, active, direct } = analyses[i];
     const att = getAttachments(state.ee)[i].bot;
 
-    const padL = 22 * dpr;
-    const padR = 16 * dpr;
-    const padT = 12 * dpr;
-    const padB = 14 * dpr;
+    const padL = 20 * dpr;
+    const padR = 14 * dpr;
+    const padT = 10 * dpr;
+    const padB = 12 * dpr;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
 
@@ -658,6 +1041,7 @@
     const mx = (s) => padL + (s / span) * plotW;
     const mz = (z) => padT + plotH - (z / maxZ) * plotH;
 
+    // Floor + 3030 Z-column
     vCtx.strokeStyle = '#334155';
     vCtx.lineWidth = 1.4 * dpr;
     vCtx.beginPath();
@@ -668,21 +1052,14 @@
     vCtx.fillStyle = '#475569';
     vCtx.fillRect(mx(0) - 6 * dpr, mz(state.frame.h), 6 * dpr, mz(0) - mz(state.frame.h));
 
-    vCtx.strokeStyle = '#38bdf8';
-    vCtx.lineWidth = 2.2 * dpr;
-    vCtx.beginPath();
-    vCtx.moveTo(mx(0) + 2 * dpr, mz(Z_PARK - 8));
-    vCtx.lineTo(mx(0) + 2 * dpr, mz(maxRailZ() + 8));
-    vCtx.stroke();
-
     const ux = dx / span;
     const uy = dy / span;
-    const sHook = Math.max(0, (g.hookTip.x - g.col.x) * ux + (g.hookTip.y - g.col.y) * uy);
-    const sPark = Math.max(0, (g.parkedAnchor.x - g.col.x) * ux + (g.parkedAnchor.y - g.col.y) * uy);
+    const sHook = Math.max(0, (g.hookSeat.x - g.col.x) * ux + (g.hookSeat.y - g.col.y) * uy);
+    const sBot = Math.max(0, (g.bottomEntry.x - g.col.x) * ux + (g.bottomEntry.y - g.col.y) * uy);
 
-    const cross = active.crossesXY ? active : parked;
+    const cross = active.crossesXY ? active : direct;
     if (cross.crossesXY) {
-      const baseS = active.crossesXY ? sHook : sPark;
+      const baseS = active.crossesXY && isEngaged ? sHook : sBot;
       const spanS = span - baseS;
       const ox0 = mx(baseS + cross.txyMin * spanS);
       const ox1 = mx(baseS + cross.txyMax * spanS);
@@ -693,599 +1070,105 @@
       vCtx.strokeRect(ox0, mz(state.obs.h), Math.max(5 * dpr, ox1 - ox0), mz(0) - mz(state.obs.h));
     }
 
-    if (g.isElevated) {
+    // Static J-hook arm
+    vCtx.strokeStyle = isEngaged ? '#34d399' : '#64748b';
+    vCtx.lineWidth = 2 * dpr;
+    vCtx.beginPath();
+    vCtx.moveTo(mx(0), mz(g.hz));
+    vCtx.lineTo(mx(sHook), mz(g.hz));
+    vCtx.stroke();
+
+    if (isEngaged) {
       vCtx.save();
-      vCtx.strokeStyle = parked.hit ? 'rgba(239,68,68,0.7)' : 'rgba(148,163,184,0.3)';
+      vCtx.strokeStyle = direct.hit ? 'rgba(239,68,68,0.68)' : 'rgba(148,163,184,0.28)';
       vCtx.lineWidth = 1.2 * dpr;
       vCtx.setLineDash([4 * dpr, 3 * dpr]);
       vCtx.beginPath();
-      vCtx.moveTo(mx(sPark), mz(Z_PARK));
+      vCtx.moveTo(mx(sBot), mz(Z_PARK));
       vCtx.lineTo(mx(span), mz(att.z));
       vCtx.stroke();
       vCtx.restore();
     }
 
-    const isHybrid = g.isElevated && g.rz >= att.z;
-    const col = active.hit ? '#ef4444' : g.isElevated ? (isHybrid ? '#f59e0b' : '#34d399') : '#f59e0b';
+    const isHybrid = isEngaged && g.hz >= att.z;
+    const col = active.hit ? '#ef4444' : isEngaged ? (isHybrid ? '#f59e0b' : '#34d399') : '#f59e0b';
     vCtx.strokeStyle = col;
     vCtx.lineWidth = 2.2 * dpr;
     vCtx.beginPath();
-    vCtx.moveTo(mx(0) + 3 * dpr, mz(Z_PARK));
-    vCtx.lineTo(mx(0) + 3 * dpr, mz(g.rz));
-    vCtx.lineTo(mx(sHook), mz(g.rz));
+    vCtx.moveTo(mx(sBot), mz(Z_PARK));
+    if (isEngaged) vCtx.lineTo(mx(sHook), mz(g.hz));
     vCtx.lineTo(mx(span), mz(att.z));
     vCtx.stroke();
 
     vCtx.fillStyle = '#050911';
+    vCtx.strokeStyle = isEngaged ? col : '#64748b';
     vCtx.beginPath();
-    vCtx.arc(mx(sHook), mz(g.rz), 3.4 * dpr, 0, Math.PI * 2);
+    vCtx.arc(mx(sHook), mz(g.hz), 3.4 * dpr, 0, Math.PI * 2);
     vCtx.fill();
     vCtx.stroke();
 
     vCtx.fillStyle = 'rgba(56,189,248,0.35)';
     vCtx.strokeStyle = '#38bdf8';
     vCtx.lineWidth = 1.4 * dpr;
-    vCtx.fillRect(mx(span) - 9 * dpr, mz(att.z) - 6 * dpr, 18 * dpr, 9 * dpr);
-    vCtx.strokeRect(mx(span) - 9 * dpr, mz(att.z) - 6 * dpr, 18 * dpr, 9 * dpr);
+    vCtx.fillRect(mx(span) - 9 * dpr, mz(att.z) - 5 * dpr, 18 * dpr, 9 * dpr);
+    vCtx.strokeRect(mx(span) - 9 * dpr, mz(att.z) - 5 * dpr, 18 * dpr, 9 * dpr);
   }
 
   function updateSystemHud(analyses) {
     const blocked = analyses.map((a, i) => (a.active.hit ? CORNERS[i].id : null)).filter(Boolean);
-    const anyHybrid = analyses.some((a, i) => a.g.isElevated && a.g.rz >= getAttachments(state.ee)[i].bot.z);
+    const anyHybrid = analyses.some((a, i) => a.isEngaged && a.g.hz >= getAttachments(state.ee)[i].bot.z);
     const sel = state.selectedCorner;
-    const { g, active } = analyses[sel];
+    const { g, isEngaged, active } = analyses[sel];
     const attZ = getAttachments(state.ee)[sel].bot.z;
 
     statusDot.className = 'status-dot ' + (blocked.length ? 'blocked' : anyHybrid ? 'hybrid' : 'clear');
+    const clrTxt = active.crossesXY ? `${Math.round(active.clearanceMm) >= 0 ? '+' : ''}${Math.round(active.clearanceMm)} mm` : 'clear';
 
-    const clrTxt = active.crossesXY ? `${Math.round(active.clearanceMm) >= 0 ? '+' : ''}${Math.round(active.clearanceMm)} mm` : 'bypass';
-    if (blocked.length) {
-      statusLine.textContent = `${blocked.join(', ')} snags blockage · slide rail up to clear`;
-    } else if (g.isElevated) {
-      statusLine.textContent = `${CORNERS[sel].id} rail ${Math.round(g.rz)} mm · ${clrTxt} clear · +${wsStats.unlockedPct}% unlocked`;
-    } else {
-      statusLine.textContent = `Clear · parked ${Z_PARK} mm · ${(Math.max(state.frame.w, state.frame.d) / state.frame.h).toFixed(1)}:1`;
-    }
+    if (blocked.length) statusLine.textContent = `${blocked.join(', ')} blocked · click hook to route`;
+    else if (isEngaged) statusLine.textContent = `${clrTxt} clear · +${wsStats.unlockedPct}% area`;
+    else statusLine.textContent = `direct clear · ${(Math.max(state.frame.w, state.frame.d) / state.frame.h).toFixed(1)}:1`;
 
-    sliceTag.textContent = `${CORNERS[sel].id} SLICE`;
-    sliceRegime.className = 'slice-pill ' + (active.hit ? 'danger' : g.rz >= attZ ? 'warn' : 'ok');
-    sliceRegime.textContent = active.hit ? 'Blocked' : g.rz >= attZ ? 'Hybrid' : 'Downward';
+    sliceTag.textContent = CORNERS[sel].id;
+    sliceRegime.className = 'slice-pill ' + (active.hit ? 'danger' : !isEngaged ? 'warn' : g.hz >= attZ ? 'warn' : 'ok');
+    sliceRegime.textContent = active.hit ? 'Blocked' : !isEngaged ? 'Direct' : g.hz >= attZ ? 'Hybrid' : 'Hooked';
 
     statClear.textContent = clrTxt;
     statClear.className = active.hit ? 'danger' : 'ok';
-    statUnlock.textContent = `+${wsStats.unlockedPct}%`;
+    statUnlock.textContent = `+${wsStats.unlockedPct}% area`;
+    statUnlock.className = wsStats.unlockedPct > 0 ? 'ok' : '';
   }
 
   // =========================================================================
-  // VIEW 2: ANIMATED ROUTE & REMOVE HOOK PROCEDURE (FULL-BLEED + 3x LOUPE)
-  // =========================================================================
-  const PROC_PHASES = [
-    { start: 0.00, end: 0.16, title: '01 · Park Low & Soft Slack', short: 'ROUTE · Carriage parked at Z-rail foot beside bottom wire', dot: 'cyan' },
-    { start: 0.16, end: 0.34, title: '02 · Snatch-Gate Clip In', short: 'ROUTE · Wire pushes past one-way spring gate into V-groove roller', dot: 'clear' },
-    { start: 0.34, end: 0.52, title: '03 · Climb Z-Rail & Feed ΔL', short: 'ROUTE · Carriage climbs while winch feeds coupled ΔL — wire clears blockage', dot: 'clear' },
-    { start: 0.52, end: 0.68, title: '04 · Descend & Reel In', short: 'REMOVE · Carriage glides down to park stop while winch reels in ΔL', dot: 'hybrid' },
-    { start: 0.68, end: 0.84, title: '05 · Cam-Pin Opens Gate', short: 'REMOVE · Bottom park-stop cam (or thumb tab) pushes spring gate open', dot: 'hybrid' },
-    { start: 0.84, end: 1.00, title: '06 · Wire Exits Free', short: 'REMOVE · Wire slips cleanly out open throat back to direct corner path', dot: 'cyan' },
-  ];
-
-  function getProcedureKinematics(t) {
-    // Rail height normalized 0 (parked at Z=35) -> 1 (elevated at Z=255)
-    const climb = smoothstep(0.35, 0.50, t);
-    const descend = smoothstep(0.54, 0.67, t);
-    const railNorm = climb * (1 - descend);
-
-    // Wire engagement inside hook (0 = outside throat, 1 = seated in V-groove)
-    const enterProg = smoothstep(0.18, 0.31, t);
-    const exitProg = smoothstep(0.84, 0.96, t);
-    const captured = enterProg * (1 - exitProg);
-
-    // Spring keeper gate deflection angle (deg):
-    //   Negative = pushed INWARD by wire entering (one-way clip-in)
-    //   Positive = pushed OUTWARD by park-stop cam pin / thumb tab to release
-    const clipPush = Math.sin(clamp((t - 0.19) / 0.10, 0, 1) * Math.PI);
-    const camOpen = smoothstep(0.69, 0.78, t) * (1 - smoothstep(0.95, 1.0, t));
-    const gateDeg = -34 * clipPush + 44 * camOpen;
-
-    // Cam release pin engagement (rises slightly when carriage sits at bottom stop during release)
-    const camEngage = smoothstep(0.67, 0.77, t) * (1 - smoothstep(0.93, 0.99, t));
-
-    // Pulley wheel rotation (spins smoothly as carriage climbs & descends with wire captured)
-    const wheelAngle = railNorm * 5.2;
-
-    // Slack sag during park & unclip moments
-    const slack = (Math.sin(clamp((t - 0.04) / 0.16, 0, 1) * Math.PI) * 0.55) +
-                  (Math.sin(clamp((t - 0.82) / 0.14, 0, 1) * Math.PI) * 0.35);
-
-    const phase = PROC_PHASES.find((p) => t >= p.start && t < p.end) || PROC_PHASES[PROC_PHASES.length - 1];
-
-    return { railNorm, captured, enterProg, exitProg, gateDeg, camEngage, wheelAngle, slack, phase };
-  }
-
-  function renderProcedure(dpr, w, h) {
-    sCtx.clearRect(0, 0, w, h);
-    const bg = sCtx.createRadialGradient(w * 0.42, h * 0.46, 30, w * 0.5, h * 0.5, Math.max(w, h) * 0.7);
-    bg.addColorStop(0, '#101b30');
-    bg.addColorStop(0.62, '#070c16');
-    bg.addColorStop(1, '#04070d');
-    sCtx.fillStyle = bg;
-    sCtx.fillRect(0, 0, w, h);
-
-    const t = state.procT;
-    const k = getProcedureKinematics(t);
-
-    // Update top HUD & scrub bar
-    statusDot.className = 'status-dot ' + k.phase.dot;
-    statusLine.textContent = k.phase.short;
-    procPhaseLabel.textContent = k.phase.title;
-    const pct = (t * 100).toFixed(2) + '%';
-    scrubFill.style.width = pct;
-    scrubThumb.style.left = pct;
-    scrubTrack.setAttribute('aria-valuenow', String(Math.round(t * 100)));
-
-    // Subtle blueprint grid across full canvas
-    const gStep = 34 * dpr;
-    sCtx.strokeStyle = 'rgba(56, 189, 248, 0.045)';
-    sCtx.lineWidth = 1 * dpr;
-    for (let x = 0; x < w; x += gStep) {
-      sCtx.beginPath(); sCtx.moveTo(x, 0); sCtx.lineTo(x, h); sCtx.stroke();
-    }
-    for (let y = 0; y < h; y += gStep) {
-      sCtx.beginPath(); sCtx.moveTo(0, y); sCtx.lineTo(w, y); sCtx.stroke();
-    }
-
-    // Layout: Left Stage (Full Column + Rail + Blockage + Payload), Right Stage (3x Magnified Snatch-Hook Loupe)
-    const isNarrow = w < 860 * dpr;
-    const stageLeft = w * 0.06;
-    const stageRight = isNarrow ? w * 0.94 : w * 0.57;
-    const floorY = h * 0.76;
-    const topY = h * 0.20;
-    const colH = floorY - topY;
-
-    const colX = stageLeft + 52 * dpr;
-    const railX = colX + 20 * dpr;
-    const parkY = floorY - colH * 0.13;
-    const highY = floorY - colH * 0.68;
-    const carY = lerp(parkY, highY, k.railNorm);
-    const hookX = railX + Math.min(82 * dpr, (stageRight - stageLeft) * 0.17);
-    const spoolX = colX - 24 * dpr;
-    const spoolY = floorY - 22 * dpr;
-    const entryX = railX + 12 * dpr;
-    const entryY = floorY - 18 * dpr;
-    const eeX = stageRight - 36 * dpr;
-    const eeY = floorY - colH * 0.54;
-
-    // 1. Floor line
-    sCtx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-    sCtx.lineWidth = 2 * dpr;
-    sCtx.beginPath();
-    sCtx.moveTo(stageLeft - 14 * dpr, floorY);
-    sCtx.lineTo(stageRight + 10 * dpr, floorY);
-    sCtx.stroke();
-
-    // 2. 3030 Vertical Aluminum Column
-    const colGrad = sCtx.createLinearGradient(colX - 18 * dpr, 0, colX + 12 * dpr, 0);
-    colGrad.addColorStop(0, '#334155');
-    colGrad.addColorStop(0.5, '#94a3b8');
-    colGrad.addColorStop(1, '#475569');
-    sCtx.fillStyle = colGrad;
-    sCtx.fillRect(colX - 14 * dpr, topY, 26 * dpr, colH);
-    sCtx.fillStyle = '#0b1220';
-    sCtx.fillRect(colX - 4 * dpr, topY, 6 * dpr, colH);
-
-    // 3. MGN12 Linear Rail + Leadscrew
-    sCtx.fillStyle = '#0f172a';
-    sCtx.fillRect(railX - 4 * dpr, topY + 14 * dpr, 8 * dpr, colH - 26 * dpr);
-    sCtx.strokeStyle = '#38bdf8';
-    sCtx.lineWidth = 2.6 * dpr;
-    sCtx.beginPath();
-    sCtx.moveTo(railX, topY + 18 * dpr);
-    sCtx.lineTo(railX, floorY - 12 * dpr);
-    sCtx.stroke();
-
-    // Bottom park-stop block + Passive Release Cam Pin
-    sCtx.fillStyle = '#1e293b';
-    sCtx.strokeStyle = '#64748b';
-    sCtx.lineWidth = 1.5 * dpr;
-    sCtx.fillRect(railX - 6 * dpr, floorY - 16 * dpr, 24 * dpr, 16 * dpr);
-    sCtx.strokeRect(railX - 6 * dpr, floorY - 16 * dpr, 24 * dpr, 16 * dpr);
-
-    // Glowing passive cam-release pin on bottom rail stop
-    const pinY = parkY + 26 * dpr - k.camEngage * 10 * dpr;
-    sCtx.strokeStyle = k.camEngage > 0.1 ? '#fbbf24' : '#64748b';
-    sCtx.lineWidth = 3 * dpr;
-    sCtx.beginPath();
-    sCtx.moveTo(hookX - 10 * dpr, floorY);
-    sCtx.lineTo(hookX - 10 * dpr, pinY);
-    sCtx.stroke();
-    sCtx.fillStyle = k.camEngage > 0.1 ? '#fbbf24' : '#475569';
-    sCtx.beginPath();
-    sCtx.arc(hookX - 10 * dpr, pinY, 4 * dpr, 0, Math.PI * 2);
-    sCtx.fill();
-
-    // 4. Bottom Corner NEMA 17 Winch Spool (rotates synchronously with coupled feed!)
-    sCtx.save();
-    sCtx.translate(spoolX, spoolY);
-    sCtx.fillStyle = '#1e293b';
-    sCtx.strokeStyle = '#94a3b8';
-    sCtx.lineWidth = 1.6 * dpr;
-    sCtx.beginPath();
-    sCtx.arc(0, 0, 15 * dpr, 0, Math.PI * 2);
-    sCtx.fill();
-    sCtx.stroke();
-    sCtx.rotate(-k.wheelAngle * 1.4);
-    sCtx.strokeStyle = '#38bdf8';
-    sCtx.lineWidth = 2 * dpr;
-    sCtx.beginPath();
-    sCtx.moveTo(-9 * dpr, 0); sCtx.lineTo(9 * dpr, 0);
-    sCtx.moveTo(0, -9 * dpr); sCtx.lineTo(0, 9 * dpr);
-    sCtx.stroke();
-    sCtx.restore();
-
-    // 5. Floor Blockage in the workspace corridor
-    const obsX = lerp(hookX, eeX, 0.36);
-    const obsW = (eeX - hookX) * 0.24;
-    const obsH = colH * 0.42;
-    const obsTop = floorY - obsH;
-
-    // Check if unhooked wire currently sits lower than obstacle top
-    const wireAtObsX = (obsX - entryX) / (eeX - entryX);
-    const directYAtObs = lerp(entryY, eeY, wireAtObsX);
-    const hookWireYAtObs = lerp(carY, eeY, (obsX - hookX) / (eeX - hookX));
-    const effYAtObs = lerp(directYAtObs, hookWireYAtObs, k.captured);
-    const isClearing = effYAtObs < obsTop - 4 * dpr;
-
-    sCtx.fillStyle = isClearing ? 'rgba(245, 158, 11, 0.16)' : 'rgba(239, 68, 68, 0.16)';
-    sCtx.strokeStyle = isClearing ? 'rgba(245, 158, 11, 0.72)' : 'rgba(239, 68, 68, 0.65)';
-    sCtx.lineWidth = 1.6 * dpr;
-    sCtx.beginPath();
-    sCtx.roundRect(obsX, obsTop, obsW, obsH, 5 * dpr);
-    sCtx.fill();
-    sCtx.stroke();
-
-    sCtx.font = `700 ${10 * dpr}px "JetBrains Mono", monospace`;
-    sCtx.fillStyle = isClearing ? '#fcd34d' : '#fca5a5';
-    sCtx.textAlign = 'center';
-    sCtx.fillText('BLOCKAGE', obsX + obsW * 0.5, obsTop + obsH * 0.55);
-
-    // 6. Sliding Linear-Rail Carriage + Outreaching Hook Arm
-    const carCol = k.captured > 0.5 ? '#34d399' : '#38bdf8';
-    sCtx.fillStyle = '#0f172a';
-    sCtx.strokeStyle = carCol;
-    sCtx.lineWidth = 2 * dpr;
-    sCtx.beginPath();
-    sCtx.roundRect(railX - 8 * dpr, carY - 16 * dpr, 16 * dpr, 32 * dpr, 4 * dpr);
-    sCtx.fill();
-    sCtx.stroke();
-
-    // Cantilever arm
-    sCtx.fillStyle = 'rgba(52, 211, 153, 0.16)';
-    sCtx.beginPath();
-    sCtx.moveTo(railX + 8 * dpr, carY - 8 * dpr);
-    sCtx.lineTo(hookX, carY - 6 * dpr);
-    sCtx.lineTo(hookX, carY + 6 * dpr);
-    sCtx.lineTo(railX + 8 * dpr, carY + 14 * dpr);
-    sCtx.closePath();
-    sCtx.fill();
-    sCtx.stroke();
-
-    // Mini hook tip ring on left stage
-    sCtx.fillStyle = '#050911';
-    sCtx.beginPath();
-    sCtx.arc(hookX, carY, 9 * dpr, 0, Math.PI * 2);
-    sCtx.fill();
-    sCtx.stroke();
-
-    // 7. Bottom Wire Path (smoothly morphs between free direct path & hooked elevated path!)
-    const wireCol = k.captured > 0.5 ? '#34d399' : '#f59e0b';
-    sCtx.save();
-    sCtx.strokeStyle = wireCol;
-    sCtx.lineWidth = 2.8 * dpr;
-    sCtx.lineJoin = 'round';
-    sCtx.beginPath();
-    sCtx.moveTo(spoolX, spoolY);
-    sCtx.lineTo(entryX, entryY);
-    if (k.captured > 0.02) {
-      // Smoothly pull wire midpoint into the hook tip as it clips in/out
-      const directMidX = hookX;
-      const directMidY = lerp(entryY, eeY, (hookX - entryX) / (eeX - entryX)) + k.slack * 18 * dpr;
-      const wx = lerp(directMidX, hookX, k.captured);
-      const wy = lerp(directMidY, carY, k.captured);
-      const guideX = lerp(entryX, railX + 10 * dpr, k.captured);
-      const guideY = lerp(entryY, carY + 6 * dpr, k.captured * k.railNorm);
-      sCtx.lineTo(guideX, guideY);
-      sCtx.lineTo(wx, wy);
-      sCtx.lineTo(eeX, eeY);
-    } else {
-      const midX = (entryX + eeX) * 0.5;
-      const midY = (entryY + eeY) * 0.5 + k.slack * 22 * dpr;
-      sCtx.quadraticCurveTo(midX, midY, eeX, eeY);
-    }
-    sCtx.stroke();
-    sCtx.restore();
-
-    // Clearance callout when elevated above blockage
-    if (isClearing && k.railNorm > 0.6) {
-      const cx = obsX + obsW * 0.5;
-      sCtx.strokeStyle = '#34d399';
-      sCtx.lineWidth = 1.6 * dpr;
-      sCtx.beginPath();
-      sCtx.moveTo(cx, effYAtObs + 4 * dpr);
-      sCtx.lineTo(cx, obsTop - 3 * dpr);
-      sCtx.stroke();
-      sCtx.fillStyle = '#6ee7b7';
-      sCtx.font = `700 ${10.5 * dpr}px "JetBrains Mono", monospace`;
-      sCtx.textAlign = 'center';
-      sCtx.fillText('CLEAR OVER BLOCKAGE', cx, effYAtObs - 10 * dpr);
-    }
-
-    // 8. Far End-Effector Payload
-    sCtx.fillStyle = 'rgba(56, 189, 248, 0.24)';
-    sCtx.strokeStyle = '#38bdf8';
-    sCtx.lineWidth = 2 * dpr;
-    sCtx.beginPath();
-    sCtx.roundRect(eeX - 24 * dpr, eeY - 12 * dpr, 48 * dpr, 18 * dpr, 4 * dpr);
-    sCtx.fill();
-    sCtx.stroke();
-    sCtx.fillStyle = '#7dd3fc';
-    sCtx.font = `700 ${10 * dpr}px "JetBrains Mono", monospace`;
-    sCtx.textAlign = 'center';
-    sCtx.fillText('PAYLOAD', eeX, eeY - 20 * dpr);
-
-    // Column motion arrow during climb / descend
-    if (t > 0.34 && t < 0.51) {
-      drawMotionArrow(sCtx, railX - 28 * dpr, carY + 34 * dpr, railX - 28 * dpr, carY - 34 * dpr, '#34d399', 'CLIMB', dpr);
-    } else if (t > 0.53 && t < 0.68) {
-      drawMotionArrow(sCtx, railX - 28 * dpr, carY - 34 * dpr, railX - 28 * dpr, carY + 34 * dpr, '#f59e0b', 'PARK', dpr);
-    }
-
-    // =======================================================================
-    // 9. RIGHT STAGE: 3x MAGNIFIED SNATCH-HOOK CLOSE-UP LOUPE
-    // =======================================================================
-    if (!isNarrow) {
-      const loupeR = Math.min(w * 0.175, h * 0.285);
-      const lx = w * 0.78;
-      const ly = h * 0.48;
-
-      // Dashed callout leader lines connecting hook tip on left -> magnified loupe on right
-      sCtx.save();
-      sCtx.strokeStyle = 'rgba(56, 189, 248, 0.26)';
-      sCtx.lineWidth = 1.2 * dpr;
-      sCtx.setLineDash([5 * dpr, 5 * dpr]);
-      sCtx.beginPath();
-      sCtx.moveTo(hookX + 8 * dpr, carY - 8 * dpr);
-      sCtx.lineTo(lx - loupeR * 0.72, ly - loupeR * 0.72);
-      sCtx.moveTo(hookX + 8 * dpr, carY + 8 * dpr);
-      sCtx.lineTo(lx - loupeR * 0.72, ly + loupeR * 0.72);
-      sCtx.stroke();
-      sCtx.restore();
-
-      // Loupe backdrop circle
-      sCtx.save();
-      sCtx.beginPath();
-      sCtx.arc(lx, ly, loupeR, 0, Math.PI * 2);
-      sCtx.fillStyle = 'rgba(6, 11, 20, 0.94)';
-      sCtx.fill();
-      sCtx.strokeStyle = k.captured > 0.5 ? 'rgba(52, 211, 153, 0.55)' : 'rgba(56, 189, 248, 0.45)';
-      sCtx.lineWidth = 2 * dpr;
-      sCtx.stroke();
-      sCtx.clip();
-
-      // Subtle crosshair inside loupe
-      sCtx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-      sCtx.lineWidth = 1 * dpr;
-      sCtx.beginPath();
-      sCtx.moveTo(lx - loupeR, ly); sCtx.lineTo(lx + loupeR, ly);
-      sCtx.moveTo(lx, ly - loupeR); sCtx.lineTo(lx, ly + loupeR);
-      sCtx.stroke();
-
-      // Scale reference inside loupe
-      const S = loupeR / 115;
-
-      // Cantilever arm entering from left
-      sCtx.fillStyle = '#112233';
-      sCtx.strokeStyle = '#34d399';
-      sCtx.lineWidth = 2.2 * S;
-      sCtx.beginPath();
-      sCtx.moveTo(lx - 130 * S, ly - 24 * S);
-      sCtx.lineTo(lx - 26 * S, ly - 24 * S);
-      sCtx.lineTo(lx - 26 * S, ly + 24 * S);
-      sCtx.lineTo(lx - 130 * S, ly + 42 * S);
-      sCtx.closePath();
-      sCtx.fill();
-      sCtx.stroke();
-
-      // Open-Throat C-Hook Shroud (top arch + rear spine; open throat on lower-right!)
-      sCtx.strokeStyle = '#94a3b8';
-      sCtx.lineWidth = 10 * S;
-      sCtx.lineCap = 'round';
-      sCtx.beginPath();
-      sCtx.arc(lx, ly, 46 * S, Math.PI * 0.72, Math.PI * 2.02, false);
-      sCtx.stroke();
-
-      // Rotating V-Groove Pulley Sheave (Ø24-30 mm)
-      sCtx.save();
-      sCtx.translate(lx, ly);
-      sCtx.fillStyle = '#0f172a';
-      sCtx.strokeStyle = '#38bdf8';
-      sCtx.lineWidth = 3 * S;
-      sCtx.beginPath();
-      sCtx.arc(0, 0, 30 * S, 0, Math.PI * 2);
-      sCtx.fill();
-      sCtx.stroke();
-
-      // Inner V-groove track ring
-      sCtx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
-      sCtx.lineWidth = 2 * S;
-      sCtx.beginPath();
-      sCtx.arc(0, 0, 21 * S, 0, Math.PI * 2);
-      sCtx.stroke();
-
-      // Rotating pulley spokes
-      sCtx.rotate(k.wheelAngle);
-      sCtx.strokeStyle = '#64748b';
-      sCtx.lineWidth = 2.4 * S;
-      for (let a = 0; a < 3; a++) {
-        const ang = (a * Math.PI) / 3;
-        sCtx.beginPath();
-        sCtx.moveTo(Math.cos(ang) * -18 * S, Math.sin(ang) * -18 * S);
-        sCtx.lineTo(Math.cos(ang) * 18 * S, Math.sin(ang) * 18 * S);
-        sCtx.stroke();
-      }
-      // Center axle pin
-      sCtx.fillStyle = '#e2e8f0';
-      sCtx.beginPath();
-      sCtx.arc(0, 0, 5.5 * S, 0, Math.PI * 2);
-      sCtx.fill();
-      sCtx.restore();
-
-      // Pivoting Spring-Loaded Keeper Gate closing the lower-right throat!
-      // Pivot at lower-left of C-hook: angle ~ 0.72*PI -> (lx + 46*cos, ly + 46*sin)
-      const pivX = lx + Math.cos(Math.PI * 0.72) * 46 * S;
-      const pivY = ly + Math.sin(Math.PI * 0.72) * 46 * S;
-      const tipRestX = lx + Math.cos(Math.PI * 0.02) * 46 * S;
-      const tipRestY = ly + Math.sin(Math.PI * 0.02) * 46 * S;
-      const baseAng = Math.atan2(tipRestY - pivY, tipRestX - pivX);
-      const gateLen = Math.hypot(tipRestX - pivX, tipRestY - pivY);
-      const curAng = baseAng + (k.gateDeg * Math.PI) / 180;
-
-      // Passive Cam-Release Pin rising from below when removing wire (Phase 05-06)
-      if (k.camEngage > 0.01) {
-        const camX = pivX + Math.cos(curAng + 0.55) * 26 * S;
-        const camTipY = pivY + Math.sin(curAng + 0.55) * 26 * S + (1 - k.camEngage) * 42 * S;
-        sCtx.strokeStyle = '#fbbf24';
-        sCtx.lineWidth = 6 * S;
-        sCtx.lineCap = 'round';
-        sCtx.beginPath();
-        sCtx.moveTo(camX, ly + loupeR);
-        sCtx.lineTo(camX, camTipY);
-        sCtx.stroke();
-        sCtx.fillStyle = '#fde68a';
-        sCtx.font = `700 ${9 * S}px "JetBrains Mono", monospace`;
-        sCtx.textAlign = 'left';
-        sCtx.fillText('CAM PIN', camX + 8 * S, Math.min(ly + loupeR - 18 * S, camTipY + 18 * S));
-      }
-
-      // Draw Spring Keeper Gate + Release Tab
-      sCtx.save();
-      sCtx.translate(pivX, pivY);
-      sCtx.rotate(curAng);
-      sCtx.strokeStyle = k.camEngage > 0.1 ? '#fbbf24' : '#f59e0b';
-      sCtx.lineWidth = 6 * S;
-      sCtx.lineCap = 'round';
-      sCtx.beginPath();
-      sCtx.moveTo(0, 0);
-      sCtx.lineTo(gateLen, 0);
-      sCtx.stroke();
-      // Small lower release cam tab sticking out behind pivot
-      sCtx.lineWidth = 4.5 * S;
-      sCtx.beginPath();
-      sCtx.moveTo(10 * S, 2 * S);
-      sCtx.lineTo(20 * S, 16 * S);
-      sCtx.stroke();
-      // Torsion spring pivot dot
-      sCtx.fillStyle = '#0f172a';
-      sCtx.strokeStyle = '#fde68a';
-      sCtx.lineWidth = 2 * S;
-      sCtx.beginPath();
-      sCtx.arc(0, 0, 5.5 * S, 0, Math.PI * 2);
-      sCtx.fill();
-      sCtx.stroke();
-      sCtx.restore();
-
-      // Wire passing through / clipping into / exiting the V-groove roller inside the loupe!
-      // Wire seat position: outside throat (lower-right +55,+58) -> inside V-groove (0, -21)
-      let wireOffsetX = 0;
-      let wireOffsetY = 0;
-      if (t < 0.34) {
-        const p = smoothstep(0.16, 0.32, t);
-        wireOffsetX = lerp(56 * S, 0, p);
-        wireOffsetY = lerp(54 * S, -21 * S, p);
-      } else if (t > 0.80) {
-        const p = smoothstep(0.83, 0.97, t);
-        wireOffsetX = lerp(0, 62 * S, p);
-        wireOffsetY = lerp(-21 * S, 56 * S, p);
-      } else {
-        wireOffsetX = 0;
-        wireOffsetY = -21 * S;
-      }
-
-      const wx = lx + wireOffsetX;
-      const wy = ly + wireOffsetY;
-
-      // Draw wire entering from bottom-left (from spool) and exiting right (to payload)
-      sCtx.save();
-      sCtx.strokeStyle = k.captured > 0.5 ? '#34d399' : '#f59e0b';
-      sCtx.lineWidth = 3.4 * S;
-      sCtx.beginPath();
-      if (k.captured > 0.7) {
-        // Wrapped neatly around upper arc of V-groove pulley
-        sCtx.moveTo(lx - 21 * S, ly + loupeR);
-        sCtx.lineTo(lx - 21 * S, ly);
-        sCtx.arc(lx, ly, 21 * S, Math.PI, -Math.PI * 0.44, false);
-        sCtx.lineTo(lx + loupeR, ly - 24 * S);
-      } else {
-        // Passing through throat during clip-in / release
-        sCtx.moveTo(lx - 58 * S, ly + loupeR);
-        sCtx.quadraticCurveTo(wx, wy, lx + loupeR, ly + 10 * S);
-      }
-      sCtx.stroke();
-
-      // Highlighted wire cross-section dot at contact point
-      sCtx.fillStyle = '#ffffff';
-      sCtx.beginPath();
-      sCtx.arc(wx, wy, 4.5 * S, 0, Math.PI * 2);
-      sCtx.fill();
-      sCtx.restore();
-
-      sCtx.restore();
-
-      // Clean unclipped captions above and below the loupe ring
-      sCtx.save();
-      sCtx.font = `700 ${10.5 * dpr}px "JetBrains Mono", monospace`;
-      sCtx.fillStyle = '#94a3b8';
-      sCtx.textAlign = 'center';
-      sCtx.fillText('3× SNATCH-HOOK CLOSE-UP', lx, ly - loupeR - 14 * dpr);
-
-      const gateStateTxt =
-        k.gateDeg < -5 ? 'SPRING GATE DEFLECTS IN' :
-        k.gateDeg > 8 ? 'GATE OPEN · WIRE RELEASING' :
-        k.captured > 0.5 ? 'LOCKED IN V-GROOVE' : 'STANDBY';
-      sCtx.fillStyle = k.gateDeg > 8 ? '#fde68a' : k.captured > 0.5 ? '#6ee7b7' : '#7dd3fc';
-      sCtx.fillText(gateStateTxt, lx, ly + loupeR + 22 * dpr);
-      sCtx.restore();
-    }
-  }
-
-  function drawMotionArrow(ctx, x1, y1, x2, y2, color, label, dpr) {
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = 2.2 * dpr;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-    const ang = Math.atan2(y2 - y1, x2 - x1);
-    const hl = 8 * dpr;
-    ctx.beginPath();
-    ctx.moveTo(x2, y2);
-    ctx.lineTo(x2 - hl * Math.cos(ang - 0.45), y2 - hl * Math.sin(ang - 0.45));
-    ctx.lineTo(x2 - hl * Math.cos(ang + 0.45), y2 - hl * Math.sin(ang + 0.45));
-    ctx.closePath();
-    ctx.fill();
-    ctx.font = `700 ${9.5 * dpr}px "JetBrains Mono", monospace`;
-    ctx.textAlign = 'right';
-    ctx.fillText(label, x1 - 7 * dpr, (y1 + y2) * 0.5 + 3 * dpr);
-    ctx.restore();
-  }
-
-  // =========================================================================
-  // MAIN LOOP
+  // ANIMATION LOOP
   // =========================================================================
   let lastT = performance.now();
   function tick(now) {
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now;
+
+    if (!drag || drag.kind !== 'orbit') {
+      cam.yaw += (targetCam.yaw - cam.yaw) * 0.12;
+      cam.pitch += (targetCam.pitch - cam.pitch) * 0.12;
+      cam.zoom += (targetCam.zoom - cam.zoom) * 0.12;
+    }
+
+    if (state.view === 'system' && state.sweeping) {
+      state.sweepPhase += dt * 0.65;
+      state.ee.x = Math.cos(state.sweepPhase) * (state.frame.w * 0.34);
+      state.ee.y = Math.sin(state.sweepPhase * 1.15) * (state.frame.d * 0.32);
+      const dxo = state.ee.x - state.obs.x;
+      const dyo = state.ee.y - state.obs.y;
+      const minC = Math.max(state.obs.w, state.obs.d) * 0.68 + 75;
+      const d = Math.hypot(dxo, dyo);
+      if (d < minC && d > 1e-3) {
+        state.ee.x = clamp(state.obs.x + (dxo / d) * minC, -state.frame.w / 2 + 95, state.frame.w / 2 - 95);
+        state.ee.y = clamp(state.obs.y + (dyo / d) * minC, -state.frame.d / 2 + 95, state.frame.d / 2 - 95);
+      }
+    }
+
+    if (state.view === 'procedure' && state.procPlaying && !state.procScrubbing) {
+      state.procT = (state.procT + dt * 0.085) % 1;
+    }
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = sceneCanvas.getBoundingClientRect();
@@ -1296,52 +1179,17 @@
       sceneCanvas.height = th;
     }
 
+    const analyses = renderScene3D(dpr, tw, th);
     if (state.view === 'system') {
-      if (!drag || drag.kind !== 'orbit') {
-        cam.yaw += (targetCam.yaw - cam.yaw) * 0.14;
-        cam.pitch += (targetCam.pitch - cam.pitch) * 0.14;
-        cam.zoom += (targetCam.zoom - cam.zoom) * 0.14;
-      }
-
-      if (state.sweeping) {
-        state.sweepPhase += dt * 0.65;
-        state.ee.x = Math.cos(state.sweepPhase) * (state.frame.w * 0.34);
-        state.ee.y = Math.sin(state.sweepPhase * 1.15) * (state.frame.d * 0.32);
-        const dxo = state.ee.x - state.obs.x;
-        const dyo = state.ee.y - state.obs.y;
-        const minC = Math.max(state.obs.w, state.obs.d) * 0.68 + 75;
-        const d = Math.hypot(dxo, dyo);
-        if (d < minC && d > 1e-3) {
-          state.ee.x = clamp(state.obs.x + (dxo / d) * minC, -state.frame.w / 2 + 95, state.frame.w / 2 - 95);
-          state.ee.y = clamp(state.obs.y + (dyo / d) * minC, -state.frame.d / 2 + 95, state.frame.d / 2 - 95);
-        }
-      }
-
-      const zMax = maxRailZ();
-      for (let i = 0; i < 4; i++) {
-        if (state.mode === 'parked') state.targetRailZ[i] = Z_PARK;
-        else if (state.mode === 'auto') state.targetRailZ[i] = computeOptimalRailZ(i, state.ee);
-        else state.targetRailZ[i] = clamp(state.targetRailZ[i], Z_PARK, zMax);
-
-        state.railZ[i] += (state.targetRailZ[i] - state.railZ[i]) * Math.min(1, dt * 11);
-        if (Math.abs(state.targetRailZ[i] - state.railZ[i]) < 0.25) state.railZ[i] = state.targetRailZ[i];
-      }
-
-      const analyses = render3D(dpr, tw, th);
       renderSlice(analyses);
       updateSystemHud(analyses);
-    } else {
-      if (state.procPlaying && !state.procScrubbing) {
-        state.procT = (state.procT + dt * 0.075) % 1;
-      }
-      renderProcedure(dpr, tw, th);
     }
 
     requestAnimationFrame(tick);
   }
 
   // =========================================================================
-  // POINTER & KEYBOARD INTERACTIONS
+  // INTERACTIONS (Click static hooks, drag payload/blockage, orbit in BOTH views)
   // =========================================================================
   function getPt(ev) {
     const rect = sceneCanvas.getBoundingClientRect();
@@ -1352,38 +1200,33 @@
   }
 
   function pick(pt) {
-    let bestCar = null;
-    let bestD = Infinity;
-    for (const c of hitCarriages) {
-      const d = Math.hypot(pt.x - c.x, pt.y - c.y);
-      if (d <= c.r && d < bestD) { bestD = d; bestCar = c; }
+    if (state.view === 'procedure') return null;
+    for (const h of hitHooks) {
+      if (Math.hypot(pt.x - h.x, pt.y - h.y) <= h.r) return { kind: 'hook', index: h.index };
     }
-    if (bestCar) return { kind: 'carriage', index: bestCar.index };
     if (Math.hypot(pt.x - hitPayload.x, pt.y - hitPayload.y) <= hitPayload.r) return { kind: 'payload' };
     if (Math.hypot(pt.x - hitObstacle.x, pt.y - hitObstacle.y) <= hitObstacle.r) return { kind: 'obstacle' };
     return null;
   }
 
   function setCursor() {
-    sceneCanvas.classList.remove('dragging', 'hover-target', 'hover-carriage', 'procedure-cursor');
-    if (state.view === 'procedure') {
-      sceneCanvas.classList.add('procedure-cursor');
-      return;
-    }
-    if (drag) sceneCanvas.classList.add(drag.kind === 'carriage' ? 'hover-carriage' : 'dragging');
-    else if (hoveredTarget?.kind === 'carriage') sceneCanvas.classList.add('hover-carriage');
+    sceneCanvas.classList.remove('dragging', 'hover-target', 'hover-hook');
+    if (drag) sceneCanvas.classList.add('dragging');
+    else if (hoveredTarget?.kind === 'hook') sceneCanvas.classList.add('hover-hook');
     else if (hoveredTarget) sceneCanvas.classList.add('hover-target');
   }
 
   sceneCanvas.addEventListener('mousedown', (ev) => {
-    if (state.view !== 'system') return;
     const pt = getPt(ev);
     const hit = pick(pt);
-    if (hit?.kind === 'carriage') {
+    if (hit?.kind === 'hook') {
       state.selectedCorner = hit.index;
-      setMode('manual');
-      drag = { kind: 'carriage', index: hit.index, startY: pt.y, startZ: state.railZ[hit.index], dpr: pt.dpr };
-    } else if (hit?.kind === 'payload') {
+      if (state.mode !== 'hooked') setMode('hooked');
+      state.hooked[hit.index] = !state.hooked[hit.index];
+      ev.preventDefault();
+      return;
+    }
+    if (hit?.kind === 'payload') {
       setSweep(false);
       drag = { kind: 'payload', shift: Boolean(ev.shiftKey), startY: pt.y, startZ: state.ee.z, dpr: pt.dpr };
     } else if (hit?.kind === 'obstacle') {
@@ -1397,10 +1240,9 @@
 
   window.addEventListener('mousemove', (ev) => {
     if (state.procScrubbing) {
-      updateScrubFromClientX(ev.clientX);
+      updateScrub(ev.clientX);
       return;
     }
-    if (state.view !== 'system') return;
     const pt = getPt(ev);
     if (!drag) {
       hoveredTarget = pick(pt);
@@ -1411,10 +1253,6 @@
       cam.yaw = drag.startYaw + ((pt.x - drag.startX) / drag.dpr) * 0.0075;
       cam.pitch = clamp(drag.startPitch + ((pt.y - drag.startY) / drag.dpr) * 0.0075, 0.04, Math.PI / 2 - 0.01);
       targetCam = { ...cam };
-    } else if (drag.kind === 'carriage') {
-      const nextZ = clamp(Math.round(drag.startZ + ((drag.startY - pt.y) / drag.dpr) * (state.frame.h / 240)), Z_PARK, maxRailZ());
-      state.targetRailZ[drag.index] = nextZ;
-      state.railZ[drag.index] = nextZ;
     } else if (drag.kind === 'payload') {
       if (ev.shiftKey || drag.shift) {
         state.ee.z = clamp(Math.round(drag.startZ + ((drag.startY - pt.y) / drag.dpr) * 1.6), 45, state.frame.h - 45);
@@ -1443,14 +1281,13 @@
   });
 
   sceneCanvas.addEventListener('wheel', (ev) => {
-    if (state.view !== 'system') return;
     ev.preventDefault();
     targetCam.zoom = clamp(targetCam.zoom * (ev.deltaY > 0 ? 0.92 : 1.08), 0.52, 2.2);
     cam.zoom = targetCam.zoom;
   }, { passive: false });
 
-  // Scrub bar controls (Route / Remove view)
-  function updateScrubFromClientX(clientX) {
+  // Scrub rail controls
+  function updateScrub(clientX) {
     const rect = scrubTrack.getBoundingClientRect();
     state.procT = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 0.999);
   }
@@ -1458,19 +1295,19 @@
   scrubTrack.addEventListener('mousedown', (ev) => {
     state.procScrubbing = true;
     state.procPlaying = false;
-    syncProcPlayBtn();
-    updateScrubFromClientX(ev.clientX);
+    syncProcPlay();
+    updateScrub(ev.clientX);
     ev.preventDefault();
   });
 
-  function syncProcPlayBtn() {
+  function syncProcPlay() {
     btnProcPlay.textContent = state.procPlaying ? '⏸' : '▶';
     btnProcPlay.classList.toggle('active', state.procPlaying);
   }
 
   btnProcPlay.addEventListener('click', () => {
     state.procPlaying = !state.procPlaying;
-    syncProcPlayBtn();
+    syncProcPlay();
   });
 
   window.addEventListener('keydown', (ev) => {
@@ -1478,14 +1315,13 @@
       ev.preventDefault();
       if (state.view === 'procedure') {
         state.procPlaying = !state.procPlaying;
-        syncProcPlayBtn();
+        syncProcPlay();
       } else {
         setSweep(!state.sweeping);
       }
     }
   });
 
-  // View switching
   function setView(v) {
     state.view = v;
     tabBtns.forEach((b) => b.classList.toggle('active', b.dataset.view === v));
@@ -1493,50 +1329,43 @@
     sliceHud.hidden = !isSys;
     systemDock.hidden = !isSys;
     procedureDock.hidden = isSys;
-    gestureLine.textContent = isSys
-      ? 'Drag corner rail ↕ · payload · blockage · space to orbit'
-      : 'Scrub timeline to inspect clip-in routing (01–03) & cam-pin removal (04–06)';
+    targetCam = isSys ? { ...CAM_SYSTEM } : { ...CAM_PROC };
     setCursor();
   }
 
   tabBtns.forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
 
-  // System dock & drawer controls
   function setMode(m) {
     state.mode = m;
     modeBtns.forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
+    if (m === 'hooked' && !state.hooked.some(Boolean)) state.hooked[state.selectedCorner] = true;
   }
 
   function setSweep(on) {
     state.sweeping = Boolean(on);
     btnSweep.classList.toggle('active', state.sweeping);
     btnSweep.textContent = state.sweeping ? '⏸' : '▶';
-    if (state.sweeping && state.mode === 'parked') setMode('auto');
+    if (state.sweeping && state.mode === 'direct') setMode('auto');
   }
 
   function syncDrawer() {
     sliderW.value = String(state.frame.w); valW.textContent = `${state.frame.w} mm`;
     sliderD.value = String(state.frame.d); valD.textContent = `${state.frame.d} mm`;
     sliderH.value = String(state.frame.h); valH.textContent = `${state.frame.h} mm`;
+    sliderHookZ.max = String(Math.max(160, state.frame.h - 55));
+    state.hookZ = clamp(state.hookZ, 90, Number(sliderHookZ.max));
+    sliderHookZ.value = String(state.hookZ); valHookZ.textContent = `${state.hookZ} mm`;
     sliderHookOut.value = String(state.hookOutreach); valHookOut.textContent = `${state.hookOutreach} mm`;
-    sliderObsH.max = String(Math.max(180, state.frame.h - 50));
+    sliderObsH.max = String(Math.max(180, state.frame.h - 55));
     state.obs.h = clamp(state.obs.h, 50, Number(sliderObsH.max));
     sliderObsH.value = String(state.obs.h); valObsH.textContent = `${state.obs.h} mm`;
     sliderEeZ.max = String(Math.max(120, state.frame.h - 45));
     state.ee.z = clamp(state.ee.z, 45, Number(sliderEeZ.max));
     sliderEeZ.value = String(state.ee.z); valEeZ.textContent = `${state.ee.z} mm`;
-    const r = (Math.max(state.frame.w, state.frame.d) / state.frame.h).toFixed(1);
-    btnRatio.textContent = state.preset === 'wide' ? `${r}:1 Wide` : `${r}:1 Cube`;
+    btnRatio.textContent = `${(Math.max(state.frame.w, state.frame.d) / state.frame.h).toFixed(1)}:1`;
   }
 
-  modeBtns.forEach((b) => b.addEventListener('click', () => {
-    setMode(b.dataset.mode);
-    if (b.dataset.mode === 'manual' && state.targetRailZ.every((z) => z <= Z_PARK + 2)) {
-      const zOpt = computeOptimalRailZ(state.selectedCorner, state.ee);
-      state.targetRailZ[state.selectedCorner] = zOpt > Z_PARK + 5 ? zOpt : Math.round(state.frame.h * 0.52);
-    }
-  }));
-
+  modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
   btnSweep.addEventListener('click', () => setSweep(!state.sweeping));
 
   btnRatio.addEventListener('click', () => {
@@ -1544,17 +1373,17 @@
     if (state.preset === 'wide') {
       state.preset = 'cube';
       state.frame = { w: 500, d: 500, h: 450 };
-      state.hookOutreach = 45;
+      state.hookZ = 225;
+      state.hookOutreach = 55;
       state.ee = { x: 110, y: 105, z: 245 };
       state.obs = { x: -65, y: -55, w: 120, d: 120, h: 170 };
-      state.targetRailZ = [Z_PARK, Z_PARK, 225, Z_PARK];
     } else {
       state.preset = 'wide';
       state.frame = { w: 1600, d: 1200, h: 450 };
-      state.hookOutreach = 75;
+      state.hookZ = 235;
+      state.hookOutreach = 90;
       state.ee = { x: 430, y: 290, z: 255 };
       state.obs = { x: -240, y: -155, w: 230, d: 230, h: 185 };
-      state.targetRailZ = [Z_PARK, Z_PARK, 235, Z_PARK];
     }
     syncDrawer();
   });
@@ -1569,6 +1398,7 @@
   sliderW.addEventListener('input', () => { state.frame.w = Number(sliderW.value); state.ee.x = clamp(state.ee.x, -state.frame.w / 2 + 85, state.frame.w / 2 - 85); syncDrawer(); });
   sliderD.addEventListener('input', () => { state.frame.d = Number(sliderD.value); state.ee.y = clamp(state.ee.y, -state.frame.d / 2 + 85, state.frame.d / 2 - 85); syncDrawer(); });
   sliderH.addEventListener('input', () => { state.frame.h = Number(sliderH.value); syncDrawer(); });
+  sliderHookZ.addEventListener('input', () => { state.hookZ = Number(sliderHookZ.value); syncDrawer(); });
   sliderHookOut.addEventListener('input', () => { state.hookOutreach = Number(sliderHookOut.value); syncDrawer(); });
   sliderObsH.addEventListener('input', () => { state.obs.h = Number(sliderObsH.value); syncDrawer(); });
   sliderEeZ.addEventListener('input', () => { state.ee.z = Number(sliderEeZ.value); syncDrawer(); });

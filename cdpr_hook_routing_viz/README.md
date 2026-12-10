@@ -1,17 +1,11 @@
-# CDPR 3030 · Z-Rail Hook Routing
+# CDPR 3030 · Passive J-Hook Routing
 
-Minimalistic full-bleed interactive visualizer for the 30×30 8-cable CDPR with corner Z-axis linear-rail routing hooks and an animated wire clip-in / cam-release procedure.
+Minimalistic, visual-first 3D explorer for a **static passive corner J-hook** on the 30×30 8-cable CDPR — zero extra motors, hooked and unhooked purely by the remaining 7 system motors.
 
 ## Views
 
-- **3D System:** Direct 3D manipulation of all 4 corner Z-rail carriages (`↕`), payload (`Shift+Drag` for Z), blockage, and camera orbit, with a compact floating 2D vertical slice and collapsible `⚙` dimensions drawer.
-- **Route / Remove:** Full-bleed mechanical cutaway + 3× magnified snatch-hook close-up with a single timeline scrub rail showing:
-  1. `01 Park` — carriage parked low beside the bottom wire
-  2. `02 Clip In` — wire pushes past the one-way spring keeper gate into the V-groove roller
-  3. `03 Climb` — carriage climbs the Z-rail while the winch feeds coupled `ΔL`, lifting the wire over the blockage
-  4. `04 Descend` — carriage returns to park stop while the winch reels in `ΔL`
-  5. `05 Release` — bottom park-stop cam pin (or thumb tab) pushes the spring gate open
-  6. `06 Free` — wire slips cleanly out the open throat back to direct corner routing
+- **3D System:** Full-bleed interactive 3D CDPR with clickable static corner J-hooks (`C1–C4`), draggable payload & blockage, floor workspace recovery map, and compact floating 2D elevation slice (`⚙` for dimensions).
+- **Hook / Unhook:** Live 3D 0-motor choreography showing the remaining 7 motors flying the payload along a glowing 3D trajectory ribbon to sweep wire `C3` over the passive J-hook horn into its V-groove roller (`01 Approach → 02 Sweep In → 03 Clear Work`) and reverse-lift it back out (`04 Lift High → 05 Sweep Out → 06 Direct`), paired with a synchronized **3× Passive J-Hook Close-Up Loupe**.
 
 ## Preview Locally
 

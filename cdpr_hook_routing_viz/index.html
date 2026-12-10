@@ -3,40 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CDPR 3030 · Z-Rail Hook Routing</title>
+  <title>CDPR 3030 · Passive J-Hook Routing</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div id="app">
-    <!-- Full-bleed interactive canvas (renders 3D System OR Route/Remove Procedure) -->
-    <canvas id="sceneCanvas" aria-label="Interactive CDPR Z-rail hook routing visualization"></canvas>
+    <!-- Full-bleed interactive 3D canvas -->
+    <canvas id="sceneCanvas" aria-label="Interactive 3D CDPR passive J-hook visualization"></canvas>
 
-    <!-- Minimal floating top-left header & 2-view switch -->
+    <!-- Ultra-minimal top-left header + 2-view toggle -->
     <header class="hud-top-left">
       <div class="title-line">
         <span class="status-dot clear" id="statusDot"></span>
-        <h1>CDPR 3030 <span class="sep">/</span> <span class="sub">Z-Rail Hook</span></h1>
+        <h1>CDPR 3030 <span class="sep">/</span> <span class="sub">Passive J-Hook</span></h1>
         <nav class="view-tabs" aria-label="Views">
           <button class="tab-btn active" data-view="system">3D System</button>
-          <button class="tab-btn" data-view="procedure">Route / Remove</button>
+          <button class="tab-btn" data-view="procedure">Hook / Unhook</button>
         </nav>
       </div>
-      <div class="status-whisper" id="statusLine">C3 rail 235 mm · +53 mm clear · +30% unlocked</div>
-      <div class="gesture-whisper" id="gestureLine">Drag corner rail ↕ · payload · blockage · space to orbit</div>
+      <div class="status-whisper" id="statusLine">+53 mm clear · +30% reach</div>
     </header>
 
     <!-- Compact floating 2D elevation slice (3D System view only) -->
     <aside class="hud-top-right" id="sliceHud">
       <div class="slice-card">
         <div class="slice-bar">
-          <span class="slice-tag" id="sliceTag">C3 SLICE</span>
-          <span class="slice-pill ok" id="sliceRegime">Downward</span>
+          <span class="slice-tag" id="sliceTag">C3</span>
+          <span class="slice-pill ok" id="sliceRegime">Hooked</span>
           <button class="icon-btn" id="btnDrawer" title="Dimensions" aria-expanded="false" aria-controls="settingsDrawer">⚙</button>
         </div>
-        <canvas id="sliceCanvas" width="260" height="118"></canvas>
+        <canvas id="sliceCanvas" width="248" height="110"></canvas>
         <div class="slice-stats">
-          <span>Clearance <strong id="statClear">+53 mm</strong></span>
-          <span>Unlocked <strong id="statUnlock" class="ok">+30%</strong></span>
+          <span id="statClear" class="ok">+53 mm</span>
+          <span id="statUnlock" class="ok">+30% area</span>
         </div>
       </div>
 
@@ -55,12 +54,16 @@
           <input id="sliderH" type="range" min="350" max="1000" step="25" value="450" />
         </div>
         <div class="drawer-row">
-          <label for="sliderHookOut">Outreach <span id="valHookOut">75 mm</span></label>
-          <input id="sliderHookOut" type="range" min="25" max="180" step="5" value="75" />
+          <label for="sliderHookZ">Hook Z <span id="valHookZ">235 mm</span></label>
+          <input id="sliderHookZ" type="range" min="110" max="360" step="5" value="235" />
+        </div>
+        <div class="drawer-row">
+          <label for="sliderHookOut">Outreach <span id="valHookOut">90 mm</span></label>
+          <input id="sliderHookOut" type="range" min="40" max="160" step="5" value="90" />
         </div>
         <div class="drawer-row">
           <label for="sliderObsH">Blockage H <span id="valObsH">185 mm</span></label>
-          <input id="sliderObsH" type="range" min="50" max="360" step="10" value="185" />
+          <input id="sliderObsH" type="range" min="50" max="320" step="10" value="185" />
         </div>
         <div class="drawer-row">
           <label for="sliderEeZ">Payload Z <span id="valEeZ">255 mm</span></label>
@@ -69,34 +72,30 @@
       </div>
     </aside>
 
-    <!-- Minimal bottom dock (3D System view) -->
+    <!-- Single minimal floating dock (3D System view) -->
     <footer class="hud-dock" id="systemDock">
-      <div class="pill-group" role="group" aria-label="Z-rail mode">
-        <button class="dock-btn" data-mode="parked">Parked</button>
-        <button class="dock-btn active" data-mode="manual">Manual Rail</button>
-        <button class="dock-btn" data-mode="auto">Auto Track</button>
+      <div class="pill-group" role="group" aria-label="Hook state">
+        <button class="dock-btn" data-mode="direct">Direct</button>
+        <button class="dock-btn active" data-mode="hooked">Hooked</button>
+        <button class="dock-btn" data-mode="auto">Auto</button>
       </div>
       <span class="dock-div"></span>
-      <button class="dock-btn" id="btnRatio" title="Toggle wide frame / desktop cube">3.6:1 Wide</button>
-      <button class="dock-btn play-btn" id="btnSweep" title="Play manipulation sweep">▶</button>
+      <button class="dock-btn" id="btnRatio" title="Toggle wide frame / desktop cube">3.6:1</button>
+      <button class="dock-btn play-btn" id="btnSweep" title="Play sweep">▶</button>
     </footer>
 
-    <!-- Single ultra-minimal scrub rail (Route / Remove Procedure view) -->
+    <!-- Single minimal scrub rail (Hook / Unhook 0-Motor Choreography view) -->
     <footer class="scrub-dock" id="procedureDock" hidden>
-      <div class="scrub-top">
-        <span class="scrub-phase" id="procPhaseLabel">02 · Snatch-Gate Clip In</span>
-        <span class="scrub-hint" id="procHint">Space to pause · Drag bar to scrub</span>
-      </div>
       <div class="scrub-row">
-        <button class="dock-btn play-btn active" id="btnProcPlay" title="Play / Pause procedure">⏸</button>
-        <div class="scrub-track" id="scrubTrack" role="slider" aria-label="Wire routing and removal timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="20" tabindex="0">
+        <button class="dock-btn play-btn active" id="btnProcPlay" title="Play / Pause">⏸</button>
+        <div class="scrub-track" id="scrubTrack" role="slider" aria-label="Hook and unhook choreography" aria-valuemin="0" aria-valuemax="100" aria-valuenow="20" tabindex="0">
           <div class="scrub-segs">
-            <span class="seg route" style="width:16%">01 Park</span>
-            <span class="seg route" style="width:18%">02 Clip In</span>
-            <span class="seg route" style="width:18%">03 Climb</span>
-            <span class="seg remove" style="width:16%">04 Descend</span>
-            <span class="seg remove" style="width:16%">05 Release</span>
-            <span class="seg remove" style="width:16%">06 Free</span>
+            <span class="seg" style="width:16%">01 Approach</span>
+            <span class="seg" style="width:16%">02 Sweep In</span>
+            <span class="seg" style="width:20%">03 Clear Work</span>
+            <span class="seg" style="width:16%">04 Lift High</span>
+            <span class="seg" style="width:16%">05 Sweep Out</span>
+            <span class="seg" style="width:16%">06 Direct</span>
           </div>
           <div class="scrub-fill" id="scrubFill"></div>
           <div class="scrub-thumb" id="scrubThumb"></div>
