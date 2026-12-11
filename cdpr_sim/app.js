@@ -52,7 +52,8 @@ const WIRE_GUIDE = {
 };
 
 const MOTOR = {
-  railX: 192.0,                                  // center along bottom X-rail (front tab 247 < 250 post!)
+  railX: 192.0,                                  // upper X-rail winch center (front tab 247 < 250 post!)
+  lowerRailY: 148.0,                             // lower Y-rail winch center (spool at Y=192.4 clears box!)
   bodyW: 42.3,
   bodyLen: 48.0,
   chamfer: 4.5,
@@ -60,9 +61,9 @@ const MOTOR = {
   bossH: 2.0,
   shaftD: 5.0,
   shaftLen: 22.0,
-  // Horizontal-rail parallel M8 T-nut holder (cad/stepper_holder_parallel.py)
+  // Horizontal-rail parallel M8 T-nut holder (cad/stepper_holder_parallel.py, full top+bottom box)
   flangeT: 8.0,                                  // rear M8 mounting tab thickness
-  boltRearX: -41.8,                              // rear M8 bolt X offset (pitch = 85.3 mm)
+  boltRearX: -43.5,                              // symmetric rear M8 bolt X offset (pitch = 87.0 mm)
   boltFrontX: 43.5,                              // front M8 bolt X offset (right beside spool drum!)
   boltZ: 15.0,                                   // dead center of bottom 3030 horizontal T-slot
   frontFaceInX: 24.0,                            // motor front faceplate inside cradle
@@ -76,6 +77,7 @@ const MOTOR = {
   spoolFlareH: 6.0 * Math.tan((46 * Math.PI) / 180), // 6.213 mm
 };
 const SPOOL_DRUM_CTR_X = MOTOR.spoolRearX + MOTOR.spoolFlangeT + MOTOR.spoolFlareH + MOTOR.spoolDrumW / 2.0; // 44.41 mm
+const OUTER_FACE_X = HALF_W + FRAME.rail;        // 280.0 mm (outer X face of bottom horizontal Y-rails)
 const OUTER_FACE_Y = HALF_D + FRAME.rail;        // 280.0 mm (outer Y face of bottom horizontal X-rails)
 
 const PHONE_MOUNT = {
@@ -84,7 +86,8 @@ const PHONE_MOUNT = {
   lugX: 94.98,                                   // outer_half_l (87.48) + 7.5
   lugY: 46.0,                                    // outer_half_w (42.00) + 4.0
   eyeletZ: 10.5,                                 // hole center above cradle bottom
-  wireAttachZ: 11.8,                             // knot contact inside upper eyelet
+  wireAttachZ: 11.8,                             // upper cable knot contact inside eyelet
+  wireAttachLowerZ: 8.8,                         // lower cable knot contact inside eyelet
   gateSlotX: 80.20,                              // gate_slot_x0 (80.02) + GATE_CLEAR_X (0.18)
   gateCenterZ: 10.275,                           // z_root (1.75) + half_height (8.525)
   phoneL: 160.2,
@@ -680,6 +683,7 @@ async function init() {
   const coordXEl = document.getElementById('coordX');
   const coordYEl = document.getElementById('coordY');
   const coordZEl = document.getElementById('coordZ');
+  const btnLower = document.getElementById('btnLower');
   const btnReset = document.getElementById('btnReset');
   const keycapEls = Array.from(document.querySelectorAll('.keycap[data-key]'));
 
@@ -1053,15 +1057,52 @@ async function init() {
   ]);
 
   // -------------------------------------------------------------------------
-  // 3. Build 4x Rail-Mounted Wire-Guide Clips + 4x Horizontal-Rail Parallel T-Nut Winches
+  // 3. Build 4x Upper + 4x Lower Parallel T-Nut Winches, Rail Clips & Cables
   // -------------------------------------------------------------------------
   const winches = [];
+  const lowerWinches = [];
+  const lowerSystemGroup = new THREE.Group();
+  robotRoot.add(lowerSystemGroup);
   const CABLE_PTS_COUNT = 5; // spoolTangent -> guideOuter -> guideMid -> guideInner -> eyelet
 
+  // Shared helper to populate one parallel M8 T-nut NEMA 17 winch inside its positioned group
+  function populateParallelWinch(parentGroup, dirSign) {
+    const mCradle = new THREE.Mesh(
+      dirSign > 0 ? parallelRightGeom : parallelLeftGeom,
+      mats.petgDark
+    );
+    mCradle.castShadow = true;
+    mCradle.receiveShadow = true;
+    parentGroup.add(mCradle);
+
+    for (const bx of [MOTOR.boltRearX, MOTOR.boltFrontX]) {
+      const m8 = buildM8Fastener(mats);
+      m8.position.set(dirSign * bx, 0, MOTOR.boltZ);
+      parentGroup.add(m8);
+    }
+
+    const motor = buildNema17Motor(mats);
+    motor.position.set(dirSign * MOTOR.frontFaceInX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
+    const motorBasis = new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(0, 0, dirSign), // motor +X
+      new THREE.Vector3(dirSign, 0, 0), // motor +Y (shaft) -> parallel to rail toward corner
+      new THREE.Vector3(0, 1, 0)        // motor +Z (JST connector) -> outward (+Y)!
+    );
+    motor.quaternion.setFromRotationMatrix(motorBasis);
+    parentGroup.add(motor);
+
+    const spoolMount = new THREE.Group();
+    spoolMount.position.set(dirSign * MOTOR.spoolRearX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
+    spoolMount.rotation.z = dirSign > 0 ? -Math.PI / 2 : Math.PI / 2;
+    parentGroup.add(spoolMount);
+
+    const spoolGroup = buildMotorSpoolV2(mats);
+    spoolMount.add(spoolGroup);
+    return spoolGroup;
+  }
+
   for (const c of CORNERS) {
-    // --- Top Rail-Mounted 3D-Printed Wire-Guide Ring Clip ---
-    // Locked into inner T-slot of top horizontal Y-rail (X = sx*250, Y = sy*206, Z = 465)
-    // Basis maps clip local X (T-head wings) -> +Z, local +Y (into rail) -> sx*X, local Z -> sx*Y
+    // === A. UPPER 4-WIRE SYSTEM (Bottom X-rail outer winches -> Top Y-rail clips -> Upper eyelets) ===
     const clipMesh = new THREE.Mesh(wireGuideGeom, mats.guideClip);
     clipMesh.position.set(c.sx * HALF_W, c.sy * WIRE_GUIDE.railY, WIRE_GUIDE.railZ);
     const clipBasis = new THREE.Matrix4().makeBasis(
@@ -1074,7 +1115,6 @@ async function init() {
     clipMesh.receiveShadow = true;
     robotRoot.add(clipMesh);
 
-    // Exact 3D eyelet thread-through guide points inside the smooth 12 x 6 mm elliptical opening
     const eyeX = c.sx * (HALF_W - WIRE_GUIDE.eyeInwardX);
     const eyeZ = WIRE_GUIDE.railZ + WIRE_GUIDE.eyeLowerZOffset;
     const guideOuter = new THREE.Vector3(
@@ -1093,66 +1133,22 @@ async function init() {
       eyeZ - 0.6
     );
 
-    // --- Outside Horizontal-Rail Parallel M8 T-Nut NEMA 17 Winch ---
-    // Bolted flush to outer vertical face (Y = sy*280) of the bottom horizontal X-rail
-    // at X = sx*192, Z = 0..52.8. Zero interior XY footprint; motor shaft & spool run
-    // parallel to the rail toward each corner post (half leverage, ~0.2 deg fleet angle!),
-    // with the open motor casing & white JST connector facing cleanly outward (sy*Y)!
-    const dirSign = c.sx * c.sy; // +1 -> Right STL, -1 -> Left STL (shaft always points toward corner!)
+    const dirSign = c.sx * c.sy;
     const winchGroup = new THREE.Group();
     winchGroup.position.set(c.sx * MOTOR.railX, c.sy * OUTER_FACE_Y, 0);
     winchGroup.rotation.z = c.sy > 0 ? 0 : Math.PI;
     robotRoot.add(winchGroup);
 
-    // Real CAD horizontal-rail parallel M8 T-nut cradle (Right or Left mirror pair)
-    const mCradle = new THREE.Mesh(
-      dirSign > 0 ? parallelRightGeom : parallelLeftGeom,
-      mats.petgDark
-    );
-    mCradle.castShadow = true;
-    mCradle.receiveShadow = true;
-    winchGroup.add(mCradle);
+    const spoolGroup = populateParallelWinch(winchGroup, dirSign);
 
-    // Twin horizontal M8 x 16 mm SHCS + stainless washers + 3030 M8 T-nuts in bottom rail T-slot
-    for (const bx of [MOTOR.boltRearX, MOTOR.boltFrontX]) {
-      const m8 = buildM8Fastener(mats);
-      m8.position.set(dirSign * bx, 0, MOTOR.boltZ);
-      winchGroup.add(m8);
-    }
-
-    // Detailed Shenli SL42S247A NEMA 17 oriented parallel to rail (shaft along dirSign*X,
-    // white 6-pin JST PH connector facing straight outward along +Y!)
-    const motor = buildNema17Motor(mats);
-    motor.position.set(dirSign * MOTOR.frontFaceInX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
-    const motorBasis = new THREE.Matrix4().makeBasis(
-      new THREE.Vector3(0, 0, dirSign), // motor +X
-      new THREE.Vector3(dirSign, 0, 0), // motor +Y (shaft) -> parallel to rail toward corner
-      new THREE.Vector3(0, 1, 0)        // motor +Z (JST connector) -> outward (+Y)!
-    );
-    motor.quaternion.setFromRotationMatrix(motorBasis);
-    winchGroup.add(motor);
-
-    // Symmetric 46-deg flared motor_spool_v2 parallel to rail (rotates with exact inverse kinematics!)
-    const spoolMount = new THREE.Group();
-    spoolMount.position.set(dirSign * MOTOR.spoolRearX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
-    spoolMount.rotation.z = dirSign > 0 ? -Math.PI / 2 : Math.PI / 2;
-    winchGroup.add(spoolMount);
-
-    const spoolGroup = buildMotorSpoolV2(mats);
-    spoolMount.add(spoolGroup);
-
-    // Exact world coordinates of spool drum inward-Y tangent (~0.2 deg fleet angle to top eye!)
     const spoolTangent = new THREE.Vector3(
       c.sx * (MOTOR.railX + SPOOL_DRUM_CTR_X),
       c.sy * (OUTER_FACE_Y + MOTOR.motorCtrY - MOTOR.spoolDrumR),
       MOTOR.motorCtrZ
     );
 
-    // Dynamic 3D cable mesh
     const cable = new DynamicCableMesh(CABLE_PTS_COUNT, 0.58, mats.cable, 8);
     robotRoot.add(cable.mesh);
-
-    const pts = Array.from({ length: CABLE_PTS_COUNT }, () => new THREE.Vector3());
 
     winches.push({
       corner: c,
@@ -1162,7 +1158,70 @@ async function init() {
       spoolGroup,
       spoolTangent,
       cable,
-      pts,
+      pts: Array.from({ length: CABLE_PTS_COUNT }, () => new THREE.Vector3()),
+      homeLength: null,
+    });
+
+    // === B. LOWER 4-WIRE SYSTEM (Bottom Y-rail outer winches -> Bottom Y-rail clips -> Lower eyelets) ===
+    // Toggleable via the minimal "8W" pill / B hotkey (no passive J-hook system yet).
+    // Lower wire threads cleanly from spool (Y=±192.4) into the standing elliptical ring (Y=±208)
+    const lowerClipY = 208.0;
+    const lowerClipMesh = new THREE.Mesh(wireGuideGeom, mats.guideClip);
+    lowerClipMesh.position.set(c.sx * RAIL_CTR_X, c.sy * lowerClipY, FRAME.botRailTopZ);
+    const lowerClipBasis = new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(0, 0, -1), // T-head down into top T-slot, elliptical ring standing UP (+Z)
+      new THREE.Vector3(0, 1, 0)
+    );
+    lowerClipMesh.quaternion.setFromRotationMatrix(lowerClipBasis);
+    lowerClipMesh.castShadow = true;
+    lowerClipMesh.receiveShadow = true;
+    lowerSystemGroup.add(lowerClipMesh);
+
+    // Smooth hook-through points hugging the rounded inner lip of the standing elliptical ring
+    const lGuideOuter = new THREE.Vector3(
+      c.sx * (RAIL_CTR_X + 0.5),
+      c.sy * (lowerClipY - WIRE_GUIDE.eyeHalfThick),
+      42.0
+    );
+    const lGuideMid = new THREE.Vector3(
+      c.sx * (RAIL_CTR_X - 1.2),
+      c.sy * lowerClipY,
+      42.6
+    );
+    const lGuideInner = new THREE.Vector3(
+      c.sx * (RAIL_CTR_X - 3.2),
+      c.sy * (lowerClipY - WIRE_GUIDE.eyeHalfThick),
+      43.2
+    );
+
+    const lowerDirSign = -c.sx * c.sy;
+    const lowerWinchGroup = new THREE.Group();
+    lowerWinchGroup.position.set(c.sx * OUTER_FACE_X, c.sy * MOTOR.lowerRailY, 0);
+    lowerWinchGroup.rotation.z = c.sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+    lowerSystemGroup.add(lowerWinchGroup);
+
+    const lowerSpoolGroup = populateParallelWinch(lowerWinchGroup, lowerDirSign);
+
+    // Cable leaves top drum tangent (+6.4 mm above bottom Y-rail top, +13.4 mm clear of motor box!)
+    const lowerSpoolTangent = new THREE.Vector3(
+      c.sx * (OUTER_FACE_X + MOTOR.motorCtrY),
+      c.sy * (MOTOR.lowerRailY + SPOOL_DRUM_CTR_X),
+      MOTOR.motorCtrZ + MOTOR.spoolDrumR
+    );
+
+    const lowerCable = new DynamicCableMesh(CABLE_PTS_COUNT, 0.56, mats.cable, 8);
+    lowerSystemGroup.add(lowerCable.mesh);
+
+    lowerWinches.push({
+      corner: c,
+      guideOuter: lGuideOuter,
+      guideMid: lGuideMid,
+      guideInner: lGuideInner,
+      spoolGroup: lowerSpoolGroup,
+      spoolTangent: lowerSpoolTangent,
+      cable: lowerCable,
+      pts: Array.from({ length: CABLE_PTS_COUNT }, () => new THREE.Vector3()),
       homeLength: null,
     });
   }
@@ -1250,6 +1309,32 @@ async function init() {
       w.spoolGroup.rotation.y = -(c.sx * c.sy) * (dL / MOTOR.spoolDrumR);
     }
 
+    // Update lower 4-wire cables & bottom Y-rail motor spools
+    for (const lw of lowerWinches) {
+      const c = lw.corner;
+      const ex = state.pos.x + c.sx * PHONE_MOUNT.lugX;
+      const ey = state.pos.y + c.sy * PHONE_MOUNT.lugY;
+      const ez = cradleBottomZ + PHONE_MOUNT.wireAttachLowerZ;
+
+      lw.pts[0].copy(lw.spoolTangent);
+      lw.pts[1].copy(lw.guideOuter);
+      lw.pts[2].copy(lw.guideMid);
+      lw.pts[3].copy(lw.guideInner);
+      lw.pts[4].set(ex, ey, ez);
+      lw.cable.update(lw.pts);
+
+      const totalLen =
+        lw.pts[0].distanceTo(lw.pts[1]) +
+        lw.pts[1].distanceTo(lw.pts[2]) +
+        lw.pts[2].distanceTo(lw.pts[3]) +
+        lw.pts[3].distanceTo(lw.pts[4]);
+
+      if (lw.homeLength === null) lw.homeLength = totalLen;
+      const dL = totalLen - lw.homeLength;
+
+      lw.spoolGroup.rotation.y = -(c.sx * c.sy) * (dL / MOTOR.spoolDrumR);
+    }
+
     // Update live minimal coordinate readout
     coordXEl.textContent = Math.round(state.pos.x);
     coordYEl.textContent = Math.round(state.pos.y);
@@ -1292,7 +1377,21 @@ async function init() {
     controls.update();
   }
 
+  let lowerEnabled = true;
+  function setLowerEnabled(enabled) {
+    lowerEnabled = Boolean(enabled);
+    lowerSystemGroup.visible = lowerEnabled;
+    btnLower.classList.toggle('active', lowerEnabled);
+    btnLower.setAttribute('aria-pressed', String(lowerEnabled));
+    btnLower.innerHTML = `<span class="toggle-dot" aria-hidden="true"></span>${lowerEnabled ? '8W' : '4W'}`;
+  }
+  btnLower.addEventListener('click', () => setLowerEnabled(!lowerEnabled));
+
   window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyB') {
+      setLowerEnabled(!lowerEnabled);
+      return;
+    }
     if (e.code === 'KeyR') {
       resetAll();
       return;

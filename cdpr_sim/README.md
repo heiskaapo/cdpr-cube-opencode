@@ -7,6 +7,7 @@ Minimalistic, real-world 3D simulation of the 30×30 anodized grey aluminum Cabl
 - **Orbit (all angles):** Left-drag · **Pan:** Right-drag · **Zoom:** Scroll
 - **Move X / Y:** `W` `A` `S` `D` or Arrow keys
 - **Move Z (Up / Down):** `E` / `Q` (or `Space` / `Shift`)
+- **Toggle 8-wire / 4-wire (lower corner winches & cables):** `B` (or `8W / 4W` pill)
 - **Reset center & camera:** `R` (or `↺`)
 
 ## Run Locally
