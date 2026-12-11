@@ -1,0 +1,1384 @@
+import * as THREE from 'three';
+import { OrbitControls } from './vendor/OrbitControls.js';
+import { STLLoader } from './vendor/STLLoader.js';
+import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+
+/**
+ * CDPR 3030 — Real-World 3D Cable-Driven Parallel Robot Simulation
+ *
+ * Exact CAD dimensions (millimetres, scaled to metres in Three.js):
+ *  - Frame: 30x30 Slot-8 B-type anodized grey aluminum extrusion cube
+ *    Inner clear opening: 500 x 500 x 420 mm (bottom rails Z=0..30, top rails Z=450..480)
+ *    Outer footprint: 560 x 560 x 480 mm, 24x cast 28 mm corner gussets
+ *  - Top corner cable guides (4x): real CAD 3D-printed 3030 rail-mounted wire-guide
+ *    ring clips (wire_guide_clip_short.stl) locked into the inner T-slots of the top
+ *    3030 rails at (±250, ±206, 465 mm), guiding the fishing wires cleanly through
+ *    each smooth elliptical eyelet
+ *  - Bottom winches (4x): NEMA 17 Shenli SL42S247A steppers in real CAD cradles with
+ *    twist-lock keys, top clips, and symmetric 46-deg Ø20 mm drum / Ø32 mm flange spools
+ *  - End tool: real CAD OnePlus 8 horizontal phone mount cradle + snap-lock orange gate
+ *    with modeled OnePlus 8 smartphone (screen up, triple-camera visible through underside cutout)
+ *  - Kinematics: exact cable lengths through the 4 rail-mounted wire-guide eyelets & spool rotation
+ */
+
+// ---------------------------------------------------------------------------
+// Parametric Mechanical Constants (mm — from cad/params.py, phone_mount.py, rig_app)
+// ---------------------------------------------------------------------------
+const MM = 0.001;
+
+const FRAME = {
+  rail: 30.0,
+  innerW: 500.0,
+  innerD: 500.0,
+  topRailTopZ: 480.0,
+  topRailBotZ: 450.0,
+  botRailTopZ: 30.0,
+};
+
+const HALF_W = FRAME.innerW / 2.0;               // 250 mm
+const HALF_D = FRAME.innerD / 2.0;               // 250 mm
+const RAIL_CTR_X = HALF_W + FRAME.rail / 2.0;    // 265 mm
+const RAIL_CTR_Y = HALF_D + FRAME.rail / 2.0;    // 265 mm
+
+const WIRE_GUIDE = {
+  railY: 206.0,                                  // clears 28 mm corner gusset (206 + 4 = 210 < 222)
+  railZ: FRAME.topRailTopZ - FRAME.rail / 2.0,   // 465.0 mm (center of top horizontal rail T-slot)
+  eyeInwardX: 15.0,                              // inner edge of elliptical hole (6..18 mm from rail face)
+  eyeHalfThick: 3.92,                            // clip half-thickness along Y-rail (7.84 mm total)
+  eyeLowerZOffset: -1.8,                         // wire bears against smooth rounded inner-lower rim
+};
+
+const MOTOR = {
+  railX: 172.0,                                  // clears 28 mm corner gusset (172 + 48 = 220 < 222)
+  bodyW: 42.3,
+  bodyLen: 48.0,
+  chamfer: 4.5,
+  bossD: 22.0,
+  bossH: 2.0,
+  shaftD: 5.0,
+  shaftLen: 22.0,
+  cradleBaseT: 5.5,
+  cradleFrontOutY: 31.0,                         // 24.0 + 7.0 front faceplate
+  twistKeyX: 38.0,
+  topClipZ: 52.0,                                // 5.5 + 42.3 + 4.2
+  spoolRearY: 31.8,                              // cradleFrontOutY + 0.8
+  spoolDrumR: 10.0,                              // Ø20 mm drum root
+  spoolFlangeR: 16.0,                            // Ø32 mm flanges
+  spoolDrumW: 8.0,
+  spoolFlangeT: 2.4,
+  spoolFlareH: 6.0 * Math.tan((46 * Math.PI) / 180), // 6.213 mm
+};
+const SPOOL_DRUM_CTR_Y = MOTOR.spoolRearY + MOTOR.spoolFlangeT + MOTOR.spoolFlareH + MOTOR.spoolDrumW / 2.0; // 44.41 mm
+const MOTOR_CTR_Z = FRAME.botRailTopZ + MOTOR.cradleBaseT + MOTOR.bodyW / 2.0; // 56.65 mm
+
+const PHONE_MOUNT = {
+  cradleH: 16.0,
+  floorT: 3.2,
+  lugX: 94.98,                                   // outer_half_l (87.48) + 7.5
+  lugY: 46.0,                                    // outer_half_w (42.00) + 4.0
+  eyeletZ: 10.5,                                 // hole center above cradle bottom
+  wireAttachZ: 11.8,                             // knot contact inside upper eyelet
+  gateSlotX: 80.20,                              // gate_slot_x0 (80.02) + GATE_CLEAR_X (0.18)
+  gateCenterZ: 10.275,                           // z_root (1.75) + half_height (8.525)
+  phoneL: 160.2,
+  phoneW: 72.9,
+  phoneT: 7.9,
+};
+
+// Safe workspace bounds (mm) keeping mount lugs & cables well inside the 4 corner swivels
+const HOME_POS = { x: 0, y: 0, z: 220 };
+const BOUNDS = {
+  xMin: -102, xMax: 102,
+  yMin: -146, yMax: 146,
+  zMin: 56,   zMax: 365,
+};
+
+// 4 corner definitions matching rig_app/robot_config.json (oikea/vasen, takana/edessä)
+const CORNERS = [
+  { id: 'M1', sx:  1, sy: -1 },  // +X, -Y (right-back)
+  { id: 'M2', sx:  1, sy:  1 },  // +X, +Y (right-front)
+  { id: 'M3', sx: -1, sy: -1 },  // -X, -Y (left-back)
+  { id: 'M4', sx: -1, sy:  1 },  // -X, +Y (left-front)
+];
+
+// ---------------------------------------------------------------------------
+// Procedural Satin Anodized Aluminum Texture
+// ---------------------------------------------------------------------------
+function createAnodizedTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle fine bead-blasted anodized grain + directional extrusion micro-streaks
+  const img = ctx.getImageData(0, 0, size, size);
+  const d = img.data;
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let y = 0; y < size; y++) {
+    const streak = (rand() - 0.5) * 14;
+    for (let x = 0; x < size; x++) {
+      const grain = (rand() - 0.5) * 18;
+      const v = Math.max(0, Math.min(255, Math.round(128 + streak * 0.55 + grain * 0.7)));
+      const idx = (y * size + x) * 4;
+      d[idx] = v;
+      d[idx + 1] = v;
+      d[idx + 2] = v;
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 3);
+  return tex;
+}
+
+// ---------------------------------------------------------------------------
+// Exact 30x30 Slot-8 B-Type Aluminum Extrusion Geometry (mm, along +Z)
+// ---------------------------------------------------------------------------
+function createExtrusion3030Shape() {
+  const s = 15.0;       // half-width (30 mm)
+  const r = 1.5;        // outer corner fillet
+  const sw = 4.0;       // half slot opening (8.0 mm)
+  const lip = 2.4;      // outer lip thickness
+  const cw = 8.1;       // half inner undercut cavity (16.2 mm)
+  const cf = 4.6;       // full cavity depth
+  const cb = 9.0;       // V-taper bottom depth
+  const bw = 3.7;       // half V-taper bottom width (7.4 mm)
+
+  const shape = new THREE.Shape();
+
+  // Helper to rotate a point by angle (0, 90, 180, 270 deg)
+  const rotPt = (x, y, a) => {
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    return [x * c - y * sn, x * sn + y * c];
+  };
+
+  // Trace CCW starting just after bottom-right corner on +X edge -> top-right -> +Y slot -> ...
+  // One canonical side along +Y going CCW from (s, s - r) around top-right fillet across +Y slot to (-s + r, s)
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    const [p0x, p0y] = rotPt(s, s - r, a);
+    if (i === 0) shape.moveTo(p0x, p0y);
+    else shape.lineTo(p0x, p0y);
+
+    // Rounded outer corner (quadratic curve approximates 1.5 mm fillet cleanly)
+    const [cx, cy] = rotPt(s, s, a);
+    const [p1x, p1y] = rotPt(s - r, s, a);
+    shape.quadraticCurveTo(cx, cy, p1x, p1y);
+
+    // Recessed T-slot with 45-deg V-taper cavity
+    const slotPts = [
+      [sw, s],
+      [sw, s - lip],
+      [cw, s - lip],
+      [cw, s - cf],
+      [bw, s - cb],
+      [-bw, s - cb],
+      [-cw, s - cf],
+      [-cw, s - lip],
+      [-sw, s - lip],
+      [-sw, s],
+      [-(s - r), s],
+    ];
+    for (const [lx, ly] of slotPts) {
+      const [wx, wy] = rotPt(lx, ly, a);
+      shape.lineTo(wx, wy);
+    }
+  }
+  shape.closePath();
+
+  // Center M8 tap bore (Ø6.8 mm)
+  const bore = new THREE.Path();
+  bore.absarc(0, 0, 3.4, 0, Math.PI * 2, true);
+  shape.holes.push(bore);
+
+  return shape;
+}
+
+function buildExtrusionBar(lengthMm, material) {
+  const shape = createExtrusion3030Shape();
+  const geom = new THREE.ExtrudeGeometry(shape, {
+    depth: lengthMm,
+    bevelEnabled: false,
+    curveSegments: 4,
+    steps: 1,
+  });
+  geom.computeVertexNormals();
+  const mesh = new THREE.Mesh(geom, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+// ---------------------------------------------------------------------------
+// Cast Aluminum 28x28x28 mm 3030 Inner Corner Gusset
+// ---------------------------------------------------------------------------
+function createGussetGeometry() {
+  const s = 28.0;
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(s, 0);
+  shape.lineTo(s, 3.2);
+  shape.lineTo(3.2, s);
+  shape.lineTo(0, s);
+  shape.closePath();
+
+  const geom = new THREE.ExtrudeGeometry(shape, {
+    depth: 26.0,
+    bevelEnabled: true,
+    bevelThickness: 0.6,
+    bevelSize: 0.5,
+    bevelSegments: 2,
+  });
+  geom.translate(0, 0, -13.0);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+// ---------------------------------------------------------------------------
+// Rounded Rectangle Extrusion Helper (XY plane, Z from 0..height)
+// ---------------------------------------------------------------------------
+function createRoundedRectShape(w, h, r) {
+  const hw = w / 2;
+  const hh = h / 2;
+  const cr = Math.min(r, hw, hh);
+  const s = new THREE.Shape();
+  s.moveTo(-hw + cr, -hh);
+  s.lineTo(hw - cr, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + cr);
+  s.lineTo(hw, hh - cr);
+  s.quadraticCurveTo(hw, hh, hw - cr, hh);
+  s.lineTo(-hw + cr, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - cr);
+  s.lineTo(-hw, -hh + cr);
+  s.quadraticCurveTo(-hw, -hh, -hw + cr, -hh);
+  s.closePath();
+  return s;
+}
+
+function createChamferedRectShape(w, h, ch) {
+  const hw = w / 2;
+  const hh = h / 2;
+  const s = new THREE.Shape();
+  s.moveTo(-hw + ch, -hh);
+  s.lineTo(hw - ch, -hh);
+  s.lineTo(hw, -hh + ch);
+  s.lineTo(hw, hh - ch);
+  s.lineTo(hw - ch, hh);
+  s.lineTo(-hw + ch, hh);
+  s.lineTo(-hw, hh - ch);
+  s.lineTo(-hw, -hh + ch);
+  s.closePath();
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Detailed NEMA 17 Stepper Motor (Shenli SL42S247A, front face Y=0, body -Y)
+// ---------------------------------------------------------------------------
+function buildNema17Motor(mats) {
+  const g = new THREE.Group();
+  const bodyShape = createChamferedRectShape(MOTOR.bodyW, MOTOR.bodyW, MOTOR.chamfer);
+  const endcapT = 8.0;
+  const statorLen = MOTOR.bodyLen - 2 * endcapT;
+
+  const makeSlice = (len, mat, yStart) => {
+    const geom = new THREE.ExtrudeGeometry(bodyShape, { depth: len, bevelEnabled: false });
+    // Extrude is along +Z; rotate -90 around X so +Z -> +Y, wait: we want body along -Y from yStart
+    geom.rotateX(Math.PI / 2); // +Z -> +Y? Check: Rx(+90) maps (x,y,z)->(x,-z,y), so +Z -> -Y!
+    const m = new THREE.Mesh(geom, mat);
+    m.position.y = yStart;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  };
+
+  g.add(makeSlice(endcapT, mats.motorEndcap, 0));
+  g.add(makeSlice(statorLen, mats.motorStator, -endcapT));
+  g.add(makeSlice(endcapT, mats.motorEndcap, -(endcapT + statorLen)));
+
+  // Raised Ø22 mm front pilot boss (+Y)
+  const bossGeom = new THREE.CylinderGeometry(MOTOR.bossD / 2, MOTOR.bossD / 2, MOTOR.bossH, 28);
+  const boss = new THREE.Mesh(bossGeom, mats.motorEndcap);
+  boss.position.y = MOTOR.bossH / 2;
+  g.add(boss);
+
+  // Ø5 mm stainless output shaft (+Y)
+  const shaftGeom = new THREE.CylinderGeometry(MOTOR.shaftD / 2, MOTOR.shaftD / 2, MOTOR.shaftLen, 18);
+  const shaft = new THREE.Mesh(shaftGeom, mats.stainless);
+  shaft.position.y = MOTOR.shaftLen / 2;
+  g.add(shaft);
+
+  // 4 front M3 corner bolt heads visible on stator/endcap
+  const boltGeom = new THREE.CylinderGeometry(2.1, 2.1, 1.5, 12);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const b = new THREE.Mesh(boltGeom, mats.darkSteel);
+      b.position.set(sx * 15.5, -MOTOR.bodyLen - 0.5, sz * 15.5);
+      g.add(b);
+    }
+  }
+
+  // Top-rear white 6-pin JST PH 2.0 mm shrouded header (+Z)
+  const conn = new THREE.Mesh(new THREE.BoxGeometry(14.5, 7.8, 6.0), mats.jstWhite);
+  conn.position.set(0, -MOTOR.bodyLen + 5.5, MOTOR.bodyW / 2 + 3.0);
+  conn.castShadow = true;
+  g.add(conn);
+
+  return g;
+}
+
+// ---------------------------------------------------------------------------
+// Symmetric 46-deg Flared Motor Spool v2 (exact cad/motor_spool_v2.py profile)
+// Axis along local +Y, rear face at Y = 0
+// ---------------------------------------------------------------------------
+function buildMotorSpoolV2(mats) {
+  const g = new THREE.Group();
+  const rDrum = MOTOR.spoolDrumR;
+  const rFlange = MOTOR.spoolFlangeR;
+  const fT = MOTOR.spoolFlangeT;
+  const flareH = MOTOR.spoolFlareH;
+  const drumW = MOTOR.spoolDrumW;
+
+  const y1 = fT;
+  const y2 = y1 + flareH;
+  const y3 = y2 + drumW;
+  const y4 = y3 + flareH;
+  const y5 = y4 + fT;
+
+  const pts = [
+    new THREE.Vector2(2.6, 0),
+    new THREE.Vector2(rFlange - 0.5, 0),
+    new THREE.Vector2(rFlange, 0.5),
+    new THREE.Vector2(rFlange, y1),
+    new THREE.Vector2(rDrum, y2),
+    new THREE.Vector2(rDrum, y3),
+    new THREE.Vector2(rFlange, y4),
+    new THREE.Vector2(rFlange, y5 - 0.7),
+    new THREE.Vector2(rFlange - 0.7, y5),
+    new THREE.Vector2(2.6, y5),
+  ];
+  const latheGeom = new THREE.LatheGeometry(pts, 44);
+  latheGeom.computeVertexNormals();
+  const spoolMesh = new THREE.Mesh(latheGeom, mats.petgOrange);
+  spoolMesh.castShadow = true;
+  spoolMesh.receiveShadow = true;
+  g.add(spoolMesh);
+
+  // Coiled fishing line wound neatly on the Ø20 mm drum root
+  const coilGeom = new THREE.CylinderGeometry(rDrum + 0.55, rDrum + 0.55, drumW - 0.6, 36);
+  const coil = new THREE.Mesh(coilGeom, mats.cableCoil);
+  coil.position.y = (y2 + y3) / 2;
+  g.add(coil);
+
+  // Visual knot-bay pocket & bollard indicator on front face so spool rotation is clearly readable
+  const pocket = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 1.0, 16), mats.petgDark);
+  pocket.position.set(8.8, y5 - 0.25, 0);
+  g.add(pocket);
+
+  const bollard = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.3, 1.2, 14), mats.petgOrange);
+  bollard.position.set(8.8, y5 - 0.1, 0);
+  g.add(bollard);
+
+  // Shaft center cap
+  const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 2.55, 0.8, 16), mats.stainless);
+  hubCap.position.set(0, y5 - 0.3, 0);
+  g.add(hubCap);
+
+  return g;
+}
+
+// ---------------------------------------------------------------------------
+// Modeled OnePlus 8 Smartphone (exact cad/phone_mount.py build_reference_oneplus8)
+// Seated inside cradle at Z = 3.25..11.15 mm, top edge at -X, USB-C at +X, screen +Z
+// ---------------------------------------------------------------------------
+function buildOnePlus8(mats) {
+  const g = new THREE.Group();
+  const L = PHONE_MOUNT.phoneL;      // 160.2 mm
+  const W = PHONE_MOUNT.phoneW;      // 72.9 mm
+  const T = PHONE_MOUNT.phoneT;      // 7.9 mm
+  const z0 = PHONE_MOUNT.floorT + 0.08;
+
+  // 1. Satin Glacial-Slate / Deep Emerald-Grey glass-and-aluminum phone body
+  const bodyShape = createRoundedRectShape(L, W, 8.5);
+  const bodyGeom = new THREE.ExtrudeGeometry(bodyShape, {
+    depth: T - 0.9,
+    bevelEnabled: true,
+    bevelThickness: 0.45,
+    bevelSize: 0.45,
+    bevelSegments: 3,
+  });
+  bodyGeom.computeVertexNormals();
+  const body = new THREE.Mesh(bodyGeom, mats.phoneBody);
+  body.position.z = z0 + 0.45;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  // 2. Brushed aluminum mid-frame perimeter trim band
+  const trimGeom = new THREE.ExtrudeGeometry(createRoundedRectShape(L + 0.15, W + 0.15, 8.5), {
+    depth: 3.4,
+    bevelEnabled: false,
+  });
+  const trim = new THREE.Mesh(trimGeom, mats.phoneRail);
+  trim.position.z = z0 + (T - 3.4) / 2;
+  g.add(trim);
+
+  // 3. Front glossy OLED display glass (+Z face, facing upward)
+  const scrShape = createRoundedRectShape(L - 4.8, W - 3.8, 6.8);
+  const scrGeom = new THREE.ExtrudeGeometry(scrShape, { depth: 0.25, bevelEnabled: false });
+  const screen = new THREE.Mesh(scrGeom, mats.phoneScreen);
+  screen.position.z = z0 + T - 0.06;
+  screen.receiveShadow = true;
+  g.add(screen);
+
+  // Subtle top earpiece speaker slit (-X end of screen)
+  const speaker = new THREE.Mesh(new THREE.BoxGeometry(0.9, 13.5, 0.12), mats.darkSteel);
+  speaker.position.set(-L / 2 + 2.2, 0, z0 + T + 0.16);
+  g.add(speaker);
+
+  // Front punch-hole selfie camera (top-left of screen, -X / -Y)
+  const selfieRing = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 0.14, 18), mats.lensBezel);
+  selfieRing.rotation.x = Math.PI / 2;
+  selfieRing.position.set(-L / 2 + 7.2, -W / 2 + 8.6, z0 + T + 0.17);
+  g.add(selfieRing);
+
+  const selfieGlass = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.18, 16), mats.lensGlass);
+  selfieGlass.rotation.x = Math.PI / 2;
+  selfieGlass.position.set(-L / 2 + 7.2, -W / 2 + 8.6, z0 + T + 0.18);
+  g.add(selfieGlass);
+
+  // 4. Underside Rear Vertical Pill Triple-Camera Island (-Z, clearly visible through flared window!)
+  const camLen = 36.0;
+  const camW = 11.5;
+  const camH = 1.35;
+  const camCx = -L / 2 + 32.0; // -48.1 mm
+  const camShape = createRoundedRectShape(camLen, camW, 5.5);
+  const camGeom = new THREE.ExtrudeGeometry(camShape, {
+    depth: camH,
+    bevelEnabled: true,
+    bevelThickness: 0.2,
+    bevelSize: 0.2,
+    bevelSegments: 2,
+  });
+  const camIsland = new THREE.Mesh(camGeom, mats.camIsland);
+  camIsland.position.set(camCx, 0, z0 - camH - 0.05);
+  camIsland.castShadow = true;
+  g.add(camIsland);
+
+  // Subtle metallic chrome rim around the camera pill
+  const rimGeom = new THREE.ExtrudeGeometry(createRoundedRectShape(camLen + 0.6, camW + 0.6, 5.7), {
+    depth: 0.45,
+    bevelEnabled: false,
+  });
+  const camRim = new THREE.Mesh(rimGeom, mats.phoneRail);
+  camRim.position.set(camCx, 0, z0 - 0.5);
+  g.add(camRim);
+
+  // 3 Individual Optical Lenses (Ultrawide top, 48MP Main middle, Macro bottom)
+  const lensOffsetsX = [-10.8, 0.0, 10.8];
+  const lensRadii = [3.7, 4.1, 3.2];
+  for (let i = 0; i < 3; i++) {
+    const lx = camCx + lensOffsetsX[i];
+    const r = lensRadii[i];
+
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.35, 24), mats.lensBezel);
+    bezel.rotation.x = Math.PI / 2;
+    bezel.position.set(lx, 0, z0 - camH - 0.22);
+    g.add(bezel);
+
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.72, r * 0.72, 0.42, 24), mats.lensGlass);
+    glass.rotation.x = Math.PI / 2;
+    glass.position.set(lx, 0, z0 - camH - 0.24);
+    g.add(glass);
+
+    const pupil = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.32, r * 0.32, 0.46, 18), mats.lensPupil);
+    pupil.rotation.x = Math.PI / 2;
+    pupil.position.set(lx, 0, z0 - camH - 0.25);
+    g.add(pupil);
+  }
+
+  // Dual-tone LED flash beside camera pill (+Y side of pill)
+  const flash = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 0.25, 16), mats.ledFlash);
+  flash.rotation.x = Math.PI / 2;
+  flash.position.set(camCx + 10.5, 9.8, z0 - 0.08);
+  g.add(flash);
+
+  // 5. Physical Side Buttons (aligned with the cradle's 46-deg scalloped cutouts)
+  const btnZ = z0 + T / 2;
+  // Right (+Y): Alert Slider + Power Button
+  const alertSlider = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.9, 2.1), mats.phoneRail);
+  alertSlider.position.set(-L / 2 + 42.0, W / 2 + 0.35, btnZ);
+  g.add(alertSlider);
+
+  const powerBtn = new THREE.Mesh(new THREE.BoxGeometry(13.0, 0.9, 2.1), mats.phoneRail);
+  powerBtn.position.set(-L / 2 + 65.0, W / 2 + 0.35, btnZ);
+  g.add(powerBtn);
+
+  // Left (-Y): Volume Rocker
+  const volBtn = new THREE.Mesh(new THREE.BoxGeometry(24.0, 0.9, 2.1), mats.phoneRail);
+  volBtn.position.set(-L / 2 + 55.0, -W / 2 - 0.35, btnZ);
+  g.add(volBtn);
+
+  // Bottom (+X): Recessed USB-C port aligned with the End-Gate's 21 mm U-cutout
+  const usbc = new THREE.Mesh(new THREE.BoxGeometry(0.8, 9.2, 3.0), mats.darkSteel);
+  usbc.position.set(L / 2 + 0.05, 0, btnZ);
+  g.add(usbc);
+
+  return g;
+}
+
+// ---------------------------------------------------------------------------
+// Pre-allocated Tubular 3D Cable Mesh (zero GC per frame, crisp lighting & shadows)
+// ---------------------------------------------------------------------------
+class DynamicCableMesh {
+  constructor(pointCount, radius, material, radialSegments = 8) {
+    this.pointCount = pointCount;
+    this.radius = radius;
+    this.radialSegments = radialSegments;
+
+    const ringVerts = radialSegments + 1;
+    const vertCount = pointCount * ringVerts;
+    const positions = new Float32Array(vertCount * 3);
+    const normals = new Float32Array(vertCount * 3);
+    const indices = [];
+
+    for (let i = 0; i < pointCount - 1; i++) {
+      for (let j = 0; j < radialSegments; j++) {
+        const a = i * ringVerts + j;
+        const b = (i + 1) * ringVerts + j;
+        const c = (i + 1) * ringVerts + (j + 1);
+        const d = i * ringVerts + (j + 1);
+        indices.push(a, b, d, b, c, d);
+      }
+    }
+
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    this.geometry.setIndex(indices);
+
+    this.mesh = new THREE.Mesh(this.geometry, material);
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = true;
+
+    this._tan = new THREE.Vector3();
+    this._up = new THREE.Vector3();
+    this._n = new THREE.Vector3();
+    this._b = new THREE.Vector3();
+  }
+
+  update(points) {
+    const posAttr = this.geometry.attributes.position;
+    const normAttr = this.geometry.attributes.normal;
+    const posArr = posAttr.array;
+    const normArr = normAttr.array;
+    const segs = this.radialSegments;
+    const ringVerts = segs + 1;
+    const r = this.radius;
+
+    for (let i = 0; i < this.pointCount; i++) {
+      const p = points[i];
+      if (i === 0) {
+        this._tan.subVectors(points[1], points[0]);
+      } else if (i === this.pointCount - 1) {
+        this._tan.subVectors(points[i], points[i - 1]);
+      } else {
+        this._tan.subVectors(points[i + 1], points[i - 1]);
+      }
+      if (this._tan.lengthSq() < 1e-10) this._tan.set(0, 0, 1);
+      else this._tan.normalize();
+
+      // Stable parallel frame orthogonal to tangent
+      if (Math.abs(this._tan.z) < 0.9) this._up.set(0, 0, 1);
+      else this._up.set(1, 0, 0);
+
+      this._n.crossVectors(this._up, this._tan).normalize();
+      this._b.crossVectors(this._tan, this._n).normalize();
+
+      for (let j = 0; j <= segs; j++) {
+        const ang = (j / segs) * Math.PI * 2;
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        const nx = this._n.x * ca + this._b.x * sa;
+        const ny = this._n.y * ca + this._b.y * sa;
+        const nz = this._n.z * ca + this._b.z * sa;
+
+        const idx = (i * ringVerts + j) * 3;
+        posArr[idx] = p.x + nx * r;
+        posArr[idx + 1] = p.y + ny * r;
+        posArr[idx + 2] = p.z + nz * r;
+        normArr[idx] = nx;
+        normArr[idx + 1] = ny;
+        normArr[idx + 2] = nz;
+      }
+    }
+
+    posAttr.needsUpdate = true;
+    normAttr.needsUpdate = true;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main Application Bootstrap
+// ---------------------------------------------------------------------------
+async function init() {
+  const viewport = document.getElementById('viewport');
+  const coordXEl = document.getElementById('coordX');
+  const coordYEl = document.getElementById('coordY');
+  const coordZEl = document.getElementById('coordZ');
+  const btnReset = document.getElementById('btnReset');
+  const keycapEls = Array.from(document.querySelectorAll('.keycap[data-key]'));
+
+  // Renderer
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  viewport.appendChild(renderer.domElement);
+
+  // Scene & PMREM studio environment
+  const scene = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.72;
+
+  // Camera (Three.js Y-up, metres) — crisp 3/4 architectural angle with full unobstructed phone view
+  const camera = new THREE.PerspectiveCamera(35, viewport.clientWidth / viewport.clientHeight, 0.02, 20);
+  const DEFAULT_CAM_POS = new THREE.Vector3(0.52, 0.60, 1.22);
+  const DEFAULT_TARGET = new THREE.Vector3(0.0, 0.225, 0.0);
+  camera.position.copy(DEFAULT_CAM_POS);
+
+  // OrbitControls — full all-angle viewing (360° around + underneath to view rear camera!)
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.copy(DEFAULT_TARGET);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.07;
+  controls.rotateSpeed = 0.82;
+  controls.zoomSpeed = 0.9;
+  controls.panSpeed = 0.75;
+  controls.minDistance = 0.22;
+  controls.maxDistance = 2.4;
+  controls.minPolarAngle = 0.04;
+  controls.maxPolarAngle = Math.PI - 0.06;
+  controls.update();
+
+  // Warm architectural studio lighting
+  const hemiLight = new THREE.HemisphereLight(0xfff7ee, 0xe8b58a, 0.85);
+  scene.add(hemiLight);
+
+  const keyLight = new THREE.DirectionalLight(0xfff3e2, 1.95);
+  keyLight.position.set(1.15, 1.85, 1.10);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.camera.near = 0.3;
+  keyLight.shadow.camera.far = 4.5;
+  keyLight.shadow.camera.left = -0.65;
+  keyLight.shadow.camera.right = 0.65;
+  keyLight.shadow.camera.top = 0.65;
+  keyLight.shadow.camera.bottom = -0.65;
+  keyLight.shadow.bias = -0.0004;
+  keyLight.shadow.radius = 3.2;
+  scene.add(keyLight);
+
+  const rimLight = new THREE.DirectionalLight(0xeef3ff, 0.58);
+  rimLight.position.set(-1.2, 0.9, -1.1);
+  scene.add(rimLight);
+
+  const underBounce = new THREE.DirectionalLight(0xffdfc2, 0.42);
+  underBounce.position.set(0.2, -1.0, 0.4);
+  scene.add(underBounce);
+
+  // Studio floor shadow catcher (FrontSide only — vanishes cleanly when orbiting underneath!)
+  const floorShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 3.2),
+    new THREE.ShadowMaterial({ color: 0x6b3814, opacity: 0.16, side: THREE.FrontSide })
+  );
+  floorShadow.rotation.x = -Math.PI / 2;
+  floorShadow.position.y = -0.0005;
+  floorShadow.receiveShadow = true;
+  scene.add(floorShadow);
+
+  // -------------------------------------------------------------------------
+  // Shared PBR Materials
+  // -------------------------------------------------------------------------
+  const anodizedTex = createAnodizedTexture();
+
+  const mats = {
+    // Anodized grey 6063-T5 aluminum extrusions
+    aluminum: new THREE.MeshStandardMaterial({
+      color: 0xa4aab2,
+      metalness: 0.78,
+      roughness: 0.34,
+      roughnessMap: anodizedTex,
+      bumpMap: anodizedTex,
+      bumpScale: 0.00025,
+    }),
+    // Cast bead-blasted grey aluminum corner gussets
+    gusset: new THREE.MeshStandardMaterial({
+      color: 0x848b94,
+      metalness: 0.72,
+      roughness: 0.46,
+    }),
+    // Matte charcoal-graphite 3D-printed structural PETG (mount cradle, saddles, motor holders)
+    petgDark: new THREE.MeshStandardMaterial({
+      color: 0x3b3f46,
+      metalness: 0.06,
+      roughness: 0.56,
+    }),
+    petgSlate: new THREE.MeshStandardMaterial({
+      color: 0x4b5059,
+      metalness: 0.08,
+      roughness: 0.52,
+    }),
+    // Signature warm signal-orange 3D-printed mechanical PETG (gate, spools, pulley yokes, twist keys)
+    petgOrange: new THREE.MeshStandardMaterial({
+      color: 0xea7226,
+      metalness: 0.05,
+      roughness: 0.44,
+    }),
+    // Matte warm-white 3D-printed PETG for rail-mounted wire-guide hooks (matches CAD renders)
+    guideClip: new THREE.MeshStandardMaterial({
+      color: 0xeee8df,
+      metalness: 0.04,
+      roughness: 0.46,
+    }),
+    // NEMA 17 materials
+    motorEndcap: new THREE.MeshStandardMaterial({
+      color: 0xb7bdc4,
+      metalness: 0.80,
+      roughness: 0.30,
+    }),
+    motorStator: new THREE.MeshStandardMaterial({
+      color: 0x202328,
+      metalness: 0.35,
+      roughness: 0.55,
+    }),
+    stainless: new THREE.MeshStandardMaterial({
+      color: 0xc9cfd6,
+      metalness: 0.90,
+      roughness: 0.22,
+    }),
+    darkSteel: new THREE.MeshStandardMaterial({
+      color: 0x2a2d33,
+      metalness: 0.60,
+      roughness: 0.42,
+    }),
+    jstWhite: new THREE.MeshStandardMaterial({
+      color: 0xf0ece6,
+      metalness: 0.02,
+      roughness: 0.60,
+    }),
+    rubberFoot: new THREE.MeshStandardMaterial({
+      color: 0x25272b,
+      metalness: 0.04,
+      roughness: 0.88,
+    }),
+    // Taut dark braided fishing wire
+    cable: new THREE.MeshStandardMaterial({
+      color: 0x262b33,
+      metalness: 0.20,
+      roughness: 0.38,
+    }),
+    cableCoil: new THREE.MeshStandardMaterial({
+      color: 0x2f353f,
+      metalness: 0.18,
+      roughness: 0.48,
+    }),
+    // OnePlus 8 smartphone materials
+    phoneBody: new THREE.MeshPhysicalMaterial({
+      color: 0x274d5a,
+      metalness: 0.42,
+      roughness: 0.24,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.16,
+    }),
+    phoneRail: new THREE.MeshStandardMaterial({
+      color: 0x7d8f98,
+      metalness: 0.84,
+      roughness: 0.24,
+    }),
+    phoneScreen: new THREE.MeshPhysicalMaterial({
+      color: 0x0c0f13,
+      metalness: 0.08,
+      roughness: 0.07,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      reflectivity: 0.95,
+    }),
+    camIsland: new THREE.MeshPhysicalMaterial({
+      color: 0x111317,
+      metalness: 0.15,
+      roughness: 0.12,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.08,
+    }),
+    lensBezel: new THREE.MeshStandardMaterial({
+      color: 0x3b4048,
+      metalness: 0.85,
+      roughness: 0.25,
+    }),
+    lensGlass: new THREE.MeshPhysicalMaterial({
+      color: 0x101d2e,
+      metalness: 0.15,
+      roughness: 0.05,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+    }),
+    lensPupil: new THREE.MeshStandardMaterial({
+      color: 0x05070b,
+      metalness: 0.2,
+      roughness: 0.15,
+    }),
+    ledFlash: new THREE.MeshStandardMaterial({
+      color: 0xffe4b5,
+      emissive: 0x3b2c12,
+      roughness: 0.25,
+      metalness: 0.1,
+    }),
+  };
+
+  // -------------------------------------------------------------------------
+  // Robot Root in exact CAD Coordinates (mm, Z-up, +X right, +Y away)
+  // -------------------------------------------------------------------------
+  const robotRoot = new THREE.Group();
+  robotRoot.scale.setScalar(MM);
+  robotRoot.rotation.x = -Math.PI / 2;
+  scene.add(robotRoot);
+
+  // -------------------------------------------------------------------------
+  // 1. 30x30 Anodized Grey Aluminum Extrusion Frame + 24 Corner Gussets
+  // -------------------------------------------------------------------------
+  const frameGroup = new THREE.Group();
+  robotRoot.add(frameGroup);
+
+  // 4 Vertical corner posts (Z: 0..480 mm)
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      const post = buildExtrusionBar(FRAME.topRailTopZ, mats.aluminum);
+      post.position.set(sx * RAIL_CTR_X, sy * RAIL_CTR_Y, 0);
+      frameGroup.add(post);
+
+      // Subtle low-profile leveling pad under each post
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(28.5, 28.5, 2.0), mats.rubberFoot);
+      foot.position.set(sx * RAIL_CTR_X, sy * RAIL_CTR_Y, -1.0);
+      frameGroup.add(foot);
+    }
+  }
+
+  // 4 Horizontal X-rails (2 bottom at Z=15, 2 top at Z=465; spanning X = -250..+250)
+  for (const sy of [-1, 1]) {
+    for (const zc of [FRAME.rail / 2, FRAME.topRailTopZ - FRAME.rail / 2]) {
+      const bar = buildExtrusionBar(FRAME.innerW, mats.aluminum);
+      bar.rotation.y = Math.PI / 2;
+      bar.position.set(-HALF_W, sy * RAIL_CTR_Y, zc);
+      frameGroup.add(bar);
+    }
+  }
+
+  // 4 Horizontal Y-rails (2 bottom at Z=15, 2 top at Z=465; spanning Y = -250..+250)
+  for (const sx of [-1, 1]) {
+    for (const zc of [FRAME.rail / 2, FRAME.topRailTopZ - FRAME.rail / 2]) {
+      const bar = buildExtrusionBar(FRAME.innerD, mats.aluminum);
+      bar.rotation.x = -Math.PI / 2;
+      bar.position.set(sx * RAIL_CTR_X, -HALF_D, zc);
+      frameGroup.add(bar);
+    }
+  }
+
+  // 24 Cast Aluminum Inner Corner Gussets (3 per corner at all 8 cube corners)
+  const gussetGeom = createGussetGeometry();
+  const addCornerGussets = (sx, sy, isTop) => {
+    const cornerG = new THREE.Group();
+    const rotZ =
+      sx === -1 && sy === -1 ? 0 :
+      sx ===  1 && sy === -1 ? Math.PI / 2 :
+      sx ===  1 && sy ===  1 ? Math.PI : -Math.PI / 2;
+    cornerG.position.set(sx * HALF_W, sy * HALF_D, isTop ? FRAME.topRailTopZ : 0);
+    cornerG.rotation.z = rotZ;
+    if (!isTop) {
+      // Mirror vertically across Z so gussets sit inside bottom corner (Z: 0..58)
+      cornerG.scale.z = -1;
+    }
+
+    // Horizontal inner gusset between X and Y rails (Z = -15)
+    const gh = new THREE.Mesh(gussetGeom, mats.gusset);
+    gh.position.set(0.2, 0.2, -15.0);
+    gh.castShadow = true;
+    gh.receiveShadow = true;
+    cornerG.add(gh);
+
+    // Vertical gusset under Rail X (X in [0..28], Z in [-58..-30], centered at Y = -15)
+    const gvx = new THREE.Mesh(gussetGeom, mats.gusset);
+    gvx.rotation.x = -Math.PI / 2;
+    gvx.position.set(0.2, -15.0, -30.2);
+    gvx.castShadow = true;
+    cornerG.add(gvx);
+
+    // Vertical gusset under Rail Y (Y in [0..28], Z in [-58..-30], centered at X = -15)
+    const gvy = new THREE.Mesh(gussetGeom, mats.gusset);
+    gvy.rotation.order = 'ZYX';
+    gvy.rotation.z = Math.PI / 2;
+    gvy.rotation.x = -Math.PI / 2;
+    gvy.position.set(-15.0, 0.2, -30.2);
+    gvy.castShadow = true;
+    cornerG.add(gvy);
+
+    frameGroup.add(cornerG);
+  };
+
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      addCornerGussets(sx, sy, true);
+      addCornerGussets(sx, sy, false);
+    }
+  }
+
+  // Subtle floor footprint crosshair under the end tool for effortless 3D depth perception
+  const floorMarker = new THREE.Group();
+  floorMarker.position.z = 0.6;
+  const ringGeom = new THREE.RingGeometry(11.0, 12.6, 40);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xe86f24,
+    transparent: true,
+    opacity: 0.38,
+    side: THREE.FrontSide,
+    depthWrite: false,
+  });
+  floorMarker.add(new THREE.Mesh(ringGeom, ringMat));
+  const dotMat = new THREE.MeshBasicMaterial({
+    color: 0xe86f24,
+    transparent: true,
+    opacity: 0.55,
+    side: THREE.FrontSide,
+    depthWrite: false,
+  });
+  floorMarker.add(new THREE.Mesh(new THREE.CircleGeometry(2.4, 20), dotMat));
+  robotRoot.add(floorMarker);
+
+  // Subtle translucent inner floor boundary square so cage base reads cleanly
+  const boundPts = [
+    new THREE.Vector3(-HALF_W, -HALF_D, 0.4),
+    new THREE.Vector3( HALF_W, -HALF_D, 0.4),
+    new THREE.Vector3( HALF_W,  HALF_D, 0.4),
+    new THREE.Vector3(-HALF_W,  HALF_D, 0.4),
+    new THREE.Vector3(-HALF_W, -HALF_D, 0.4),
+  ];
+  const boundLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(boundPts),
+    new THREE.LineBasicMaterial({ color: 0xb87442, transparent: true, opacity: 0.22 })
+  );
+  robotRoot.add(boundLine);
+
+  // -------------------------------------------------------------------------
+  // 2. Load Real CAD STL Assets in Parallel
+  // -------------------------------------------------------------------------
+  const loader = new STLLoader();
+  const loadSTL = (path) =>
+    new Promise((resolve, reject) => {
+      loader.load(path, (geom) => {
+        geom.computeVertexNormals();
+        resolve(geom);
+      }, undefined, reject);
+    });
+
+  const [
+    wireGuideGeom,
+    motorCradleGeom,
+    twistKeyGeom,
+    topClipGeom,
+    phoneCradleGeom,
+    phoneGateGeom,
+  ] = await Promise.all([
+    loadSTL('./assets/wire_guide_clip_short.stl'),
+    loadSTL('./assets/05_motor_cradle.stl'),
+    loadSTL('./assets/06_twist_lock_key.stl'),
+    loadSTL('./assets/07_motor_top_clip.stl'),
+    loadSTL('./assets/09_phone_mount_cradle.stl'),
+    loadSTL('./assets/10_phone_mount_gate.stl'),
+  ]);
+
+  // Center twist-lock key geometry to its assembly local frame
+  twistKeyGeom.translate(0, 0, -3.75);
+
+  // -------------------------------------------------------------------------
+  // 3. Build 4x Rail-Mounted Wire-Guide Clips + 4x Bottom NEMA 17 Winches + 4x Cables
+  // -------------------------------------------------------------------------
+  const winches = [];
+  const CABLE_PTS_COUNT = 5; // spoolTangent -> guideOuter -> guideMid -> guideInner -> eyelet
+
+  for (const c of CORNERS) {
+    // --- Top Rail-Mounted 3D-Printed Wire-Guide Ring Clip ---
+    // Locked into inner T-slot of top horizontal Y-rail (X = sx*250, Y = sy*206, Z = 465)
+    // Basis maps clip local X (T-head wings) -> +Z, local +Y (into rail) -> sx*X, local Z -> sx*Y
+    const clipMesh = new THREE.Mesh(wireGuideGeom, mats.guideClip);
+    clipMesh.position.set(c.sx * HALF_W, c.sy * WIRE_GUIDE.railY, WIRE_GUIDE.railZ);
+    const clipBasis = new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(c.sx, 0, 0),
+      new THREE.Vector3(0, c.sx, 0)
+    );
+    clipMesh.quaternion.setFromRotationMatrix(clipBasis);
+    clipMesh.castShadow = true;
+    clipMesh.receiveShadow = true;
+    robotRoot.add(clipMesh);
+
+    // Exact 3D eyelet thread-through guide points inside the smooth 12 x 6 mm elliptical opening
+    const eyeX = c.sx * (HALF_W - WIRE_GUIDE.eyeInwardX);
+    const eyeZ = WIRE_GUIDE.railZ + WIRE_GUIDE.eyeLowerZOffset;
+    const guideOuter = new THREE.Vector3(
+      eyeX,
+      c.sy * (WIRE_GUIDE.railY + WIRE_GUIDE.eyeHalfThick),
+      eyeZ - 0.6
+    );
+    const guideMid = new THREE.Vector3(
+      eyeX,
+      c.sy * WIRE_GUIDE.railY,
+      eyeZ + 0.8
+    );
+    const guideInner = new THREE.Vector3(
+      eyeX - c.sx * 1.2,
+      c.sy * (WIRE_GUIDE.railY - WIRE_GUIDE.eyeHalfThick),
+      eyeZ - 0.6
+    );
+
+    // --- Bottom Horizontal-Rail NEMA 17 Motor Winch Assembly ---
+    const winchGroup = new THREE.Group();
+    winchGroup.position.set(c.sx * MOTOR.railX, c.sy * RAIL_CTR_Y, FRAME.botRailTopZ);
+    // Point motor shaft & spool inward toward Y = 0
+    winchGroup.rotation.z = c.sy < 0 ? 0 : Math.PI;
+    robotRoot.add(winchGroup);
+
+    // Real CAD boltless motor cradle
+    const mCradle = new THREE.Mesh(motorCradleGeom, mats.petgDark);
+    mCradle.castShadow = true;
+    mCradle.receiveShadow = true;
+    winchGroup.add(mCradle);
+
+    // Twin orange twist-lock keys locked in bottom 3030 T-slot
+    for (const kx of [-MOTOR.twistKeyX, MOTOR.twistKeyX]) {
+      const key = new THREE.Mesh(twistKeyGeom, mats.petgOrange);
+      key.rotation.y = Math.PI / 2;
+      key.position.set(kx, 0, 0);
+      key.castShadow = true;
+      winchGroup.add(key);
+    }
+
+    // Slide-in top retaining clip
+    const topClip = new THREE.Mesh(topClipGeom, mats.petgSlate);
+    topClip.rotation.x = Math.PI;
+    topClip.position.z = MOTOR.topClipZ;
+    topClip.castShadow = true;
+    winchGroup.add(topClip);
+
+    // Detailed Shenli SL42S247A NEMA 17 stepper motor inside cradle
+    const motor = buildNema17Motor(mats);
+    motor.position.set(0, MOTOR.bodyLen / 2.0, MOTOR.cradleBaseT + MOTOR.bodyW / 2.0);
+    winchGroup.add(motor);
+
+    // Symmetric 46-deg flared motor_spool_v2 (rotates with exact inverse kinematics!)
+    const spoolGroup = buildMotorSpoolV2(mats);
+    spoolGroup.position.set(0, MOTOR.spoolRearY, MOTOR.cradleBaseT + MOTOR.bodyW / 2.0);
+    winchGroup.add(spoolGroup);
+
+    // Exact world coordinates of spool drum outer tangent (facing vertical post corner)
+    const spoolDrumY = c.sy * (RAIL_CTR_Y - SPOOL_DRUM_CTR_Y);
+    const spoolTangent = new THREE.Vector3(
+      c.sx * (MOTOR.railX + MOTOR.spoolDrumR),
+      spoolDrumY,
+      MOTOR_CTR_Z
+    );
+
+    // Dynamic 3D cable mesh
+    const cable = new DynamicCableMesh(CABLE_PTS_COUNT, 0.58, mats.cable, 8);
+    robotRoot.add(cable.mesh);
+
+    const pts = Array.from({ length: CABLE_PTS_COUNT }, () => new THREE.Vector3());
+
+    winches.push({
+      corner: c,
+      guideOuter,
+      guideMid,
+      guideInner,
+      spoolGroup,
+      spoolTangent,
+      cable,
+      pts,
+      homeLength: null,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. End-Effector: Real CAD Phone Mount Cradle + Orange Gate + OnePlus 8
+  // -------------------------------------------------------------------------
+  const eeGroup = new THREE.Group();
+  robotRoot.add(eeGroup);
+
+  // Offset vertically by -cradleH/2 so eeGroup.position is the cradle's geometric center
+  const eeModel = new THREE.Group();
+  eeModel.position.z = -PHONE_MOUNT.cradleH / 2.0;
+  eeGroup.add(eeModel);
+
+  // Real CAD OnePlus 8 cradle
+  const cradleMesh = new THREE.Mesh(phoneCradleGeom, mats.petgDark);
+  cradleMesh.castShadow = true;
+  cradleMesh.receiveShadow = true;
+  eeModel.add(cradleMesh);
+
+  // Real CAD snap-locking End-Gate (orange PETG, inverse of printable Ry(-90))
+  const gateMesh = new THREE.Mesh(phoneGateGeom, mats.petgOrange);
+  gateMesh.rotation.y = Math.PI / 2;
+  gateMesh.position.set(PHONE_MOUNT.gateSlotX, 0, PHONE_MOUNT.gateCenterZ);
+  gateMesh.castShadow = true;
+  gateMesh.receiveShadow = true;
+  eeModel.add(gateMesh);
+
+  // Modeled OnePlus 8 smartphone seated inside the cradle
+  const oneplus8 = buildOnePlus8(mats);
+  eeModel.add(oneplus8);
+
+  // Small dark knot collar rings at each of the 4 diagonal corner eyelets
+  const knotGeom = new THREE.TorusGeometry(1.35, 0.45, 8, 16);
+  for (const c of CORNERS) {
+    const knot = new THREE.Mesh(knotGeom, mats.cable);
+    knot.position.set(c.sx * PHONE_MOUNT.lugX, c.sy * PHONE_MOUNT.lugY, PHONE_MOUNT.wireAttachZ);
+    knot.rotation.z = Math.atan2(c.sy, c.sx) + Math.PI / 2;
+    knot.rotation.x = Math.PI / 2;
+    eeModel.add(knot);
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. Exact Cable-Wrap Kinematics & Mechanical Animation Update
+  // -------------------------------------------------------------------------
+  const state = {
+    pos: { ...HOME_POS },
+    vel: { x: 0, y: 0, z: 0 },
+    homing: false,
+  };
+
+  function updateKinematics() {
+    eeGroup.position.set(state.pos.x, state.pos.y, state.pos.z);
+    floorMarker.position.x = state.pos.x;
+    floorMarker.position.y = state.pos.y;
+
+    const cradleBottomZ = state.pos.z - PHONE_MOUNT.cradleH / 2.0;
+
+    for (const w of winches) {
+      const c = w.corner;
+      const ex = state.pos.x + c.sx * PHONE_MOUNT.lugX;
+      const ey = state.pos.y + c.sy * PHONE_MOUNT.lugY;
+      const ez = cradleBottomZ + PHONE_MOUNT.wireAttachZ;
+
+      // Build exact 3D cable path: spool tangent -> thread through 3D-printed rail wire-guide eye -> phone eyelet
+      w.pts[0].copy(w.spoolTangent);
+      w.pts[1].copy(w.guideOuter);
+      w.pts[2].copy(w.guideMid);
+      w.pts[3].copy(w.guideInner);
+      w.pts[4].set(ex, ey, ez);
+      w.cable.update(w.pts);
+
+      // Exact total cable length -> NEMA 17 motor spool rotation (Ø20 mm drum)
+      const totalLen =
+        w.pts[0].distanceTo(w.pts[1]) +
+        w.pts[1].distanceTo(w.pts[2]) +
+        w.pts[2].distanceTo(w.pts[3]) +
+        w.pts[3].distanceTo(w.pts[4]);
+
+      if (w.homeLength === null) w.homeLength = totalLen;
+      const dL = totalLen - w.homeLength;
+
+      // Motor spool rotates around its shaft (local Y in winchGroup)
+      w.spoolGroup.rotation.y = (c.sx * (c.sy < 0 ? -1 : 1)) * (dL / MOTOR.spoolDrumR);
+    }
+
+    // Update live minimal coordinate readout
+    coordXEl.textContent = Math.round(state.pos.x);
+    coordYEl.textContent = Math.round(state.pos.y);
+    coordZEl.textContent = Math.round(state.pos.z);
+  }
+
+  // Initial pose
+  updateKinematics();
+
+  // -------------------------------------------------------------------------
+  // 6. Smooth Keyboard & Interactive Pill Controls (X, Y, Z translation)
+  // -------------------------------------------------------------------------
+  const pressedKeys = new Set();
+  const pointerKeys = new Set();
+
+  const KEY_TO_HUD = {
+    KeyW: 'KeyW', ArrowUp: 'KeyW',
+    KeyS: 'KeyS', ArrowDown: 'KeyS',
+    KeyA: 'KeyA', ArrowLeft: 'KeyA',
+    KeyD: 'KeyD', ArrowRight: 'KeyD',
+    KeyE: 'KeyE', Space: 'KeyE', PageUp: 'KeyE',
+    KeyQ: 'KeyQ', ShiftLeft: 'KeyQ', ShiftRight: 'KeyQ', PageDown: 'KeyQ',
+  };
+
+  function syncKeycapHighlights() {
+    const activeHud = new Set();
+    for (const k of pressedKeys) {
+      if (KEY_TO_HUD[k]) activeHud.add(KEY_TO_HUD[k]);
+    }
+    for (const k of pointerKeys) activeHud.add(k);
+    for (const el of keycapEls) {
+      el.classList.toggle('active', activeHud.has(el.dataset.key));
+    }
+  }
+
+  function resetAll() {
+    state.homing = true;
+    camera.position.copy(DEFAULT_CAM_POS);
+    controls.target.copy(DEFAULT_TARGET);
+    controls.update();
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyR') {
+      resetAll();
+      return;
+    }
+    if (KEY_TO_HUD[e.code]) {
+      e.preventDefault();
+      state.homing = false;
+      pressedKeys.add(e.code);
+      syncKeycapHighlights();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (pressedKeys.delete(e.code)) {
+      syncKeycapHighlights();
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    pressedKeys.clear();
+    pointerKeys.clear();
+    syncKeycapHighlights();
+  });
+
+  // Allow pressing/holding the minimal keycaps directly with mouse/touch too
+  for (const el of keycapEls) {
+    const code = el.dataset.key;
+    const onDown = (e) => {
+      e.preventDefault();
+      state.homing = false;
+      pointerKeys.add(code);
+      syncKeycapHighlights();
+    };
+    const onUp = () => {
+      pointerKeys.delete(code);
+      syncKeycapHighlights();
+    };
+    el.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  btnReset.addEventListener('click', resetAll);
+
+  // Resize handling
+  window.addEventListener('resize', () => {
+    const w = viewport.clientWidth;
+    const h = viewport.clientHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+  });
+
+  // -------------------------------------------------------------------------
+  // 7. Render & Physics Loop
+  // -------------------------------------------------------------------------
+  const MAX_SPEED = 145.0; // mm/s smooth real-world translation
+  const ACCEL_RATE = 14.0;
+  let lastTime = performance.now();
+
+  function isActive(codes) {
+    for (const code of codes) {
+      if (pressedKeys.has(code) || pointerKeys.has(code)) return true;
+    }
+    return false;
+  }
+
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    lastTime = now;
+
+    if (state.homing) {
+      const k = 1 - Math.exp(-8.5 * dt);
+      state.pos.x += (HOME_POS.x - state.pos.x) * k;
+      state.pos.y += (HOME_POS.y - state.pos.y) * k;
+      state.pos.z += (HOME_POS.z - state.pos.z) * k;
+      state.vel.x = state.vel.y = state.vel.z = 0;
+      if (
+        Math.hypot(
+          state.pos.x - HOME_POS.x,
+          state.pos.y - HOME_POS.y,
+          state.pos.z - HOME_POS.z
+        ) < 0.15
+      ) {
+        state.pos.x = HOME_POS.x;
+        state.pos.y = HOME_POS.y;
+        state.pos.z = HOME_POS.z;
+        state.homing = false;
+      }
+      updateKinematics();
+    } else {
+      let ix = 0;
+      let iy = 0;
+      let iz = 0;
+      if (isActive(['KeyD', 'ArrowRight'])) ix += 1;
+      if (isActive(['KeyA', 'ArrowLeft']))  ix -= 1;
+      if (isActive(['KeyW', 'ArrowUp']))    iy += 1;
+      if (isActive(['KeyS', 'ArrowDown']))  iy -= 1;
+      if (isActive(['KeyE', 'Space', 'PageUp']))                 iz += 1;
+      if (isActive(['KeyQ', 'ShiftLeft', 'ShiftRight', 'PageDown'])) iz -= 1;
+
+      const mag = Math.hypot(ix, iy, iz);
+      const tx = mag > 0 ? (ix / mag) * MAX_SPEED : 0;
+      const ty = mag > 0 ? (iy / mag) * MAX_SPEED : 0;
+      const tz = mag > 0 ? (iz / mag) * MAX_SPEED : 0;
+
+      const blend = 1 - Math.exp(-ACCEL_RATE * dt);
+      state.vel.x += (tx - state.vel.x) * blend;
+      state.vel.y += (ty - state.vel.y) * blend;
+      state.vel.z += (tz - state.vel.z) * blend;
+
+      if (Math.abs(state.vel.x) < 0.05 && tx === 0) state.vel.x = 0;
+      if (Math.abs(state.vel.y) < 0.05 && ty === 0) state.vel.y = 0;
+      if (Math.abs(state.vel.z) < 0.05 && tz === 0) state.vel.z = 0;
+
+      if (state.vel.x !== 0 || state.vel.y !== 0 || state.vel.z !== 0) {
+        state.pos.x = Math.max(BOUNDS.xMin, Math.min(BOUNDS.xMax, state.pos.x + state.vel.x * dt));
+        state.pos.y = Math.max(BOUNDS.yMin, Math.min(BOUNDS.yMax, state.pos.y + state.vel.y * dt));
+        state.pos.z = Math.max(BOUNDS.zMin, Math.min(BOUNDS.zMax, state.pos.z + state.vel.z * dt));
+        updateKinematics();
+      }
+    }
+
+    controls.update();
+    renderer.render(scene, camera);
+  }
+
+  requestAnimationFrame(animate);
+}
+
+init().catch((err) => {
+  console.error('CDPR Simulation failed to initialize:', err);
+});

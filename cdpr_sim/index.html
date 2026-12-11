@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CDPR 3030 · Simulation</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <div id="viewport" aria-label="Interactive 3D CDPR robot simulation"></div>
+
+    <!-- Minimal floating identity & live XYZ coordinates -->
+    <header class="hud-top-left">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>CDPR 3030</h1>
+      </div>
+      <div class="coords" aria-live="polite">
+        <span><em>X</em><b id="coordX">0</b></span>
+        <span class="sep">·</span>
+        <span><em>Y</em><b id="coordY">0</b></span>
+        <span class="sep">·</span>
+        <span><em>Z</em><b id="coordZ">220</b><small>mm</small></span>
+      </div>
+    </header>
+
+    <!-- Single ultra-minimal floating key control bar -->
+    <footer class="hud-dock" aria-label="Movement controls">
+      <div class="key-group" data-axis="xy">
+        <span class="axis-tag">XY</span>
+        <button class="keycap" data-key="KeyW" title="Forward (+Y)">W</button>
+        <button class="keycap" data-key="KeyA" title="Left (-X)">A</button>
+        <button class="keycap" data-key="KeyS" title="Back (-Y)">S</button>
+        <button class="keycap" data-key="KeyD" title="Right (+X)">D</button>
+      </div>
+      <span class="dock-div" aria-hidden="true"></span>
+      <div class="key-group" data-axis="z">
+        <span class="axis-tag">Z</span>
+        <button class="keycap" data-key="KeyE" title="Up (+Z)">E</button>
+        <button class="keycap" data-key="KeyQ" title="Down (-Z)">Q</button>
+      </div>
+      <span class="dock-div" aria-hidden="true"></span>
+      <button class="reset-btn" id="btnReset" title="Center tool & view (R)">↺</button>
+    </footer>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
