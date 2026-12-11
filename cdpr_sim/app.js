@@ -14,11 +14,11 @@ import { RoomEnvironment } from './vendor/RoomEnvironment.js';
  *    ring clips (wire_guide_clip_short.stl) locked into the inner T-slots of the top
  *    3030 rails at (±250, ±206, 465 mm), guiding the fishing wires cleanly through
  *    each smooth elliptical eyelet
- *  - Bottom winches (4x): NEMA 17 Shenli SL42S247A steppers in real CAD vertical-rail
- *    M8 T-nut side-mount holders (09_side_motor_cradle.stl) bolted to the outside of
- *    the 4 vertical corner posts (zero XY interior footprint, open casing & JST connector
- *    facing outward, 2x M8x16 SHCS + washers + M8 T-nuts per motor), with symmetric
- *    46-deg Ø20 mm drum / Ø32 mm flange spools
+ *  - Bottom winches (4x): NEMA 17 Shenli SL42S247A steppers in real CAD horizontal-rail
+ *    parallel M8 T-nut holders (11/12_parallel_motor_cradle_right/left.stl) bolted onto
+ *    the outside face of the bottom horizontal X-rails (zero XY interior footprint,
+ *    motor body & Ø20 mm spool parallel to the rail, half the cantilever leverage at
+ *    35.4 mm, open casing & JST connector facing outward, 2x M8x16 SHCS + T-nuts)
  *  - End tool: real CAD OnePlus 8 horizontal phone mount cradle + snap-lock orange gate
  *    with modeled OnePlus 8 smartphone (screen up, triple-camera visible through underside cutout)
  *  - Kinematics: exact cable lengths through the 4 rail-mounted wire-guide eyelets & spool rotation
@@ -52,6 +52,7 @@ const WIRE_GUIDE = {
 };
 
 const MOTOR = {
+  railX: 192.0,                                  // center along bottom X-rail (front tab 247 < 250 post!)
   bodyW: 42.3,
   bodyLen: 48.0,
   chamfer: 4.5,
@@ -59,24 +60,23 @@ const MOTOR = {
   bossH: 2.0,
   shaftD: 5.0,
   shaftLen: 22.0,
-  // Vertical-rail M8 T-nut side holder (cad/stepper_holder_side.py)
-  holderTotalH: 98.8,
-  holderCtrZ: 49.4,                              // motor center above holder bottom
-  boltOffsetZ: 37.9,                             // ±37.9 mm (75.8 mm M8 bolt pitch)
+  // Horizontal-rail parallel M8 T-nut holder (cad/stepper_holder_parallel.py)
   flangeT: 8.0,                                  // rear M8 mounting tab thickness
-  rearGap: 1.0,                                  // gap from vertical 3030 rail face to motor rear
-  frontFaceInY: 49.0,                            // rearGap (1.0) + bodyLen (48.0)
-  frontFaceOutY: 56.0,                           // frontFaceInY + front wall (7.0)
-  spoolRearY: 56.8,                              // frontFaceOutY + 0.8
+  boltRearX: -41.8,                              // rear M8 bolt X offset (pitch = 85.3 mm)
+  boltFrontX: 43.5,                              // front M8 bolt X offset (right beside spool drum!)
+  boltZ: 15.0,                                   // dead center of bottom 3030 horizontal T-slot
+  frontFaceInX: 24.0,                            // motor front faceplate inside cradle
+  spoolRearX: 31.8,                              // outer faceplate (31.0) + 0.8 mm clearance
+  motorCtrY: 35.4,                               // 35.4 mm outward from rail face (half vertical leverage!)
+  motorCtrZ: 26.4,                               // 5.0 mm floor + 21.4 mm half-cage
   spoolDrumR: 10.0,                              // Ø20 mm drum root
   spoolFlangeR: 16.0,                            // Ø32 mm flanges
   spoolDrumW: 8.0,
   spoolFlangeT: 2.4,
   spoolFlareH: 6.0 * Math.tan((46 * Math.PI) / 180), // 6.213 mm
-  mountCtrZ: 109.4,                              // world Z of motor shaft centerline (bottom tab at Z=60)
 };
-const SPOOL_DRUM_CTR_Y = MOTOR.spoolRearY + MOTOR.spoolFlangeT + MOTOR.spoolFlareH + MOTOR.spoolDrumW / 2.0; // 69.41 mm
-const OUTER_FACE_Y = HALF_D + FRAME.rail;        // 280.0 mm (outer Y face of vertical corner posts)
+const SPOOL_DRUM_CTR_X = MOTOR.spoolRearX + MOTOR.spoolFlangeT + MOTOR.spoolFlareH + MOTOR.spoolDrumW / 2.0; // 44.41 mm
+const OUTER_FACE_Y = HALF_D + FRAME.rail;        // 280.0 mm (outer Y face of bottom horizontal X-rails)
 
 const PHONE_MOUNT = {
   cradleH: 16.0,
@@ -1040,27 +1040,20 @@ async function init() {
 
   const [
     wireGuideGeom,
-    sideMotorCradleGeom,
+    parallelRightGeom,
+    parallelLeftGeom,
     phoneCradleGeom,
     phoneGateGeom,
   ] = await Promise.all([
     loadSTL('./assets/wire_guide_clip_short.stl'),
-    loadSTL('./assets/09_side_motor_cradle.stl'),
+    loadSTL('./assets/11_parallel_motor_cradle_right.stl'),
+    loadSTL('./assets/12_parallel_motor_cradle_left.stl'),
     loadSTL('./assets/09_phone_mount_cradle.stl'),
     loadSTL('./assets/10_phone_mount_gate.stl'),
   ]);
 
-  // Inverse of orient_for_print() in cad/stepper_holder_side.py, centered at motor Z centerline:
-  //   1) translate(-49.4, +27.0, -26.4) -> (-z_asm, y_asm, x_asm)
-  //   2) rotateY(+90 deg)               -> (x_asm, y_asm, z_asm) with Y=0 on rail face, +X open side
-  //   3) translate(0, 0, -49.4)         -> center Z at motor centerline (symmetric ±49.4 mm)
-  sideMotorCradleGeom.translate(-49.4, 27.0, -26.4);
-  sideMotorCradleGeom.rotateY(Math.PI / 2);
-  sideMotorCradleGeom.translate(0, 0, -MOTOR.holderCtrZ);
-  sideMotorCradleGeom.computeVertexNormals();
-
   // -------------------------------------------------------------------------
-  // 3. Build 4x Rail-Mounted Wire-Guide Clips + 4x Outside Vertical-Rail T-Nut Winches
+  // 3. Build 4x Rail-Mounted Wire-Guide Clips + 4x Horizontal-Rail Parallel T-Nut Winches
   // -------------------------------------------------------------------------
   const winches = [];
   const CABLE_PTS_COUNT = 5; // spoolTangent -> guideOuter -> guideMid -> guideInner -> eyelet
@@ -1100,50 +1093,59 @@ async function init() {
       eyeZ - 0.6
     );
 
-    // --- Outside Vertical-Rail M8 T-Nut Side-Mounted NEMA 17 Winch ---
-    // Bolted flush to outer Y face (Y = sy*280) of each vertical 3030 post (X = sx*265),
-    // spending zero XY area inside the cage; symmetric flip places open motor casing (+X)
-    // and white JST connector facing outward (sx*X) on all 4 corners!
+    // --- Outside Horizontal-Rail Parallel M8 T-Nut NEMA 17 Winch ---
+    // Bolted flush to outer vertical face (Y = sy*280) of the bottom horizontal X-rail
+    // at X = sx*192, Z = 0..52.8. Zero interior XY footprint; motor shaft & spool run
+    // parallel to the rail toward each corner post (half leverage, ~0.2 deg fleet angle!),
+    // with the open motor casing & white JST connector facing cleanly outward (sy*Y)!
+    const dirSign = c.sx * c.sy; // +1 -> Right STL, -1 -> Left STL (shaft always points toward corner!)
     const winchGroup = new THREE.Group();
-    winchGroup.position.set(c.sx * RAIL_CTR_X, c.sy * OUTER_FACE_Y, MOTOR.mountCtrZ);
-    const winchBasis = new THREE.Matrix4().makeBasis(
-      new THREE.Vector3(c.sx, 0, 0),       // local +X (open casing side) -> outward along sx*X
-      new THREE.Vector3(0, c.sy, 0),       // local +Y (shaft & spool)    -> outward along sy*Y
-      new THREE.Vector3(0, 0, c.sx * c.sy) // right-handed vertical axis (holder is top-bottom symmetric)
-    );
-    winchGroup.quaternion.setFromRotationMatrix(winchBasis);
+    winchGroup.position.set(c.sx * MOTOR.railX, c.sy * OUTER_FACE_Y, 0);
+    winchGroup.rotation.z = c.sy > 0 ? 0 : Math.PI;
     robotRoot.add(winchGroup);
 
-    // Real CAD M8-bolted vertical-rail side motor cradle
-    const mCradle = new THREE.Mesh(sideMotorCradleGeom, mats.petgDark);
+    // Real CAD horizontal-rail parallel M8 T-nut cradle (Right or Left mirror pair)
+    const mCradle = new THREE.Mesh(
+      dirSign > 0 ? parallelRightGeom : parallelLeftGeom,
+      mats.petgDark
+    );
     mCradle.castShadow = true;
     mCradle.receiveShadow = true;
     winchGroup.add(mCradle);
 
-    // Twin M8 x 16 mm SHCS + stainless washers + 3030 M8 T-nuts in vertical rail T-slot
-    for (const bz of [-MOTOR.boltOffsetZ, MOTOR.boltOffsetZ]) {
+    // Twin horizontal M8 x 16 mm SHCS + stainless washers + 3030 M8 T-nuts in bottom rail T-slot
+    for (const bx of [MOTOR.boltRearX, MOTOR.boltFrontX]) {
       const m8 = buildM8Fastener(mats);
-      m8.position.set(0, 0, bz);
+      m8.position.set(dirSign * bx, 0, MOTOR.boltZ);
       winchGroup.add(m8);
     }
 
-    // Detailed Shenli SL42S247A NEMA 17 stepper motor rotated +90 deg about Y so the
-    // white 6-pin JST PH connector exits cleanly out the open outward-facing +X side
+    // Detailed Shenli SL42S247A NEMA 17 oriented parallel to rail (shaft along dirSign*X,
+    // white 6-pin JST PH connector facing straight outward along +Y!)
     const motor = buildNema17Motor(mats);
-    motor.position.set(0, MOTOR.frontFaceInY, 0);
-    motor.rotation.y = Math.PI / 2;
+    motor.position.set(dirSign * MOTOR.frontFaceInX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
+    const motorBasis = new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(0, 0, dirSign), // motor +X
+      new THREE.Vector3(dirSign, 0, 0), // motor +Y (shaft) -> parallel to rail toward corner
+      new THREE.Vector3(0, 1, 0)        // motor +Z (JST connector) -> outward (+Y)!
+    );
+    motor.quaternion.setFromRotationMatrix(motorBasis);
     winchGroup.add(motor);
 
-    // Symmetric 46-deg flared motor_spool_v2 (rotates with exact inverse kinematics!)
-    const spoolGroup = buildMotorSpoolV2(mats);
-    spoolGroup.position.set(0, MOTOR.spoolRearY, 0);
-    winchGroup.add(spoolGroup);
+    // Symmetric 46-deg flared motor_spool_v2 parallel to rail (rotates with exact inverse kinematics!)
+    const spoolMount = new THREE.Group();
+    spoolMount.position.set(dirSign * MOTOR.spoolRearX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
+    spoolMount.rotation.z = dirSign > 0 ? -Math.PI / 2 : Math.PI / 2;
+    winchGroup.add(spoolMount);
 
-    // Exact world coordinates of spool drum inward-X tangent (clears flange, cage, post & top rail!)
+    const spoolGroup = buildMotorSpoolV2(mats);
+    spoolMount.add(spoolGroup);
+
+    // Exact world coordinates of spool drum inward-Y tangent (~0.2 deg fleet angle to top eye!)
     const spoolTangent = new THREE.Vector3(
-      c.sx * (RAIL_CTR_X - MOTOR.spoolDrumR),
-      c.sy * (OUTER_FACE_Y + SPOOL_DRUM_CTR_Y),
-      MOTOR.mountCtrZ
+      c.sx * (MOTOR.railX + SPOOL_DRUM_CTR_X),
+      c.sy * (OUTER_FACE_Y + MOTOR.motorCtrY - MOTOR.spoolDrumR),
+      MOTOR.motorCtrZ
     );
 
     // Dynamic 3D cable mesh
@@ -1244,8 +1246,8 @@ async function init() {
       if (w.homeLength === null) w.homeLength = totalLen;
       const dL = totalLen - w.homeLength;
 
-      // Motor spool rotates around its outward shaft (local +Y = world sy*Y)
-      w.spoolGroup.rotation.y = (c.sx * c.sy) * (dL / MOTOR.spoolDrumR);
+      // Motor spool rotates around its rail-parallel shaft (world sx*X)
+      w.spoolGroup.rotation.y = -(c.sx * c.sy) * (dL / MOTOR.spoolDrumR);
     }
 
     // Update live minimal coordinate readout
