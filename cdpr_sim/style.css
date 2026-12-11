@@ -93,6 +93,26 @@ html, body {
   color: var(--ink);
 }
 
+.limit-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #b84a0e;
+  background: rgba(232, 111, 36, 0.16);
+  border: 1px solid rgba(232, 111, 36, 0.34);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.coords.orient {
+  opacity: 0.88;
+  transition: opacity 0.2s ease;
+}
+
+.coords.orient.disabled {
+  opacity: 0.36;
+}
+
 .coords {
   display: inline-flex;
   align-items: baseline;
@@ -153,6 +173,12 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  transition: opacity 0.2s ease;
+}
+
+.key-group.disabled {
+  opacity: 0.36;
+  pointer-events: none;
 }
 
 .axis-tag {

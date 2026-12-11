@@ -95,12 +95,21 @@ const PHONE_MOUNT = {
   phoneT: 7.9,
 };
 
-// Safe workspace bounds (mm) keeping mount lugs & cables well inside the 4 corner swivels
+// Safe base translation bounds (mm) — exact 6-DOF pose feasibility is enforced dynamically by the wrench & collision solver
 const HOME_POS = { x: 0, y: 0, z: 220 };
+const HOME_ROT = { roll: 0, pitch: 0, yaw: 0 }; // degrees
 const BOUNDS = {
-  xMin: -102, xMax: 102,
-  yMin: -146, yMax: 146,
-  zMin: 56,   zMax: 365,
+  xMin: -125, xMax: 125,
+  yMin: -165, yMax: 165,
+  zMin: 56,   zMax: 375,
+};
+
+const PHYSICS = {
+  payloadMassKg: 0.225,                          // OnePlus 8 (~180 g) + PETG cradle & gate (~45 g)
+  gravity: 9.81,                                 // m/s² -> 2.207 N downward weight
+  tMinN: 0.35,                                   // minimum positive cable tension (no slack wires!)
+  tMaxN: 18.0,                                   // safe NEMA 17 working tension on Ø20 mm drum
+  minCableGapMm: 6.0,                            // minimum 3D clearance between separate cables
 };
 
 // 4 corner definitions matching rig_app/robot_config.json (oikea/vasen, takana/edessä)
@@ -676,6 +685,202 @@ class DynamicCableMesh {
 }
 
 // ---------------------------------------------------------------------------
+// Real-World 6-DOF CDPR Physics & Geometry Feasibility Engine
+//   1) Rigid frame & floor clearance for all 8 rotated phone-mount corners
+//   2) Local-space AABB segment test (no cable may slice through phone/cradle)
+//   3) Exact 3D segment-to-segment cable-to-cable anti-tangle clearance
+//   4) Exact 6x8 positive-tension static wrench equilibrium (W * t = [0,0,mg,0,0,0])
+//      via Householder QR (8x6) -> 2D nullspace -> 16-half-plane convex polygon clipping
+// ---------------------------------------------------------------------------
+const MOUNT_BOX_CORNERS = [];
+for (const sx of [-1, 1]) {
+  for (const sy of [-1, 1]) {
+    for (const sz of [-8.0, 10.8]) {
+      MOUNT_BOX_CORNERS.push(new THREE.Vector3(sx * 101.4, sy * 52.4, sz));
+    }
+  }
+}
+
+function segmentIntersectsAABB(p0, p1, bMin, bMax) {
+  let tMin = 0.0;
+  let tMax = 1.0;
+  const dirs = [p1.x - p0.x, p1.y - p0.y, p1.z - p0.z];
+  const orig = [p0.x, p0.y, p0.z];
+  const mins = [bMin.x, bMin.y, bMin.z];
+  const maxs = [bMax.x, bMax.y, bMax.z];
+
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(dirs[i]) < 1e-8) {
+      if (orig[i] < mins[i] || orig[i] > maxs[i]) return false;
+    } else {
+      let t1 = (mins[i] - orig[i]) / dirs[i];
+      let t2 = (maxs[i] - orig[i]) / dirs[i];
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) return false;
+    }
+  }
+  return tMax >= 0.0 && tMin <= 1.0;
+}
+
+function segmentDistanceSq3D(p1, q1, p2, q2) {
+  const d1x = q1.x - p1.x, d1y = q1.y - p1.y, d1z = q1.z - p1.z;
+  const d2x = q2.x - p2.x, d2y = q2.y - p2.y, d2z = q2.z - p2.z;
+  const rx = p1.x - p2.x,  ry = p1.y - p2.y,  rz = p1.z - p2.z;
+  const a = d1x * d1x + d1y * d1y + d1z * d1z;
+  const e = d2x * d2x + d2y * d2y + d2z * d2z;
+  const f = d2x * rx + d2y * ry + d2z * rz;
+
+  let s = 0, t = 0;
+  if (a <= 1e-10 && e <= 1e-10) {
+    return rx * rx + ry * ry + rz * rz;
+  }
+  if (a <= 1e-10) {
+    t = Math.max(0, Math.min(1, f / e));
+  } else {
+    const c = d1x * rx + d1y * ry + d1z * rz;
+    if (e <= 1e-10) {
+      s = Math.max(0, Math.min(1, -c / a));
+    } else {
+      const b = d1x * d2x + d1y * d2y + d1z * d2z;
+      const denom = a * e - b * b;
+      s = denom > 1e-10 ? Math.max(0, Math.min(1, (b * f - c * e) / denom)) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = Math.max(0, Math.min(1, -c / a));
+      } else if (t > 1) {
+        t = 1;
+        s = Math.max(0, Math.min(1, (b - c) / a));
+      }
+    }
+  }
+  const dx = rx + d1x * s - d2x * t;
+  const dy = ry + d1y * s - d2y * t;
+  const dz = rz + d1z * s - d2z * t;
+  return dx * dx + dy * dy + dz * dz;
+}
+
+function clipConvexPoly2D(poly, a, b, c) {
+  // Keep points satisfying a*x + b*y + c >= 0
+  if (poly.length === 0) return poly;
+  const out = [];
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const p1 = poly[i];
+    const p2 = poly[(i + 1) % n];
+    const v1 = a * p1[0] + b * p1[1] + c;
+    const v2 = a * p2[0] + b * p2[1] + c;
+    if (v1 >= -1e-9) out.push(p1);
+    if ((v1 > 1e-9 && v2 < -1e-9) || (v1 < -1e-9 && v2 > 1e-9)) {
+      const t = v1 / (v1 - v2);
+      out.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Exact 6x8 positive-tension static wrench equilibrium solver:
+ * Solves W * t = [0, 0, mg, 0, 0, 0]^T subject to tMin <= t_i <= tMax (i=0..7)
+ * using Householder QR on W^T (8x6) to obtain minimum-norm t0 + 2D nullspace (n1, n2),
+ * then exact 2D half-plane intersection of the 16 tension bounds.
+ */
+function solveWrench8Cable(W, mg, tMin, tMax) {
+  // Build A = W^T (8 rows x 6 cols) and Q = I_8
+  const A = Array.from({ length: 8 }, (_, r) =>
+    Array.from({ length: 6 }, (_, c) => W[c][r])
+  );
+  const Q = Array.from({ length: 8 }, (_, r) =>
+    Array.from({ length: 8 }, (_, c) => (r === c ? 1.0 : 0.0))
+  );
+
+  // Householder QR: A = Q * R
+  for (let k = 0; k < 6; k++) {
+    let normSq = 0;
+    for (let i = k; i < 8; i++) normSq += A[i][k] * A[i][k];
+    const norm = Math.sqrt(normSq);
+    if (norm < 1e-8) return null;
+
+    const sign = A[k][k] >= 0 ? 1 : -1;
+    const v = new Float64Array(8);
+    v[k] = A[k][k] + sign * norm;
+    for (let i = k + 1; i < 8; i++) v[i] = A[i][k];
+
+    let vNormSq = 0;
+    for (let i = k; i < 8; i++) vNormSq += v[i] * v[i];
+    if (vNormSq < 1e-14) continue;
+    const beta = 2.0 / vNormSq;
+
+    // Apply H = I - beta * v * v^T from the left to A[:, k..5]
+    for (let j = k; j < 6; j++) {
+      let dot = 0;
+      for (let i = k; i < 8; i++) dot += v[i] * A[i][j];
+      const s = beta * dot;
+      for (let i = k; i < 8; i++) A[i][j] -= s * v[i];
+    }
+
+    // Accumulate Q = Q * H (apply H from the right to Q[:, k..7])
+    for (let i = 0; i < 8; i++) {
+      let dot = 0;
+      for (let j = k; j < 8; j++) dot += Q[i][j] * v[j];
+      const s = beta * dot;
+      for (let j = k; j < 8; j++) Q[i][j] -= s * v[j];
+    }
+  }
+
+  // Check full rank of R (6x6 upper triangular in A[0..5][0..5])
+  for (let k = 0; k < 6; k++) {
+    if (Math.abs(A[k][k]) < 1e-5) return null;
+  }
+
+  // Solve R^T * y = b (forward substitution; R^T[i][j] = A[j][i])
+  const b = [0, 0, mg, 0, 0, 0];
+  const y = new Float64Array(6);
+  for (let i = 0; i < 6; i++) {
+    let sum = b[i];
+    for (let j = 0; j < i; j++) sum -= A[j][i] * y[j];
+    y[i] = sum / A[i][i];
+  }
+
+  // Minimum-norm particular solution t0 = Q[:, 0..5] * y, nullspace basis n1 = Q[:, 6], n2 = Q[:, 7]
+  const t0 = new Float64Array(8);
+  const n1 = new Float64Array(8);
+  const n2 = new Float64Array(8);
+  for (let i = 0; i < 8; i++) {
+    let s = 0;
+    for (let j = 0; j < 6; j++) s += Q[i][j] * y[j];
+    t0[i] = s;
+    n1[i] = Q[i][6];
+    n2[i] = Q[i][7];
+  }
+
+  // Clip 2D feasible tension polygon in (alpha, beta)
+  let poly = [[-200, -200], [200, -200], [200, 200], [-200, 200]];
+  for (let i = 0; i < 8; i++) {
+    poly = clipConvexPoly2D(poly, n1[i], n2[i], t0[i] - tMin);
+    if (poly.length < 3) return null;
+    poly = clipConvexPoly2D(poly, -n1[i], -n2[i], tMax - t0[i]);
+    if (poly.length < 3) return null;
+  }
+
+  // Centroid of feasible polygon gives a balanced, well-centered positive tension vector
+  let cx = 0, cy = 0;
+  for (const p of poly) { cx += p[0]; cy += p[1]; }
+  cx /= poly.length;
+  cy /= poly.length;
+
+  const tensions = new Float64Array(8);
+  for (let i = 0; i < 8; i++) {
+    const ti = t0[i] + cx * n1[i] + cy * n2[i];
+    if (ti < tMin - 1e-4 || ti > tMax + 1e-4) return null;
+    tensions[i] = ti;
+  }
+  return tensions;
+}
+
+// ---------------------------------------------------------------------------
 // Main Application Bootstrap
 // ---------------------------------------------------------------------------
 async function init() {
@@ -683,6 +888,12 @@ async function init() {
   const coordXEl = document.getElementById('coordX');
   const coordYEl = document.getElementById('coordY');
   const coordZEl = document.getElementById('coordZ');
+  const rotREl = document.getElementById('rotR');
+  const rotPEl = document.getElementById('rotP');
+  const rotYEl = document.getElementById('rotY');
+  const orientRow = document.getElementById('orientRow');
+  const limitTag = document.getElementById('limitTag');
+  const rpyGroup = document.getElementById('rpyGroup');
   const btnLower = document.getElementById('btnLower');
   const btnReset = document.getElementById('btnReset');
   const keycapEls = Array.from(document.querySelectorAll('.keycap[data-key]'));
@@ -1266,36 +1477,188 @@ async function init() {
   }
 
   // -------------------------------------------------------------------------
-  // 5. Exact Cable-Wrap Kinematics & Mechanical Animation Update
+  // 5. Real-World 6-DOF Kinematics, Wrench Feasibility & Collision Solver
   // -------------------------------------------------------------------------
   const state = {
     pos: { ...HOME_POS },
+    rot: { ...HOME_ROT }, // degrees: roll (X), pitch (Y), yaw (Z)
     vel: { x: 0, y: 0, z: 0 },
+    rotVel: { roll: 0, pitch: 0, yaw: 0 },
     homing: false,
+    leveling: false,
+    limitReason: '',
+    limitFlashUntil: 0,
   };
+
+  eeGroup.rotation.order = 'ZYX';
+
+  // Pre-allocated local attachment vectors relative to eeGroup origin (cradle center = cradleBot + 8 mm)
+  const localUpperAnchors = CORNERS.map(
+    (c) => new THREE.Vector3(c.sx * PHONE_MOUNT.lugX, c.sy * PHONE_MOUNT.lugY, PHONE_MOUNT.wireAttachZ - PHONE_MOUNT.cradleH / 2.0)
+  );
+  const localLowerAnchors = CORNERS.map(
+    (c) => new THREE.Vector3(c.sx * PHONE_MOUNT.lugX, c.sy * PHONE_MOUNT.lugY, PHONE_MOUNT.wireAttachLowerZ - PHONE_MOUNT.cradleH / 2.0)
+  );
+  const PHONE_AABB_MIN = new THREE.Vector3(-87.8, -42.5, -8.2);
+  const PHONE_AABB_MAX = new THREE.Vector3( 87.8,  42.5, 11.2);
+  const DEG2RAD = Math.PI / 180;
+
+  // Scratch vectors/matrices for zero-GC 6-DOF pose validation
+  const _euler = new THREE.Euler(0, 0, 0, 'ZYX');
+  const _quat = new THREE.Quaternion();
+  const _invQuat = new THREE.Quaternion();
+  const _posV = new THREE.Vector3();
+  const _tmpV = new THREE.Vector3();
+  const _tmpV2 = new THREE.Vector3();
+  const _tmpDir = new THREE.Vector3();
+  const _tmpCross = new THREE.Vector3();
+  const _worldUp = Array.from({ length: 4 }, () => new THREE.Vector3());
+  const _worldLo = Array.from({ length: 4 }, () => new THREE.Vector3());
+
+  let lowerEnabled = true;
+
+  function evaluatePose6DOF(pos, rotDeg, is8W) {
+    // Hard sanity bounds
+    if (
+      pos.x < BOUNDS.xMin || pos.x > BOUNDS.xMax ||
+      pos.y < BOUNDS.yMin || pos.y > BOUNDS.yMax ||
+      pos.z < BOUNDS.zMin || pos.z > BOUNDS.zMax
+    ) {
+      return { ok: false, reason: 'Frame limit' };
+    }
+    if (!is8W && (Math.abs(rotDeg.roll) > 0.05 || Math.abs(rotDeg.pitch) > 0.05 || Math.abs(rotDeg.yaw) > 0.05)) {
+      return { ok: false, reason: '8W required' };
+    }
+
+    _euler.set(rotDeg.roll * DEG2RAD, rotDeg.pitch * DEG2RAD, rotDeg.yaw * DEG2RAD, 'ZYX');
+    _quat.setFromEuler(_euler);
+    _invQuat.copy(_quat).invert();
+    _posV.set(pos.x, pos.y, pos.z);
+
+    // 1. Rigid cage interior & floor clearance for all 8 rotated phone-mount corners
+    for (let i = 0; i < MOUNT_BOX_CORNERS.length; i++) {
+      _tmpV.copy(MOUNT_BOX_CORNERS[i]).applyQuaternion(_quat).add(_posV);
+      if (
+        Math.abs(_tmpV.x) > 232.0 ||
+        Math.abs(_tmpV.y) > 228.0 ||
+        _tmpV.z < 34.0 ||
+        _tmpV.z > 430.0
+      ) {
+        return { ok: false, reason: 'Frame limit' };
+      }
+    }
+
+    // Compute world attachment points & check local-space phone/cradle cable clearance
+    for (let i = 0; i < 4; i++) {
+      _worldUp[i].copy(localUpperAnchors[i]).applyQuaternion(_quat).add(_posV);
+
+      // Local-frame cable clearance against phone + cradle body (start 2 mm past lug eyelet)
+      _tmpV.copy(winches[i].guideInner).sub(_posV).applyQuaternion(_invQuat);
+      _tmpDir.copy(_tmpV).sub(localUpperAnchors[i]);
+      const upLen = _tmpDir.length();
+      if (upLen < 35.0) return { ok: false, reason: 'Frame limit' };
+      _tmpV2.copy(localUpperAnchors[i]).addScaledVector(_tmpDir, 2.5 / upLen);
+      if (segmentIntersectsAABB(_tmpV2, _tmpV, PHONE_AABB_MIN, PHONE_AABB_MAX)) {
+        return { ok: false, reason: 'Phone clearance' };
+      }
+
+      if (is8W) {
+        _worldLo[i].copy(localLowerAnchors[i]).applyQuaternion(_quat).add(_posV);
+        _tmpV.copy(lowerWinches[i].guideInner).sub(_posV).applyQuaternion(_invQuat);
+        _tmpDir.copy(_tmpV).sub(localLowerAnchors[i]);
+        const loLen = _tmpDir.length();
+        if (loLen < 35.0) return { ok: false, reason: 'Frame limit' };
+        _tmpV2.copy(localLowerAnchors[i]).addScaledVector(_tmpDir, 2.5 / loLen);
+        if (segmentIntersectsAABB(_tmpV2, _tmpV, PHONE_AABB_MIN, PHONE_AABB_MAX)) {
+          return { ok: false, reason: 'Phone clearance' };
+        }
+      }
+    }
+
+    // 2. Cable-to-cable anti-tangle clearance (every non-shared-corner pair of active cables)
+    const minGapSq = PHYSICS.minCableGapMm * PHYSICS.minCableGapMm;
+    const segA = [];
+    const segB = [];
+    const segCorner = [];
+    for (let i = 0; i < 4; i++) {
+      segA.push(winches[i].guideInner); segB.push(_worldUp[i]); segCorner.push(i);
+    }
+    if (is8W) {
+      for (let i = 0; i < 4; i++) {
+        segA.push(lowerWinches[i].guideInner); segB.push(_worldLo[i]); segCorner.push(i);
+      }
+    }
+    for (let i = 0; i < segA.length; i++) {
+      for (let j = i + 1; j < segA.length; j++) {
+        if (segCorner[i] === segCorner[j]) continue;
+        if (segmentDistanceSq3D(segA[i], segB[i], segA[j], segB[j]) < minGapSq) {
+          return { ok: false, reason: 'Cable clearance' };
+        }
+      }
+    }
+
+    // 3. Exact static wrench equilibrium (all cables must stay strictly taut!)
+    if (is8W) {
+      const W = Array.from({ length: 6 }, () => new Float64Array(8));
+      for (let i = 0; i < 4; i++) {
+        // Upper cable i
+        _tmpV.copy(localUpperAnchors[i]).applyQuaternion(_quat); // r_i in mm
+        _tmpDir.copy(winches[i].guideInner).sub(_worldUp[i]).normalize();
+        _tmpCross.copy(_tmpV).multiplyScalar(MM).cross(_tmpDir);
+        W[0][i] = _tmpDir.x; W[1][i] = _tmpDir.y; W[2][i] = _tmpDir.z;
+        W[3][i] = _tmpCross.x; W[4][i] = _tmpCross.y; W[5][i] = _tmpCross.z;
+
+        // Lower cable 4+i
+        _tmpV.copy(localLowerAnchors[i]).applyQuaternion(_quat);
+        _tmpDir.copy(lowerWinches[i].guideInner).sub(_worldLo[i]).normalize();
+        _tmpCross.copy(_tmpV).multiplyScalar(MM).cross(_tmpDir);
+        W[0][4 + i] = _tmpDir.x; W[1][4 + i] = _tmpDir.y; W[2][4 + i] = _tmpDir.z;
+        W[3][4 + i] = _tmpCross.x; W[4][4 + i] = _tmpCross.y; W[5][4 + i] = _tmpCross.z;
+      }
+
+      const mg = PHYSICS.payloadMassKg * PHYSICS.gravity;
+      const tensions = solveWrench8Cable(W, mg, PHYSICS.tMinN, PHYSICS.tMaxN);
+      if (!tensions) {
+        return { ok: false, reason: 'Tension limit' };
+      }
+      return { ok: true, tensions };
+    }
+
+    // 4W suspended mode: verify all 4 upper cables pull upward & inward cleanly
+    for (let i = 0; i < 4; i++) {
+      if (winches[i].guideInner.z - _worldUp[i].z < 45.0) {
+        return { ok: false, reason: 'Tension limit' };
+      }
+    }
+    return { ok: true, tensions: null };
+  }
 
   function updateKinematics() {
     eeGroup.position.set(state.pos.x, state.pos.y, state.pos.z);
+    eeGroup.rotation.set(
+      state.rot.roll * DEG2RAD,
+      state.rot.pitch * DEG2RAD,
+      state.rot.yaw * DEG2RAD
+    );
     floorMarker.position.x = state.pos.x;
     floorMarker.position.y = state.pos.y;
 
-    const cradleBottomZ = state.pos.z - PHONE_MOUNT.cradleH / 2.0;
+    _euler.set(state.rot.roll * DEG2RAD, state.rot.pitch * DEG2RAD, state.rot.yaw * DEG2RAD, 'ZYX');
+    _quat.setFromEuler(_euler);
+    _posV.set(state.pos.x, state.pos.y, state.pos.z);
 
-    for (const w of winches) {
+    for (let i = 0; i < 4; i++) {
+      const w = winches[i];
       const c = w.corner;
-      const ex = state.pos.x + c.sx * PHONE_MOUNT.lugX;
-      const ey = state.pos.y + c.sy * PHONE_MOUNT.lugY;
-      const ez = cradleBottomZ + PHONE_MOUNT.wireAttachZ;
+      _tmpV.copy(localUpperAnchors[i]).applyQuaternion(_quat).add(_posV);
 
-      // Build exact 3D cable path: spool tangent -> thread through 3D-printed rail wire-guide eye -> phone eyelet
       w.pts[0].copy(w.spoolTangent);
       w.pts[1].copy(w.guideOuter);
       w.pts[2].copy(w.guideMid);
       w.pts[3].copy(w.guideInner);
-      w.pts[4].set(ex, ey, ez);
+      w.pts[4].copy(_tmpV);
       w.cable.update(w.pts);
 
-      // Exact total cable length -> NEMA 17 motor spool rotation (Ø20 mm drum)
       const totalLen =
         w.pts[0].distanceTo(w.pts[1]) +
         w.pts[1].distanceTo(w.pts[2]) +
@@ -1305,22 +1668,19 @@ async function init() {
       if (w.homeLength === null) w.homeLength = totalLen;
       const dL = totalLen - w.homeLength;
 
-      // Motor spool rotates around its rail-parallel shaft (world sx*X)
       w.spoolGroup.rotation.y = -(c.sx * c.sy) * (dL / MOTOR.spoolDrumR);
     }
 
-    // Update lower 4-wire cables & bottom Y-rail motor spools
-    for (const lw of lowerWinches) {
+    for (let i = 0; i < 4; i++) {
+      const lw = lowerWinches[i];
       const c = lw.corner;
-      const ex = state.pos.x + c.sx * PHONE_MOUNT.lugX;
-      const ey = state.pos.y + c.sy * PHONE_MOUNT.lugY;
-      const ez = cradleBottomZ + PHONE_MOUNT.wireAttachLowerZ;
+      _tmpV.copy(localLowerAnchors[i]).applyQuaternion(_quat).add(_posV);
 
       lw.pts[0].copy(lw.spoolTangent);
       lw.pts[1].copy(lw.guideOuter);
       lw.pts[2].copy(lw.guideMid);
       lw.pts[3].copy(lw.guideInner);
-      lw.pts[4].set(ex, ey, ez);
+      lw.pts[4].copy(_tmpV);
       lw.cable.update(lw.pts);
 
       const totalLen =
@@ -1335,17 +1695,20 @@ async function init() {
       lw.spoolGroup.rotation.y = -(c.sx * c.sy) * (dL / MOTOR.spoolDrumR);
     }
 
-    // Update live minimal coordinate readout
+    // Update live minimal 6-DOF pose readout
     coordXEl.textContent = Math.round(state.pos.x);
     coordYEl.textContent = Math.round(state.pos.y);
     coordZEl.textContent = Math.round(state.pos.z);
+    rotREl.textContent = Math.round(state.rot.roll);
+    rotPEl.textContent = Math.round(state.rot.pitch);
+    rotYEl.textContent = Math.round(state.rot.yaw);
   }
 
   // Initial pose
   updateKinematics();
 
   // -------------------------------------------------------------------------
-  // 6. Smooth Keyboard & Interactive Pill Controls (X, Y, Z translation)
+  // 6. Smooth 6-DOF Keyboard & Interactive Pill Controls (X,Y,Z + R,P,Y)
   // -------------------------------------------------------------------------
   const pressedKeys = new Set();
   const pointerKeys = new Set();
@@ -1357,6 +1720,12 @@ async function init() {
     KeyD: 'KeyD', ArrowRight: 'KeyD',
     KeyE: 'KeyE', Space: 'KeyE', PageUp: 'KeyE',
     KeyQ: 'KeyQ', ShiftLeft: 'KeyQ', ShiftRight: 'KeyQ', PageDown: 'KeyQ',
+    KeyI: 'KeyI',
+    KeyK: 'KeyK',
+    KeyJ: 'KeyJ',
+    KeyL: 'KeyL',
+    KeyU: 'KeyU',
+    KeyO: 'KeyO',
   };
 
   function syncKeycapHighlights() {
@@ -1372,18 +1741,28 @@ async function init() {
 
   function resetAll() {
     state.homing = true;
+    state.leveling = false;
+    state.limitReason = '';
     camera.position.copy(DEFAULT_CAM_POS);
     controls.target.copy(DEFAULT_TARGET);
     controls.update();
   }
 
-  let lowerEnabled = true;
   function setLowerEnabled(enabled) {
     lowerEnabled = Boolean(enabled);
     lowerSystemGroup.visible = lowerEnabled;
     btnLower.classList.toggle('active', lowerEnabled);
     btnLower.setAttribute('aria-pressed', String(lowerEnabled));
     btnLower.innerHTML = `<span class="toggle-dot" aria-hidden="true"></span>${lowerEnabled ? '8W' : '4W'}`;
+    rpyGroup.classList.toggle('disabled', !lowerEnabled);
+    orientRow.classList.toggle('disabled', !lowerEnabled);
+    // In 4-wire mode, gravity passively levels the suspended phone mount
+    if (!lowerEnabled) {
+      state.leveling = true;
+      state.rotVel.roll = state.rotVel.pitch = state.rotVel.yaw = 0;
+    } else {
+      state.leveling = false;
+    }
   }
   btnLower.addEventListener('click', () => setLowerEnabled(!lowerEnabled));
 
@@ -1446,9 +1825,10 @@ async function init() {
   });
 
   // -------------------------------------------------------------------------
-  // 7. Render & Physics Loop
+  // 7. Render & Real-Time 6-DOF Physics Loop
   // -------------------------------------------------------------------------
-  const MAX_SPEED = 145.0; // mm/s smooth real-world translation
+  const MAX_SPEED = 145.0;      // mm/s smooth translation
+  const MAX_ROT_SPEED = 55.0;   // deg/s smooth Roll / Pitch / Yaw
   const ACCEL_RATE = 14.0;
   let lastTime = performance.now();
 
@@ -1457,6 +1837,76 @@ async function init() {
       if (pressedKeys.has(code) || pointerKeys.has(code)) return true;
     }
     return false;
+  }
+
+  function applyStepWithSlidingLimits(dx, dy, dz, dRoll, dPitch, dYaw, now) {
+    const candPos = { x: state.pos.x + dx, y: state.pos.y + dy, z: state.pos.z + dz };
+    const candRot = { roll: state.rot.roll + dRoll, pitch: state.rot.pitch + dPitch, yaw: state.rot.yaw + dYaw };
+
+    // Fast path: full combined 6-DOF step is physically feasible
+    const fullCheck = evaluatePose6DOF(candPos, candRot, lowerEnabled);
+    if (fullCheck.ok) {
+      state.pos = candPos;
+      state.rot = candRot;
+      return true;
+    }
+
+    // Sliding boundary resolution: advance each requested DOF right up to the exact physical limit
+    let moved = false;
+    let blockedReason = fullCheck.reason;
+
+    const tryAxis = (isRot, key, delta) => {
+      if (Math.abs(delta) < 1e-6) return;
+      const testPos = { ...state.pos };
+      const testRot = { ...state.rot };
+      if (isRot) testRot[key] += delta;
+      else testPos[key] += delta;
+
+      const res = evaluatePose6DOF(testPos, testRot, lowerEnabled);
+      if (res.ok) {
+        state.pos = testPos;
+        state.rot = testRot;
+        moved = true;
+        return;
+      }
+
+      blockedReason = res.reason;
+      // Binary-search 5 steps to glide right up to the exact real physical envelope
+      let lo = 0.0;
+      let hi = 1.0;
+      for (let it = 0; it < 5; it++) {
+        const mid = 0.5 * (lo + hi);
+        const bp = { ...state.pos };
+        const br = { ...state.rot };
+        if (isRot) br[key] += delta * mid;
+        else bp[key] += delta * mid;
+        if (evaluatePose6DOF(bp, br, lowerEnabled).ok) lo = mid;
+        else hi = mid;
+      }
+      if (lo > 0.02) {
+        if (isRot) state.rot[key] += delta * lo;
+        else state.pos[key] += delta * lo;
+        moved = true;
+      }
+      // Damp blocked velocity component so there's zero bounce
+      if (isRot) state.rotVel[key] = 0;
+      else state.vel[key] = 0;
+    };
+
+    tryAxis(false, 'x', dx);
+    tryAxis(false, 'y', dy);
+    tryAxis(false, 'z', dz);
+    if (lowerEnabled) {
+      tryAxis(true, 'roll', dRoll);
+      tryAxis(true, 'pitch', dPitch);
+      tryAxis(true, 'yaw', dYaw);
+    }
+
+    if (blockedReason) {
+      state.limitReason = blockedReason;
+      state.limitFlashUntil = now + 450;
+    }
+    return moved;
   }
 
   function animate(now) {
@@ -1469,51 +1919,106 @@ async function init() {
       state.pos.x += (HOME_POS.x - state.pos.x) * k;
       state.pos.y += (HOME_POS.y - state.pos.y) * k;
       state.pos.z += (HOME_POS.z - state.pos.z) * k;
+      state.rot.roll  += (HOME_ROT.roll  - state.rot.roll)  * k;
+      state.rot.pitch += (HOME_ROT.pitch - state.rot.pitch) * k;
+      state.rot.yaw   += (HOME_ROT.yaw   - state.rot.yaw)   * k;
       state.vel.x = state.vel.y = state.vel.z = 0;
+      state.rotVel.roll = state.rotVel.pitch = state.rotVel.yaw = 0;
       if (
-        Math.hypot(
-          state.pos.x - HOME_POS.x,
-          state.pos.y - HOME_POS.y,
-          state.pos.z - HOME_POS.z
-        ) < 0.15
+        Math.hypot(state.pos.x - HOME_POS.x, state.pos.y - HOME_POS.y, state.pos.z - HOME_POS.z) < 0.15 &&
+        Math.hypot(state.rot.roll, state.rot.pitch, state.rot.yaw) < 0.1
       ) {
-        state.pos.x = HOME_POS.x;
-        state.pos.y = HOME_POS.y;
-        state.pos.z = HOME_POS.z;
+        state.pos = { ...HOME_POS };
+        state.rot = { ...HOME_ROT };
         state.homing = false;
       }
       updateKinematics();
     } else {
-      let ix = 0;
-      let iy = 0;
-      let iz = 0;
+      // Passive gravity self-leveling when switching from 8W to 4W mode
+      let dirty = false;
+      if (state.leveling) {
+        const k = 1 - Math.exp(-9.0 * dt);
+        state.rot.roll  *= (1 - k);
+        state.rot.pitch *= (1 - k);
+        state.rot.yaw   *= (1 - k);
+        dirty = true;
+        if (Math.hypot(state.rot.roll, state.rot.pitch, state.rot.yaw) < 0.08) {
+          state.rot = { ...HOME_ROT };
+          state.leveling = false;
+        }
+      }
+
+      let ix = 0, iy = 0, iz = 0;
       if (isActive(['KeyD', 'ArrowRight'])) ix += 1;
       if (isActive(['KeyA', 'ArrowLeft']))  ix -= 1;
       if (isActive(['KeyW', 'ArrowUp']))    iy += 1;
       if (isActive(['KeyS', 'ArrowDown']))  iy -= 1;
-      if (isActive(['KeyE', 'Space', 'PageUp']))                 iz += 1;
+      if (isActive(['KeyE', 'Space', 'PageUp']))                     iz += 1;
       if (isActive(['KeyQ', 'ShiftLeft', 'ShiftRight', 'PageDown'])) iz -= 1;
 
-      const mag = Math.hypot(ix, iy, iz);
-      const tx = mag > 0 ? (ix / mag) * MAX_SPEED : 0;
-      const ty = mag > 0 ? (iy / mag) * MAX_SPEED : 0;
-      const tz = mag > 0 ? (iz / mag) * MAX_SPEED : 0;
+      let ir = 0, ip = 0, ia = 0;
+      if (lowerEnabled) {
+        if (isActive(['KeyL'])) ir += 1;
+        if (isActive(['KeyJ'])) ir -= 1;
+        if (isActive(['KeyI'])) ip += 1;
+        if (isActive(['KeyK'])) ip -= 1;
+        if (isActive(['KeyU'])) ia += 1;
+        if (isActive(['KeyO'])) ia -= 1;
+      }
+
+      const tMag = Math.hypot(ix, iy, iz);
+      const tx = tMag > 0 ? (ix / tMag) * MAX_SPEED : 0;
+      const ty = tMag > 0 ? (iy / tMag) * MAX_SPEED : 0;
+      const tz = tMag > 0 ? (iz / tMag) * MAX_SPEED : 0;
+
+      const rMag = Math.hypot(ir, ip, ia);
+      const tr = rMag > 0 ? (ir / rMag) * MAX_ROT_SPEED : 0;
+      const tp = rMag > 0 ? (ip / rMag) * MAX_ROT_SPEED : 0;
+      const ta = rMag > 0 ? (ia / rMag) * MAX_ROT_SPEED : 0;
 
       const blend = 1 - Math.exp(-ACCEL_RATE * dt);
       state.vel.x += (tx - state.vel.x) * blend;
       state.vel.y += (ty - state.vel.y) * blend;
       state.vel.z += (tz - state.vel.z) * blend;
+      state.rotVel.roll  += (tr - state.rotVel.roll)  * blend;
+      state.rotVel.pitch += (tp - state.rotVel.pitch) * blend;
+      state.rotVel.yaw   += (ta - state.rotVel.yaw)   * blend;
 
       if (Math.abs(state.vel.x) < 0.05 && tx === 0) state.vel.x = 0;
       if (Math.abs(state.vel.y) < 0.05 && ty === 0) state.vel.y = 0;
       if (Math.abs(state.vel.z) < 0.05 && tz === 0) state.vel.z = 0;
+      if (Math.abs(state.rotVel.roll)  < 0.04 && tr === 0) state.rotVel.roll = 0;
+      if (Math.abs(state.rotVel.pitch) < 0.04 && tp === 0) state.rotVel.pitch = 0;
+      if (Math.abs(state.rotVel.yaw)   < 0.04 && ta === 0) state.rotVel.yaw = 0;
 
-      if (state.vel.x !== 0 || state.vel.y !== 0 || state.vel.z !== 0) {
-        state.pos.x = Math.max(BOUNDS.xMin, Math.min(BOUNDS.xMax, state.pos.x + state.vel.x * dt));
-        state.pos.y = Math.max(BOUNDS.yMin, Math.min(BOUNDS.yMax, state.pos.y + state.vel.y * dt));
-        state.pos.z = Math.max(BOUNDS.zMin, Math.min(BOUNDS.zMax, state.pos.z + state.vel.z * dt));
-        updateKinematics();
+      const hasMotion =
+        state.vel.x !== 0 || state.vel.y !== 0 || state.vel.z !== 0 ||
+        state.rotVel.roll !== 0 || state.rotVel.pitch !== 0 || state.rotVel.yaw !== 0;
+
+      if (hasMotion) {
+        if (
+          applyStepWithSlidingLimits(
+            state.vel.x * dt,
+            state.vel.y * dt,
+            state.vel.z * dt,
+            state.rotVel.roll * dt,
+            state.rotVel.pitch * dt,
+            state.rotVel.yaw * dt,
+            now
+          )
+        ) {
+          dirty = true;
+        }
       }
+
+      if (dirty) updateKinematics();
+    }
+
+    // Whisper-minimal limit badge only while actively pressing against a real physical boundary
+    const showLimit = Boolean(state.limitReason && now < state.limitFlashUntil);
+    limitTag.hidden = !showLimit;
+    if (showLimit && limitTag.textContent !== state.limitReason) {
+      limitTag.textContent = state.limitReason;
     }
 
     controls.update();

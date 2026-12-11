@@ -17,11 +17,12 @@
   <div id="app">
     <div id="viewport" aria-label="Interactive 3D CDPR robot simulation"></div>
 
-    <!-- Minimal floating identity & live XYZ coordinates -->
+    <!-- Minimal floating identity & live 6-DOF pose readout -->
     <header class="hud-top-left">
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
         <h1>CDPR 3030</h1>
+        <span class="limit-tag" id="limitTag" hidden></span>
       </div>
       <div class="coords" aria-live="polite">
         <span><em>X</em><b id="coordX">0</b></span>
@@ -29,6 +30,13 @@
         <span><em>Y</em><b id="coordY">0</b></span>
         <span class="sep">·</span>
         <span><em>Z</em><b id="coordZ">220</b><small>mm</small></span>
+      </div>
+      <div class="coords orient" id="orientRow" aria-live="polite">
+        <span><em>R</em><b id="rotR">0</b><small>°</small></span>
+        <span class="sep">·</span>
+        <span><em>P</em><b id="rotP">0</b><small>°</small></span>
+        <span class="sep">·</span>
+        <span><em>Y</em><b id="rotY">0</b><small>°</small></span>
       </div>
     </header>
 
@@ -48,7 +56,17 @@
         <button class="keycap" data-key="KeyQ" title="Down (-Z)">Q</button>
       </div>
       <span class="dock-div" aria-hidden="true"></span>
-      <button class="toggle-pill active" id="btnLower" aria-pressed="true" title="Toggle lower 4 corner wires & motors (B)">
+      <div class="key-group" id="rpyGroup" data-axis="rpy">
+        <span class="axis-tag">TILT</span>
+        <button class="keycap" data-key="KeyI" title="Pitch + (I)">I</button>
+        <button class="keycap" data-key="KeyK" title="Pitch - (K)">K</button>
+        <button class="keycap" data-key="KeyJ" title="Roll - (J)">J</button>
+        <button class="keycap" data-key="KeyL" title="Roll + (L)">L</button>
+        <button class="keycap" data-key="KeyU" title="Yaw + (U)">U</button>
+        <button class="keycap" data-key="KeyO" title="Yaw - (O)">O</button>
+      </div>
+      <span class="dock-div" aria-hidden="true"></span>
+      <button class="toggle-pill active" id="btnLower" aria-pressed="true" title="Toggle 8-wire 6-DOF / 4-wire 3-DOF (B)">
         <span class="toggle-dot" aria-hidden="true"></span>8W
       </button>
       <span class="dock-div" aria-hidden="true"></span>
