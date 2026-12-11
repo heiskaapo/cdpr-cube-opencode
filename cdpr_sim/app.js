@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { STLLoader } from './vendor/STLLoader.js';
-import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+import { createStudio } from './studio.js';
+import { canvasMap, printUVs, surfaceTexture, wallpaper } from './finishes.js';
 
 /**
  * CDPR 3030 — Real-World 3D Cable-Driven Parallel Robot Simulation
@@ -121,59 +122,16 @@ const CORNERS = [
 ];
 
 // ---------------------------------------------------------------------------
-// Procedural Satin Anodized Aluminum Texture
-// ---------------------------------------------------------------------------
-function createAnodizedTexture() {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, size, size);
-
-  // Subtle fine bead-blasted anodized grain + directional extrusion micro-streaks
-  const img = ctx.getImageData(0, 0, size, size);
-  const d = img.data;
-  let seed = 1337;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-  for (let y = 0; y < size; y++) {
-    const streak = (rand() - 0.5) * 14;
-    for (let x = 0; x < size; x++) {
-      const grain = (rand() - 0.5) * 18;
-      const v = Math.max(0, Math.min(255, Math.round(128 + streak * 0.55 + grain * 0.7)));
-      const idx = (y * size + x) * 4;
-      d[idx] = v;
-      d[idx + 1] = v;
-      d[idx + 2] = v;
-      d[idx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 3);
-  return tex;
-}
-
-// ---------------------------------------------------------------------------
 // Exact 30x30 Slot-8 B-Type Aluminum Extrusion Geometry (mm, along +Z)
 // ---------------------------------------------------------------------------
 function createExtrusion3030Shape() {
   const s = 15.0;       // half-width (30 mm)
-  const r = 1.5;        // outer corner fillet
+  const r = 1.8;        // outer corner fillet
   const sw = 4.0;       // half slot opening (8.0 mm)
-  const lip = 2.4;      // outer lip thickness
-  const cw = 8.1;       // half inner undercut cavity (16.2 mm)
-  const cf = 4.6;       // full cavity depth
-  const cb = 9.0;       // V-taper bottom depth
-  const bw = 3.7;       // half V-taper bottom width (7.4 mm)
+  const lip = 2.5;      // outer lip thickness
+  const cw = 8.25;      // half inner undercut cavity (16.5 mm)
+  const cf = 6.3;       // full cavity depth
+  const cb = 9.0;       // inner relief depth
 
   const shape = new THREE.Shape();
 
@@ -197,18 +155,23 @@ function createExtrusion3030Shape() {
     const [p1x, p1y] = rotPt(s - r, s, a);
     shape.quadraticCurveTo(cx, cy, p1x, p1y);
 
-    // Recessed T-slot with 45-deg V-taper cavity
+    // Slot-8 undercut and relief per cad/reference_frame.py, with a tiny
+    // break on the exposed lips to pick up a fine line of reflected light.
     const slotPts = [
-      [sw, s],
+      [sw + .4, s],
+      [sw, s - .4],
       [sw, s - lip],
       [cw, s - lip],
       [cw, s - cf],
-      [bw, s - cb],
-      [-bw, s - cb],
+      [sw, s - cf],
+      [sw, s - cb],
+      [-sw, s - cb],
+      [-sw, s - cf],
       [-cw, s - cf],
       [-cw, s - lip],
       [-sw, s - lip],
-      [-sw, s],
+      [-sw, s - .4],
+      [-sw - .4, s],
       [-(s - r), s],
     ];
     for (const [lx, ly] of slotPts) {
@@ -232,9 +195,27 @@ function buildExtrusionBar(lengthMm, material) {
     depth: lengthMm,
     bevelEnabled: false,
     curveSegments: 4,
-    steps: 1,
+    steps: 5,
   });
-  geom.computeVertexNormals();
+  // Axial grain and baked cavity falloff. The insides of the undercuts
+  // receive only a small fraction of the studio light reflected by the lips.
+  const { position, normal, uv } = geom.attributes;
+  const colors = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+  const ends = [0, .65, 14, lengthMm - 14, lengthMm - .65, lengthMm];
+  for (let i = 0; i < position.count; i++) {
+    const step = Math.round(5 * position.getZ(i) / lengthMm);
+    const z = ends[step];
+    position.setZ(i, z);
+    const x = position.getX(i), y = position.getY(i);
+    const cap = Math.abs(normal.getZ(i)) > .9;
+    const depth = Math.max(0, 14.6 - Math.max(Math.abs(x), Math.abs(y)));
+    const recess = .092 + .908 * Math.exp(-depth * .49);
+    const seam = [0.43, .85, 1, 1, .85, .43][step];
+    const shade = cap ? .92 : seam * recess;
+    colors.setXYZ(i, shade, shade, shade);
+    uv.setXY(i, (cap ? x : z) / 90, (cap ? y : x + y) / 28);
+  }
+  geom.setAttribute('color', colors);
   const mesh = new THREE.Mesh(geom, material);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -242,28 +223,65 @@ function buildExtrusionBar(lengthMm, material) {
 }
 
 // ---------------------------------------------------------------------------
-// Cast Aluminum 28x28x28 mm 3030 Inner Corner Gusset
+// Recessed hex drive and chamfered head, local axis +Y from the bearing face.
 // ---------------------------------------------------------------------------
-function createGussetGeometry() {
-  const s = 28.0;
+function socketHead(mats, radius, height) {
   const shape = new THREE.Shape();
-  shape.moveTo(0, 0);
-  shape.lineTo(s, 0);
-  shape.lineTo(s, 3.2);
-  shape.lineTo(3.2, s);
-  shape.lineTo(0, s);
-  shape.closePath();
-
+  shape.absarc(0, 0, radius * .94, 0, Math.PI * 2);
+  const drive = new THREE.Path();
+  for (let i = 0; i < 6; i++) {
+    const a = Math.PI * i / 3;
+    drive[i ? 'lineTo' : 'moveTo'](radius * .57 * Math.cos(a), radius * .57 * Math.sin(a));
+  }
+  drive.closePath();
+  shape.holes.push(drive);
+  const bevel = radius * .06;
   const geom = new THREE.ExtrudeGeometry(shape, {
-    depth: 26.0,
-    bevelEnabled: true,
-    bevelThickness: 0.6,
-    bevelSize: 0.5,
-    bevelSegments: 2,
+    depth: height - bevel * 2, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1,
   });
-  geom.translate(0, 0, -13.0);
-  geom.computeVertexNormals();
-  return geom;
+  geom.translate(0, 0, bevel).rotateX(-Math.PI / 2);
+  const head = new THREE.Mesh(geom, mats.darkSteel);
+  const socket = new THREE.Mesh(new THREE.CylinderGeometry(radius * .6, radius * .6, height * .5, 12), mats.lensPupil);
+  socket.position.y = height * .25;
+  head.add(socket);
+  head.castShadow = head.receiveShadow = true;
+  return head;
+}
+
+// Open, ribbed casting within the 28 x 28 x 28 mm CAD keep-out volume.
+function buildGusset(mats) {
+  const group = new THREE.Group();
+  const shape = new THREE.Shape();
+  shape.moveTo(.3, .3);
+  shape.lineTo(27.5, .3);
+  shape.lineTo(27.5, 3.4);
+  shape.lineTo(3.4, 27.5);
+  shape.lineTo(.3, 27.5);
+  shape.closePath();
+  const rib = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, {
+    depth: 2.1, bevelThickness: .35, bevelSize: .35, bevelSegments: 2,
+  }), mats.gusset);
+  rib.position.z = -13.4;
+  group.add(rib);
+  const outer = rib.clone();
+  outer.position.z = 11.3;
+  group.add(outer);
+
+  const flange = new THREE.Mesh(new THREE.BoxGeometry(27.7, 3.5, 23), mats.gusset);
+  flange.geometry.translate(13.85, 1.75, 0);
+  const washer = new THREE.Mesh(new THREE.CylinderGeometry(7.5, 7.5, 1.2, 24), mats.stainless);
+  washer.position.set(17, 4.1, 0);
+  const bolt = socketHead(mats, 5.4, 4.5);
+  bolt.position.set(17, 4.7, 0);
+  flange.add(washer, bolt);
+  group.add(flange);
+  const other = flange.clone();
+  other.rotation.set(Math.PI, 0, -Math.PI / 2);
+  group.add(other);
+  group.traverse(part => {
+    if (part.isMesh) part.castShadow = part.receiveShadow = true;
+  });
+  return group;
 }
 
 // ---------------------------------------------------------------------------
@@ -308,14 +326,15 @@ function createChamferedRectShape(w, h, ch) {
 // ---------------------------------------------------------------------------
 function buildNema17Motor(mats) {
   const g = new THREE.Group();
-  const bodyShape = createChamferedRectShape(MOTOR.bodyW, MOTOR.bodyW, MOTOR.chamfer);
+  const bodyShape = createChamferedRectShape(MOTOR.bodyW - .5, MOTOR.bodyW - .5, MOTOR.chamfer);
   const endcapT = 8.0;
   const statorLen = MOTOR.bodyLen - 2 * endcapT;
 
   const makeSlice = (len, mat, yStart) => {
-    const geom = new THREE.ExtrudeGeometry(bodyShape, { depth: len, bevelEnabled: false });
-    // Extrude is along +Z; rotate -90 around X so +Z -> +Y, wait: we want body along -Y from yStart
-    geom.rotateX(Math.PI / 2); // +Z -> +Y? Check: Rx(+90) maps (x,y,z)->(x,-z,y), so +Z -> -Y!
+    const geom = new THREE.ExtrudeGeometry(bodyShape, {
+      depth: len - .5, bevelSegments: 2, bevelSize: .25, bevelThickness: .25,
+    });
+    geom.translate(0, 0, .25).rotateX(Math.PI / 2);
     const m = new THREE.Mesh(geom, mat);
     m.position.y = yStart;
     m.castShadow = true;
@@ -339,12 +358,19 @@ function buildNema17Motor(mats) {
   shaft.position.y = MOTOR.shaftLen / 2;
   g.add(shaft);
 
-  // 4 front M3 corner bolt heads visible on stator/endcap
-  const boltGeom = new THREE.CylinderGeometry(2.1, 2.1, 1.5, 12);
+  // The rear bearing is visible through the teardrop vent. The M3 socket
+  // heads seat 3.6 mm down in the printed front faceplate counterbores.
+  for (const [r, depth, material] of [[10.5, .55, mats.darkSteel], [8.9, .8, mats.stainless],
+    [6.4, .95, mats.rubberFoot], [3.2, 1.1, mats.stainless]]) {
+    const bearing = new THREE.Mesh(new THREE.CylinderGeometry(r, r, depth, 32), material);
+    bearing.position.y = -MOTOR.bodyLen - depth / 2;
+    g.add(bearing);
+  }
+  const frontBolt = socketHead(mats, 2.75, 3);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const b = new THREE.Mesh(boltGeom, mats.darkSteel);
-      b.position.set(sx * 15.5, -MOTOR.bodyLen - 0.5, sz * 15.5);
+      const b = frontBolt.clone();
+      b.position.set(sx * 15.5, 3.4, sz * 15.5);
       g.add(b);
     }
   }
@@ -354,8 +380,123 @@ function buildNema17Motor(mats) {
   conn.position.set(0, -MOTOR.bodyLen + 5.5, MOTOR.bodyW / 2 + 3.0);
   conn.castShadow = true;
   g.add(conn);
-
   return g;
+}
+
+function cord(points, radius, material, segments = 16) {
+  const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+  const wire = new THREE.Mesh(new THREE.TubeGeometry(curve, segments, radius, 8), material);
+  wire.castShadow = wire.receiveShadow = true;
+  return wire;
+}
+
+// Mirrored with the motor cradle. The four leads converge into a jacket
+// behind the M8 tab, then enter the lower rail's outward-facing channel.
+function buildHarness(mats) {
+  const g = new THREE.Group();
+  const plug = new THREE.Mesh(new THREE.BoxGeometry(6.9, 3.3, 13.2), mats.jstWhite);
+  plug.position.set(-18.5, 63.8, MOTOR.motorCtrZ);
+  g.add(plug);
+  const insulation = [0x192430, 0x245a79, 0x376954, 0xb02211];
+  for (const [i, offset] of [-5, -1, 1, 5].entries()) {
+    const jacket = new THREE.MeshStandardMaterial({ color: insulation[i], roughness: .53 });
+    const pin = new THREE.Mesh(new THREE.BoxGeometry(2.3, .22, 1.9), mats.motorStator);
+    pin.position.set(-18.5, 65.45, MOTOR.motorCtrZ + offset);
+    g.add(pin);
+    g.add(cord([
+      [-18.5, 65, MOTOR.motorCtrZ + offset], [-18.6, 71, MOTOR.motorCtrZ + offset],
+      [-23, 74 + i * .85, 24 + offset * .66], [-30, 74 + i * .82, 18 + offset * .31],
+      [-34, 73.3 + (i % 2 ? .75 : -.75), 16 + (i < 2 ? -.8 : .8)], [-37, 72, 14.5],
+    ], .76, jacket));
+  }
+  g.add(cord([
+    [-34, 73.3, 16], [-45, 67, 11], [-58, 49, 8.8],
+    [-62, 29, 10], [-68, 10, 13.8], [-76, .3, 15], [-90, -5, 15],
+  ], 2.15, mats.rubberFoot, 30));
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.6, 7.4, 24), mats.motorStator);
+  sleeve.position.set(-37, 71.8, 14.5);
+  sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-3, -1.6, -1.5).normalize());
+  g.add(sleeve);
+  const clip = new THREE.Mesh(new THREE.BoxGeometry(12, 4.5, 10.4), mats.motorStator);
+  clip.position.set(-82, 1, 15);
+  g.add(clip);
+  return g;
+}
+
+function motorLabel() {
+  const map = canvasMap(400, 312, ctx => {
+    ctx.fillStyle = '#e1e1db';
+    ctx.fillRect(0, 0, 400, 312);
+    ctx.fillStyle = '#15181a';
+    ctx.font = 'bold 41px Arial';
+    ctx.fillText('SHENLI', 24, 59);
+    ctx.fillRect(24, 76, 352, 4);
+    ctx.font = 'bold 48px monospace';
+    ctx.fillText('SL42S247A', 22, 143);
+    ctx.font = '24px monospace';
+    ctx.fillText('1.8°   STEPPING MOTOR', 24, 187);
+    for (let x = 25; x < 372; x += 7) ctx.fillRect(x, 216, 1 + x % 6, 66);
+  });
+  const label = new THREE.Mesh(new THREE.PlaneGeometry(23, 18), new THREE.MeshStandardMaterial({
+    map, roughness: .54, metalness: .17,
+  }));
+  label.rotation.order = 'ZXY';
+  label.rotation.set(Math.PI / 2, 0, Math.PI);
+  label.position.set(1, MOTOR.motorCtrY + MOTOR.bodyW / 2 + .06, MOTOR.motorCtrZ);
+  return label;
+}
+
+// Flush pad printing on the motor housings and laser marks along the X datum.
+function marking(width, height, draw) {
+  const map = canvasMap(width * 10, height * 10, ctx => {
+    ctx.scale(10, 10);
+    draw(ctx);
+  });
+  const material = new THREE.MeshStandardMaterial({
+    map, transparent: true, depthWrite: false, roughness: .65, metalness: .15,
+  });
+  const print = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+  print.receiveShadow = true;
+  return print;
+}
+
+function frameMarkings(frame, mats) {
+  const scale = marking(256, 9, ctx => {
+    ctx.font = '3px monospace';
+    ctx.textAlign = 'center';
+    for (let i = -125; i <= 125; i++) {
+      ctx.fillStyle = i === 0 ? '#f64b08' : '#23272b';
+      ctx.fillRect(128 + i, 0, i === 0 ? .75 : .24, i % 25 === 0 ? 4.5 : i % 5 === 0 ? 3.1 : 1.55);
+      if (i % 25 === 0) ctx.fillText(String(i), 128 + i, 8.4);
+    }
+  });
+  scale.rotation.x = Math.PI / 2;
+  scale.position.set(0, -OUTER_FACE_Y - .08, 24);
+  const plate = marking(90, 17, ctx => {
+    ctx.fillStyle = '#ff5a10';
+    ctx.fillRect(11, 4, 3, 9);
+    ctx.fillStyle = '#f1f1eb';
+    ctx.font = 'bold 9px Arial';
+    ctx.fillText('CDPR', 19, 11.8);
+    ctx.font = '9px monospace';
+    ctx.fillText('3030', 48, 11.8);
+  });
+  const backing = new THREE.Mesh(new THREE.ExtrudeGeometry(createRoundedRectShape(89, 16, 1.7), {
+    depth: 1.2, bevelThickness: .4, bevelSize: .4, bevelSegments: 2,
+  }), mats.motorStator);
+  backing.rotation.x = Math.PI / 2;
+  backing.position.set(-HALF_W + 60, -OUTER_FACE_Y - .4, WIRE_GUIDE.railZ);
+  backing.castShadow = true;
+  plate.position.z = 1.65;
+  backing.add(plate);
+  for (const x of [-40, 40]) {
+    const screw = socketHead(mats, 2.1, 1.4);
+    screw.material = mats.stainless;
+    screw.position.set(x, 0, 1.6);
+    screw.rotation.x = Math.PI / 2;
+    backing.add(screw);
+  }
+  frame.add(scale, backing);
 }
 
 // ---------------------------------------------------------------------------
@@ -370,15 +511,9 @@ function buildM8Fastener(mats) {
   washer.position.y = MOTOR.flangeT + 0.8;
   g.add(washer);
 
-  // M8 DIN 912 black socket head (Ø13 x 8 mm at Y = 9.6..17.6) with dark hex recess
-  const head = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 6.5, 8.0, 20), mats.darkSteel);
-  head.position.y = MOTOR.flangeT + 1.6 + 4.0;
-  head.castShadow = true;
+  const head = socketHead(mats, 6.5, 8);
+  head.position.y = MOTOR.flangeT + 1.6;
   g.add(head);
-
-  const hexSocket = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 0.6, 6), mats.rubberFoot);
-  hexSocket.position.y = MOTOR.flangeT + 9.45;
-  g.add(hexSocket);
 
   // M8 bolt shank spanning tab into T-nut (Y = -5.5..9.6)
   const shank = new THREE.Mesh(new THREE.CylinderGeometry(3.95, 3.95, 15.1, 14), mats.darkSteel);
@@ -397,59 +532,26 @@ function buildM8Fastener(mats) {
 // Symmetric 46-deg Flared Motor Spool v2 (exact cad/motor_spool_v2.py profile)
 // Axis along local +Y, rear face at Y = 0
 // ---------------------------------------------------------------------------
-function buildMotorSpoolV2(mats) {
+function buildMotorSpoolV2(mats, geometry) {
   const g = new THREE.Group();
-  const rDrum = MOTOR.spoolDrumR;
-  const rFlange = MOTOR.spoolFlangeR;
-  const fT = MOTOR.spoolFlangeT;
-  const flareH = MOTOR.spoolFlareH;
-  const drumW = MOTOR.spoolDrumW;
-
-  const y1 = fT;
-  const y2 = y1 + flareH;
-  const y3 = y2 + drumW;
-  const y4 = y3 + flareH;
-  const y5 = y4 + fT;
-
-  const pts = [
-    new THREE.Vector2(2.6, 0),
-    new THREE.Vector2(rFlange - 0.5, 0),
-    new THREE.Vector2(rFlange, 0.5),
-    new THREE.Vector2(rFlange, y1),
-    new THREE.Vector2(rDrum, y2),
-    new THREE.Vector2(rDrum, y3),
-    new THREE.Vector2(rFlange, y4),
-    new THREE.Vector2(rFlange, y5 - 0.7),
-    new THREE.Vector2(rFlange - 0.7, y5),
-    new THREE.Vector2(2.6, y5),
-  ];
-  const latheGeom = new THREE.LatheGeometry(pts, 44);
-  latheGeom.computeVertexNormals();
-  const spoolMesh = new THREE.Mesh(latheGeom, mats.petgOrange);
+  const spoolMesh = new THREE.Mesh(geometry, mats.petgOrange);
+  spoolMesh.rotation.x = -Math.PI / 2;
   spoolMesh.castShadow = true;
   spoolMesh.receiveShadow = true;
   g.add(spoolMesh);
 
-  // Coiled fishing line wound neatly on the Ø20 mm drum root
-  const coilGeom = new THREE.CylinderGeometry(rDrum + 0.55, rDrum + 0.55, drumW - 0.6, 36);
-  const coil = new THREE.Mesh(coilGeom, mats.cableCoil);
-  coil.position.y = (y2 + y3) / 2;
-  g.add(coil);
-
-  // Visual knot-bay pocket & bollard indicator on front face so spool rotation is clearly readable
-  const pocket = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 1.0, 16), mats.petgDark);
-  pocket.position.set(8.8, y5 - 0.25, 0);
-  g.add(pocket);
-
-  const bollard = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.3, 1.2, 14), mats.petgOrange);
-  bollard.position.set(8.8, y5 - 0.1, 0);
-  g.add(bollard);
-
-  // Shaft center cap
-  const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 2.55, 0.8, 16), mats.stainless);
-  hubCap.position.set(0, y5 - 0.3, 0);
-  g.add(hubCap);
-
+  const start = MOTOR.spoolFlangeT + MOTOR.spoolFlareH;
+  const radius = MOTOR.spoolDrumR + .49;
+  const winding = Array.from({ length: 145 }, (_, i) => {
+    const t = i / 144, a = (t * 14 + .2) * Math.PI;
+    return [radius * Math.cos(a), start + .36 + t * (MOTOR.spoolDrumW - .72), radius * Math.sin(a)];
+  });
+  winding.push([8.09, start + MOTOR.spoolDrumW - .8, 5.88]);
+  g.add(cord(winding, .52, mats.cableCoil, 284));
+  // The line returns through the two feed holes around the printed bollard.
+  const bay = start * 2 + MOTOR.spoolDrumW - 4.2;
+  g.add(cord([[6.7, bay - .3, -3.25], [8.7, bay + 1.5, -2.1],
+    [10.9, bay + 1.3, 0], [8.7, bay + 1.5, 2.1], [6.7, bay - .3, 3.25]], .53, mats.cable));
   return g;
 }
 
@@ -465,7 +567,7 @@ function buildOnePlus8(mats) {
   const z0 = PHONE_MOUNT.floorT + 0.08;
 
   // 1. Satin Glacial-Slate / Deep Emerald-Grey glass-and-aluminum phone body
-  const bodyShape = createRoundedRectShape(L, W, 8.5);
+  const bodyShape = createRoundedRectShape(L - .9, W - .9, 8.05);
   const bodyGeom = new THREE.ExtrudeGeometry(bodyShape, {
     depth: T - 0.9,
     bevelEnabled: true,
@@ -492,6 +594,10 @@ function buildOnePlus8(mats) {
   // 3. Front glossy OLED display glass (+Z face, facing upward)
   const scrShape = createRoundedRectShape(L - 4.8, W - 3.8, 6.8);
   const scrGeom = new THREE.ExtrudeGeometry(scrShape, { depth: 0.25, bevelEnabled: false });
+  const { position, uv } = scrGeom.attributes;
+  for (let i = 0; i < position.count; i++) {
+    uv.setXY(i, .5 + position.getX(i) / (L - 4.8), .5 + position.getY(i) / (W - 3.8));
+  }
   const screen = new THREE.Mesh(scrGeom, mats.phoneScreen);
   screen.position.z = z0 + T - 0.06;
   screen.receiveShadow = true;
@@ -594,93 +700,66 @@ function buildOnePlus8(mats) {
 }
 
 // ---------------------------------------------------------------------------
-// Pre-allocated Tubular 3D Cable Mesh (zero GC per frame, crisp lighting & shadows)
+// Taut spans, a return loop through the horizontal lug and a crimp sleeve.
+// Keep each span cylindrical even when the guide changes direction sharply.
 // ---------------------------------------------------------------------------
 class DynamicCableMesh {
-  constructor(pointCount, radius, material, radialSegments = 8) {
-    this.pointCount = pointCount;
-    this.radius = radius;
-    this.radialSegments = radialSegments;
-
-    const ringVerts = radialSegments + 1;
-    const vertCount = pointCount * ringVerts;
-    const positions = new Float32Array(vertCount * 3);
-    const normals = new Float32Array(vertCount * 3);
-    const indices = [];
-
-    for (let i = 0; i < pointCount - 1; i++) {
-      for (let j = 0; j < radialSegments; j++) {
-        const a = i * ringVerts + j;
-        const b = (i + 1) * ringVerts + j;
-        const c = (i + 1) * ringVerts + (j + 1);
-        const d = i * ringVerts + (j + 1);
-        indices.push(a, b, d, b, c, d);
-      }
-    }
-
-    this.geometry = new THREE.BufferGeometry();
-    this.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    this.geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    this.geometry.setIndex(indices);
-
-    this.mesh = new THREE.Mesh(this.geometry, material);
-    this.mesh.frustumCulled = false;
-    this.mesh.castShadow = true;
-
-    this._tan = new THREE.Vector3();
-    this._up = new THREE.Vector3();
-    this._n = new THREE.Vector3();
-    this._b = new THREE.Vector3();
+  constructor(corner, radius, mats) {
+    this.mesh = new THREE.Group();
+    this.loop = new THREE.CatmullRomCurve3(
+      Array.from({ length: 7 }, () => new THREE.Vector3()), false, 'catmullrom', .32
+    );
+    this.spans = new THREE.InstancedMesh(new THREE.CylinderGeometry(radius, radius, 1, 10), mats.cable, 28);
+    this.spans.frustumCulled = false;
+    this.spans.castShadow = true;
+    this.spans.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.crimp = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.4, 5, 16), mats.stainless);
+    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.45, 3, 16), mats.motorStator);
+    this.crimp.add(wrap);
+    this.mesh.add(this.spans, this.crimp);
+    this.across = new THREE.Vector3(-corner.sy, corner.sx, 0).normalize();
+    this.up = new THREE.Vector3(0, 1, 0);
+    this.transform = new THREE.Object3D();
+    this.direction = new THREE.Vector3();
+    this.rim = new THREE.Vector3();
+    this.bend = new THREE.Vector3();
+    this.neck = new THREE.Vector3();
+    this.axis = new THREE.Vector3();
   }
 
-  update(points) {
-    const posAttr = this.geometry.attributes.position;
-    const normAttr = this.geometry.attributes.normal;
-    const posArr = posAttr.array;
-    const normArr = normAttr.array;
-    const segs = this.radialSegments;
-    const ringVerts = segs + 1;
-    const r = this.radius;
+  span(index, a, b) {
+    const t = this.transform;
+    this.direction.subVectors(b, a);
+    t.position.lerpVectors(a, b, .5);
+    t.scale.y = this.direction.length() + .24;
+    t.quaternion.setFromUnitVectors(this.up, this.direction.normalize());
+    t.updateMatrix();
+    this.spans.setMatrixAt(index, t.matrix);
+  }
 
-    for (let i = 0; i < this.pointCount; i++) {
-      const p = points[i];
-      if (i === 0) {
-        this._tan.subVectors(points[1], points[0]);
-      } else if (i === this.pointCount - 1) {
-        this._tan.subVectors(points[i], points[i - 1]);
-      } else {
-        this._tan.subVectors(points[i + 1], points[i - 1]);
-      }
-      if (this._tan.lengthSq() < 1e-10) this._tan.set(0, 0, 1);
-      else this._tan.normalize();
-
-      // Stable parallel frame orthogonal to tangent
-      if (Math.abs(this._tan.z) < 0.9) this._up.set(0, 0, 1);
-      else this._up.set(1, 0, 0);
-
-      this._n.crossVectors(this._up, this._tan).normalize();
-      this._b.crossVectors(this._tan, this._n).normalize();
-
-      for (let j = 0; j <= segs; j++) {
-        const ang = (j / segs) * Math.PI * 2;
-        const ca = Math.cos(ang);
-        const sa = Math.sin(ang);
-        const nx = this._n.x * ca + this._b.x * sa;
-        const ny = this._n.y * ca + this._b.y * sa;
-        const nz = this._n.z * ca + this._b.z * sa;
-
-        const idx = (i * ringVerts + j) * 3;
-        posArr[idx] = p.x + nx * r;
-        posArr[idx + 1] = p.y + ny * r;
-        posArr[idx + 2] = p.z + nz * r;
-        normArr[idx] = nx;
-        normArr[idx + 1] = ny;
-        normArr[idx + 2] = nz;
-      }
+  update(points, rotation) {
+    for (let i = 0; i < 3; i++) this.span(i, points[i], points[i + 1]);
+    const anchor = points[4];
+    this.direction.subVectors(points[3], anchor).normalize();
+    this.crimp.position.copy(anchor).addScaledVector(this.direction, 15);
+    this.crimp.quaternion.setFromUnitVectors(this.up, this.direction);
+    this.neck.copy(anchor).addScaledVector(this.direction, 13.5);
+    this.span(3, this.neck, points[3]);
+    this.axis.copy(this.across).applyQuaternion(rotation);
+    const path = this.loop.points;
+    path[3].copy(anchor);
+    for (const side of [-1, 1]) {
+      path[3 + side].copy(anchor).addScaledVector(this.axis, side * 4.4);
+      path[3 + 2 * side].lerpVectors(anchor, this.neck, .56).addScaledVector(this.axis, side * 3.9);
+      path[3 + 3 * side].copy(this.neck);
     }
-
-    posAttr.needsUpdate = true;
-    normAttr.needsUpdate = true;
+    this.rim.copy(this.neck);
+    for (let i = 0; i < 24; i++) {
+      this.loop.getPoint((i + 1) / 24, this.bend);
+      this.span(4 + i, this.rim, this.bend);
+      this.rim.copy(this.bend);
+    }
+    this.spans.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -903,127 +982,117 @@ async function init() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(viewport.clientWidth, viewport.clientHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   viewport.appendChild(renderer.domElement);
 
-  // Scene & PMREM studio environment
   const scene = new THREE.Scene();
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.72;
+  const camera = new THREE.PerspectiveCamera(29, viewport.clientWidth / viewport.clientHeight, 0.005, 20);
+  const studio = createStudio(renderer, scene, camera, FRAME, MOTOR);
+  let viewDirty = true;
+  let robotDirty = true;
 
-  // Camera (Three.js Y-up, metres) — crisp 3/4 architectural angle with full unobstructed phone view
-  const camera = new THREE.PerspectiveCamera(35, viewport.clientWidth / viewport.clientHeight, 0.02, 20);
-  const DEFAULT_CAM_POS = new THREE.Vector3(0.52, 0.60, 1.22);
-  const DEFAULT_TARGET = new THREE.Vector3(0.0, 0.225, 0.0);
+  // Fit the projected envelope, including the outboard winches, between the
+  // top of the photograph and the control strip. Preserve the lens on portrait.
+  const DEFAULT_TARGET = new THREE.Vector3();
+  const DEFAULT_CAM_POS = new THREE.Vector3();
+  function frameCamera() {
+    const w = viewport.clientWidth;
+    const h = viewport.clientHeight;
+    const top = w < 960 && h > 570 ? 96 : h * 0.06;
+    const bottom = Math.min(h * .43, h - document.querySelector('.hud-dock').getBoundingClientRect().top + h * 0.035);
+    const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const dir = new THREE.Vector3(.35, .36, .95).normalize();
+    const right = new THREE.Vector3().crossVectors(camera.up, dir).normalize();
+    const up = new THREE.Vector3().crossVectors(dir, right);
+    const centre = new THREE.Vector3(0, .24, 0);
+    const corners = [];
+    for (const x of [-1, 1]) for (const z of [-1, 1]) {
+      for (const [a, b, y] of [[.28, .28, .48], [.28, .28, -.005], [.252, .344, 0], [.344, .208, 0]]) {
+        const p = new THREE.Vector3(a * x, y, b * z).sub(centre);
+        corners.push({ x: p.dot(right), y: p.dot(up), depth: p.dot(dir) });
+      }
+    }
+    const above = slope * (1 - 2 * top / h);
+    const below = slope * (1 - 2 * bottom / h);
+    const upper = Math.max(...corners.map(p => p.y + p.depth * above));
+    const lower = Math.max(...corners.map(p => -p.y + p.depth * below));
+    const distance = Math.max((upper + lower) / (above + below),
+      ...corners.map(p => p.depth + Math.abs(p.x) / (.884 * slope * camera.aspect)));
+    DEFAULT_TARGET.copy(centre).addScaledVector(up, (upper - lower + distance * (below - above)) / 2);
+    DEFAULT_CAM_POS.copy(DEFAULT_TARGET).addScaledVector(dir, distance);
+  }
+  frameCamera();
   camera.position.copy(DEFAULT_CAM_POS);
 
   // OrbitControls — full all-angle viewing (360° around + underneath to view rear camera!)
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.copy(DEFAULT_TARGET);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.07;
+  controls.dampingFactor = 0.105;
   controls.rotateSpeed = 0.82;
   controls.zoomSpeed = 0.9;
   controls.panSpeed = 0.75;
-  controls.minDistance = 0.22;
-  controls.maxDistance = 2.4;
+  controls.zoomToCursor = true;
+  controls.minDistance = 0.085;
+  controls.maxDistance = Math.max(3.6, DEFAULT_CAM_POS.distanceTo(DEFAULT_TARGET) * 1.6);
   controls.minPolarAngle = 0.04;
   controls.maxPolarAngle = Math.PI - 0.06;
+  controls.addEventListener('change', () => { viewDirty = true; });
   controls.update();
-
-  // Warm architectural studio lighting
-  const hemiLight = new THREE.HemisphereLight(0xfff7ee, 0xe8b58a, 0.85);
-  scene.add(hemiLight);
-
-  const keyLight = new THREE.DirectionalLight(0xfff3e2, 1.95);
-  keyLight.position.set(1.15, 1.85, 1.10);
-  keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
-  keyLight.shadow.camera.near = 0.3;
-  keyLight.shadow.camera.far = 4.5;
-  keyLight.shadow.camera.left = -0.65;
-  keyLight.shadow.camera.right = 0.65;
-  keyLight.shadow.camera.top = 0.65;
-  keyLight.shadow.camera.bottom = -0.65;
-  keyLight.shadow.bias = -0.0004;
-  keyLight.shadow.radius = 3.2;
-  scene.add(keyLight);
-
-  const rimLight = new THREE.DirectionalLight(0xeef3ff, 0.58);
-  rimLight.position.set(-1.2, 0.9, -1.1);
-  scene.add(rimLight);
-
-  const underBounce = new THREE.DirectionalLight(0xffdfc2, 0.42);
-  underBounce.position.set(0.2, -1.0, 0.4);
-  scene.add(underBounce);
-
-  // Studio floor shadow catcher (FrontSide only — vanishes cleanly when orbiting underneath!)
-  const floorShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.2, 3.2),
-    new THREE.ShadowMaterial({ color: 0x6b3814, opacity: 0.16, side: THREE.FrontSide })
-  );
-  floorShadow.rotation.x = -Math.PI / 2;
-  floorShadow.position.y = -0.0005;
-  floorShadow.receiveShadow = true;
-  scene.add(floorShadow);
 
   // -------------------------------------------------------------------------
   // Shared PBR Materials
   // -------------------------------------------------------------------------
-  const anodizedTex = createAnodizedTexture();
+  const anodizedTex = surfaceTexture();
+  const petg = surfaceTexture(true);
+  const printed = { map: petg, bumpMap: petg, bumpScale: .00012, roughnessMap: petg };
 
   const mats = {
     // Anodized grey 6063-T5 aluminum extrusions
     aluminum: new THREE.MeshStandardMaterial({
-      color: 0xa4aab2,
-      metalness: 0.78,
-      roughness: 0.34,
+      color: 0xc6c7c8,
+      metalness: 0.94,
+      roughness: 0.33,
+      vertexColors: true,
+      map: anodizedTex,
       roughnessMap: anodizedTex,
       bumpMap: anodizedTex,
-      bumpScale: 0.00025,
+      bumpScale: 0.000065,
     }),
     // Cast bead-blasted grey aluminum corner gussets
     gusset: new THREE.MeshStandardMaterial({
-      color: 0x848b94,
-      metalness: 0.72,
-      roughness: 0.46,
+      color: 0x95999e,
+      metalness: 0.82,
+      roughness: 0.39,
     }),
     // Matte charcoal-graphite 3D-printed structural PETG (mount cradle, saddles, motor holders)
     petgDark: new THREE.MeshStandardMaterial({
-      color: 0x3b3f46,
-      metalness: 0.06,
-      roughness: 0.56,
-    }),
-    petgSlate: new THREE.MeshStandardMaterial({
-      color: 0x4b5059,
-      metalness: 0.08,
-      roughness: 0.52,
+      ...printed,
+      color: 0x23252a,
+      metalness: 0.04,
+      roughness: 0.61,
+      envMapIntensity: .62,
     }),
     // Signature warm signal-orange 3D-printed mechanical PETG (gate, spools, pulley yokes, twist keys)
     petgOrange: new THREE.MeshStandardMaterial({
-      color: 0xea7226,
-      metalness: 0.05,
-      roughness: 0.44,
-    }),
-    // Matte warm-white 3D-printed PETG for rail-mounted wire-guide hooks (matches CAD renders)
-    guideClip: new THREE.MeshStandardMaterial({
-      color: 0xeee8df,
-      metalness: 0.04,
-      roughness: 0.46,
+      ...printed,
+      color: 0xf04a04,
+      metalness: 0.03,
+      roughness: 0.52,
+      envMapIntensity: .69,
     }),
     // NEMA 17 materials
     motorEndcap: new THREE.MeshStandardMaterial({
-      color: 0xb7bdc4,
-      metalness: 0.80,
-      roughness: 0.30,
+      color: 0xa4a7a9,
+      metalness: 0.88,
+      roughness: 0.24,
     }),
     motorStator: new THREE.MeshStandardMaterial({
-      color: 0x202328,
-      metalness: 0.35,
-      roughness: 0.55,
+      color: 0x15171b,
+      metalness: 0.57,
+      roughness: 0.39,
     }),
     stainless: new THREE.MeshStandardMaterial({
       color: 0xc9cfd6,
@@ -1031,9 +1100,9 @@ async function init() {
       roughness: 0.22,
     }),
     darkSteel: new THREE.MeshStandardMaterial({
-      color: 0x2a2d33,
-      metalness: 0.60,
-      roughness: 0.42,
+      color: 0x434447,
+      metalness: 0.84,
+      roughness: 0.28,
     }),
     jstWhite: new THREE.MeshStandardMaterial({
       color: 0xf0ece6,
@@ -1070,12 +1139,17 @@ async function init() {
       roughness: 0.24,
     }),
     phoneScreen: new THREE.MeshPhysicalMaterial({
-      color: 0x0c0f13,
-      metalness: 0.08,
-      roughness: 0.07,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      reflectivity: 0.95,
+      color: 0x04070d,
+      emissive: 0xffffff,
+      emissiveMap: wallpaper(),
+      emissiveIntensity: 1.32,
+      envMap: scene.environment,
+      envMapIntensity: .085,
+      metalness: 0.05,
+      roughness: 0.12,
+      clearcoat: 0.52,
+      clearcoatRoughness: 0.06,
+      reflectivity: 0.32,
     }),
     camIsland: new THREE.MeshPhysicalMaterial({
       color: 0x111317,
@@ -1122,6 +1196,7 @@ async function init() {
   // -------------------------------------------------------------------------
   const frameGroup = new THREE.Group();
   robotRoot.add(frameGroup);
+  frameMarkings(frameGroup, mats);
 
   // 4 Vertical corner posts (Z: 0..480 mm)
   for (const sx of [-1, 1]) {
@@ -1131,8 +1206,9 @@ async function init() {
       frameGroup.add(post);
 
       // Subtle low-profile leveling pad under each post
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(28.5, 28.5, 2.0), mats.rubberFoot);
-      foot.position.set(sx * RAIL_CTR_X, sy * RAIL_CTR_Y, -1.0);
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(13, 14.5, 5, 32), mats.rubberFoot);
+      foot.rotation.x = Math.PI / 2;
+      foot.position.set(sx * RAIL_CTR_X, sy * RAIL_CTR_Y, -2.5);
       frameGroup.add(foot);
     }
   }
@@ -1158,7 +1234,7 @@ async function init() {
   }
 
   // 24 Cast Aluminum Inner Corner Gussets (3 per corner at all 8 cube corners)
-  const gussetGeom = createGussetGeometry();
+  const gusset = buildGusset(mats);
   const addCornerGussets = (sx, sy, isTop) => {
     const cornerG = new THREE.Group();
     const rotZ =
@@ -1173,26 +1249,22 @@ async function init() {
     }
 
     // Horizontal inner gusset between X and Y rails (Z = -15)
-    const gh = new THREE.Mesh(gussetGeom, mats.gusset);
+    const gh = gusset.clone();
     gh.position.set(0.2, 0.2, -15.0);
-    gh.castShadow = true;
-    gh.receiveShadow = true;
     cornerG.add(gh);
 
     // Vertical gusset under Rail X (X in [0..28], Z in [-58..-30], centered at Y = -15)
-    const gvx = new THREE.Mesh(gussetGeom, mats.gusset);
+    const gvx = gusset.clone();
     gvx.rotation.x = -Math.PI / 2;
     gvx.position.set(0.2, -15.0, -30.2);
-    gvx.castShadow = true;
     cornerG.add(gvx);
 
     // Vertical gusset under Rail Y (Y in [0..28], Z in [-58..-30], centered at X = -15)
-    const gvy = new THREE.Mesh(gussetGeom, mats.gusset);
+    const gvy = gusset.clone();
     gvy.rotation.order = 'ZYX';
     gvy.rotation.z = Math.PI / 2;
     gvy.rotation.x = -Math.PI / 2;
     gvy.position.set(-15.0, 0.2, -30.2);
-    gvy.castShadow = true;
     cornerG.add(gvy);
 
     frameGroup.add(cornerG);
@@ -1207,7 +1279,7 @@ async function init() {
 
   // Subtle floor footprint crosshair under the end tool for effortless 3D depth perception
   const floorMarker = new THREE.Group();
-  floorMarker.position.z = 0.6;
+  floorMarker.position.z = -4.9;
   const ringGeom = new THREE.RingGeometry(11.0, 12.6, 40);
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0xe86f24,
@@ -1227,20 +1299,6 @@ async function init() {
   floorMarker.add(new THREE.Mesh(new THREE.CircleGeometry(2.4, 20), dotMat));
   robotRoot.add(floorMarker);
 
-  // Subtle translucent inner floor boundary square so cage base reads cleanly
-  const boundPts = [
-    new THREE.Vector3(-HALF_W, -HALF_D, 0.4),
-    new THREE.Vector3( HALF_W, -HALF_D, 0.4),
-    new THREE.Vector3( HALF_W,  HALF_D, 0.4),
-    new THREE.Vector3(-HALF_W,  HALF_D, 0.4),
-    new THREE.Vector3(-HALF_W, -HALF_D, 0.4),
-  ];
-  const boundLine = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints(boundPts),
-    new THREE.LineBasicMaterial({ color: 0xb87442, transparent: true, opacity: 0.22 })
-  );
-  robotRoot.add(boundLine);
-
   // -------------------------------------------------------------------------
   // 2. Load Real CAD STL Assets in Parallel
   // -------------------------------------------------------------------------
@@ -1249,6 +1307,7 @@ async function init() {
     new Promise((resolve, reject) => {
       loader.load(path, (geom) => {
         geom.computeVertexNormals();
+        printUVs(geom, path.includes('motor_cradle'));
         resolve(geom);
       }, undefined, reject);
     });
@@ -1259,12 +1318,14 @@ async function init() {
     parallelLeftGeom,
     phoneCradleGeom,
     phoneGateGeom,
+    spoolGeom,
   ] = await Promise.all([
     loadSTL('./assets/wire_guide_clip_short.stl'),
     loadSTL('./assets/11_parallel_motor_cradle_right.stl'),
     loadSTL('./assets/12_parallel_motor_cradle_left.stl'),
     loadSTL('./assets/09_phone_mount_cradle.stl'),
     loadSTL('./assets/10_phone_mount_gate.stl'),
+    loadSTL('./assets/09_motor_spool_v2.stl'),
   ]);
 
   // -------------------------------------------------------------------------
@@ -1275,9 +1336,14 @@ async function init() {
   const lowerSystemGroup = new THREE.Group();
   robotRoot.add(lowerSystemGroup);
   const CABLE_PTS_COUNT = 5; // spoolTangent -> guideOuter -> guideMid -> guideInner -> eyelet
+  const fastener = buildM8Fastener(mats);
+  const drive = buildNema17Motor(mats);
+  const harness = buildHarness(mats);
+  const label = motorLabel();
+  const spool = buildMotorSpoolV2(mats, spoolGeom);
 
   // Shared helper to populate one parallel M8 T-nut NEMA 17 winch inside its positioned group
-  function populateParallelWinch(parentGroup, dirSign) {
+  function populateParallelWinch(parentGroup, dirSign, id) {
     const mCradle = new THREE.Mesh(
       dirSign > 0 ? parallelRightGeom : parallelLeftGeom,
       mats.petgDark
@@ -1287,12 +1353,12 @@ async function init() {
     parentGroup.add(mCradle);
 
     for (const bx of [MOTOR.boltRearX, MOTOR.boltFrontX]) {
-      const m8 = buildM8Fastener(mats);
+      const m8 = fastener.clone();
       m8.position.set(dirSign * bx, 0, MOTOR.boltZ);
       parentGroup.add(m8);
     }
 
-    const motor = buildNema17Motor(mats);
+    const motor = drive.clone();
     motor.position.set(dirSign * MOTOR.frontFaceInX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
     const motorBasis = new THREE.Matrix4().makeBasis(
       new THREE.Vector3(0, 0, dirSign), // motor +X
@@ -1300,21 +1366,32 @@ async function init() {
       new THREE.Vector3(0, 1, 0)        // motor +Z (JST connector) -> outward (+Y)!
     );
     motor.quaternion.setFromRotationMatrix(motorBasis);
-    parentGroup.add(motor);
+    const leads = harness.clone();
+    leads.scale.x = dirSign;
+    const channel = marking(26, 11, ctx => {
+      ctx.fillStyle = '#f25d18';
+      ctx.fillRect(0, 2, 2, 7);
+      ctx.fillStyle = '#ccccca';
+      ctx.font = 'bold 8px monospace';
+      ctx.fillText(id, 5, 8.6);
+    });
+    channel.rotation.z = Math.PI;
+    channel.position.set(11, 44, MOTOR.motorCtrZ * 2 + .08);
+    parentGroup.add(motor, leads, label.clone(), channel);
 
     const spoolMount = new THREE.Group();
     spoolMount.position.set(dirSign * MOTOR.spoolRearX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
     spoolMount.rotation.z = dirSign > 0 ? -Math.PI / 2 : Math.PI / 2;
     parentGroup.add(spoolMount);
 
-    const spoolGroup = buildMotorSpoolV2(mats);
+    const spoolGroup = spool.clone();
     spoolMount.add(spoolGroup);
     return spoolGroup;
   }
 
   for (const c of CORNERS) {
     // === A. UPPER 4-WIRE SYSTEM (Bottom X-rail outer winches -> Top Y-rail clips -> Upper eyelets) ===
-    const clipMesh = new THREE.Mesh(wireGuideGeom, mats.guideClip);
+    const clipMesh = new THREE.Mesh(wireGuideGeom, mats.petgOrange);
     clipMesh.position.set(c.sx * HALF_W, c.sy * WIRE_GUIDE.railY, WIRE_GUIDE.railZ);
     const clipBasis = new THREE.Matrix4().makeBasis(
       new THREE.Vector3(0, 0, 1),
@@ -1350,7 +1427,7 @@ async function init() {
     winchGroup.rotation.z = c.sy > 0 ? 0 : Math.PI;
     robotRoot.add(winchGroup);
 
-    const spoolGroup = populateParallelWinch(winchGroup, dirSign);
+    const spoolGroup = populateParallelWinch(winchGroup, dirSign, c.id);
 
     const spoolTangent = new THREE.Vector3(
       c.sx * (MOTOR.railX + SPOOL_DRUM_CTR_X),
@@ -1358,7 +1435,7 @@ async function init() {
       MOTOR.motorCtrZ
     );
 
-    const cable = new DynamicCableMesh(CABLE_PTS_COUNT, 0.58, mats.cable, 8);
+    const cable = new DynamicCableMesh(c, .58, mats);
     robotRoot.add(cable.mesh);
 
     winches.push({
@@ -1377,7 +1454,7 @@ async function init() {
     // Toggleable via the minimal "8W" pill / B hotkey (no passive J-hook system yet).
     // Lower wire threads cleanly from spool (Y=±192.4) into the standing elliptical ring (Y=±208)
     const lowerClipY = 208.0;
-    const lowerClipMesh = new THREE.Mesh(wireGuideGeom, mats.guideClip);
+    const lowerClipMesh = new THREE.Mesh(wireGuideGeom, mats.petgOrange);
     lowerClipMesh.position.set(c.sx * RAIL_CTR_X, c.sy * lowerClipY, FRAME.botRailTopZ);
     const lowerClipBasis = new THREE.Matrix4().makeBasis(
       new THREE.Vector3(1, 0, 0),
@@ -1412,7 +1489,7 @@ async function init() {
     lowerWinchGroup.rotation.z = c.sx > 0 ? -Math.PI / 2 : Math.PI / 2;
     lowerSystemGroup.add(lowerWinchGroup);
 
-    const lowerSpoolGroup = populateParallelWinch(lowerWinchGroup, lowerDirSign);
+    const lowerSpoolGroup = populateParallelWinch(lowerWinchGroup, lowerDirSign, `M${5 + lowerWinches.length}`);
 
     // Cable leaves top drum tangent (+6.4 mm above bottom Y-rail top, +13.4 mm clear of motor box!)
     const lowerSpoolTangent = new THREE.Vector3(
@@ -1421,7 +1498,7 @@ async function init() {
       MOTOR.motorCtrZ + MOTOR.spoolDrumR
     );
 
-    const lowerCable = new DynamicCableMesh(CABLE_PTS_COUNT, 0.56, mats.cable, 8);
+    const lowerCable = new DynamicCableMesh(c, .56, mats);
     lowerSystemGroup.add(lowerCable.mesh);
 
     lowerWinches.push({
@@ -1465,16 +1542,6 @@ async function init() {
   // Modeled OnePlus 8 smartphone seated inside the cradle
   const oneplus8 = buildOnePlus8(mats);
   eeModel.add(oneplus8);
-
-  // Small dark knot collar rings at each of the 4 diagonal corner eyelets
-  const knotGeom = new THREE.TorusGeometry(1.35, 0.45, 8, 16);
-  for (const c of CORNERS) {
-    const knot = new THREE.Mesh(knotGeom, mats.cable);
-    knot.position.set(c.sx * PHONE_MOUNT.lugX, c.sy * PHONE_MOUNT.lugY, PHONE_MOUNT.wireAttachZ);
-    knot.rotation.z = Math.atan2(c.sy, c.sx) + Math.PI / 2;
-    knot.rotation.x = Math.PI / 2;
-    eeModel.add(knot);
-  }
 
   // -------------------------------------------------------------------------
   // 5. Real-World 6-DOF Kinematics, Wrench Feasibility & Collision Solver
@@ -1634,6 +1701,7 @@ async function init() {
   }
 
   function updateKinematics() {
+    robotDirty = true;
     eeGroup.position.set(state.pos.x, state.pos.y, state.pos.z);
     eeGroup.rotation.set(
       state.rot.roll * DEG2RAD,
@@ -1657,7 +1725,7 @@ async function init() {
       w.pts[2].copy(w.guideMid);
       w.pts[3].copy(w.guideInner);
       w.pts[4].copy(_tmpV);
-      w.cable.update(w.pts);
+      w.cable.update(w.pts, _quat);
 
       const totalLen =
         w.pts[0].distanceTo(w.pts[1]) +
@@ -1681,7 +1749,7 @@ async function init() {
       lw.pts[2].copy(lw.guideMid);
       lw.pts[3].copy(lw.guideInner);
       lw.pts[4].copy(_tmpV);
-      lw.cable.update(lw.pts);
+      lw.cable.update(lw.pts, _quat);
 
       const totalLen =
         lw.pts[0].distanceTo(lw.pts[1]) +
@@ -1739,7 +1807,34 @@ async function init() {
     }
   }
 
+  // Double-click a physical part to examine it. Pick visible geometry only:
+  // disabled lower drives must not intercept a click in 4-wire mode.
+  let focus = null;
+  const picker = new THREE.Raycaster();
+  controls.addEventListener('start', () => { focus = null; });
+  renderer.domElement.addEventListener('dblclick', e => {
+    const box = renderer.domElement.getBoundingClientRect();
+    picker.setFromCamera({
+      x: (e.clientX - box.left) * 2 / box.width - 1,
+      y: 1 - (e.clientY - box.top) * 2 / box.height,
+    }, camera);
+    const parts = [];
+    robotRoot.traverseVisible(obj => {
+      if (obj.isMesh && obj.parent !== floorMarker) parts.push(obj);
+    });
+    const hit = picker.intersectObjects(parts, false)[0];
+    if (!hit || controls.getDistance() < .65 / Math.min(1, camera.aspect)) {
+      focus = { target: DEFAULT_TARGET, position: DEFAULT_CAM_POS };
+    } else {
+      const offset = camera.position.clone().sub(hit.point);
+      const phone = eeModel.getObjectById(hit.object.id);
+      offset.setLength(phone ? Math.max(.36, .54 / camera.aspect) : Math.max(.25, .245 / camera.aspect));
+      focus = { target: hit.point, position: offset.add(hit.point) };
+    }
+  });
+
   function resetAll() {
+    focus = null;
     state.homing = true;
     state.leveling = false;
     state.limitReason = '';
@@ -1750,6 +1845,7 @@ async function init() {
 
   function setLowerEnabled(enabled) {
     lowerEnabled = Boolean(enabled);
+    robotDirty = true;
     lowerSystemGroup.visible = lowerEnabled;
     btnLower.classList.toggle('active', lowerEnabled);
     btnLower.setAttribute('aria-pressed', String(lowerEnabled));
@@ -1768,7 +1864,7 @@ async function init() {
 
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyB') {
-      setLowerEnabled(!lowerEnabled);
+      if (!e.repeat) setLowerEnabled(!lowerEnabled);
       return;
     }
     if (e.code === 'KeyR') {
@@ -1817,11 +1913,20 @@ async function init() {
 
   // Resize handling
   window.addEventListener('resize', () => {
+    focus = null;
+    const atHome = camera.position.distanceTo(DEFAULT_CAM_POS) < 0.001 && controls.target.distanceTo(DEFAULT_TARGET) < 0.001;
     const w = viewport.clientWidth;
     const h = viewport.clientHeight;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
+    frameCamera();
+    controls.maxDistance = Math.max(3.6, DEFAULT_CAM_POS.distanceTo(DEFAULT_TARGET) * 1.6);
+    if (atHome) {
+      camera.position.copy(DEFAULT_CAM_POS);
+      controls.target.copy(DEFAULT_TARGET);
+    }
+    viewDirty = true;
   });
 
   // -------------------------------------------------------------------------
@@ -2021,8 +2126,22 @@ async function init() {
       limitTag.textContent = state.limitReason;
     }
 
+    if (focus) {
+      const amount = 1 - Math.exp(-10 * dt);
+      controls.target.lerp(focus.target, amount);
+      camera.position.lerp(focus.position, amount);
+      if (camera.position.distanceTo(focus.position) < .0005) {
+        controls.target.copy(focus.target);
+        camera.position.copy(focus.position);
+        focus = null;
+      }
+      viewDirty = true;
+    }
     controls.update();
-    renderer.render(scene, camera);
+    if (viewDirty || robotDirty) {
+      studio.render(eeGroup, lowerEnabled, robotDirty);
+      viewDirty = robotDirty = false;
+    }
   }
 
   requestAnimationFrame(animate);

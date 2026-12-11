@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CDPR 3030 · Simulation</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>CDPR 3030 · Cable Robot</title>
+  <link rel="icon" href="cube.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="style.css" />
   <script type="importmap">
     {
@@ -15,28 +16,26 @@
 </head>
 <body>
   <div id="app">
-    <div id="viewport" aria-label="Interactive 3D CDPR robot simulation"></div>
+    <div id="viewport" role="region" aria-label="3D cable robot. Drag to orbit, right-drag to pan, scroll to zoom, double-click to inspect."></div>
 
     <!-- Minimal floating identity & live 6-DOF pose readout -->
     <header class="hud-top-left">
       <div class="brand">
-        <span class="brand-dot" aria-hidden="true"></span>
-        <h1>CDPR 3030</h1>
+        <img src="cube.svg" width="32" height="34" alt="" />
+        <h1>CDPR <span>3030</span></h1>
         <span class="limit-tag" id="limitTag" hidden></span>
       </div>
       <div class="coords" aria-live="polite">
         <span><em>X</em><b id="coordX">0</b></span>
-        <span class="sep">·</span>
         <span><em>Y</em><b id="coordY">0</b></span>
-        <span class="sep">·</span>
-        <span><em>Z</em><b id="coordZ">220</b><small>mm</small></span>
+        <span><em>Z</em><b id="coordZ">220</b></span>
+        <small>mm</small>
       </div>
       <div class="coords orient" id="orientRow" aria-live="polite">
-        <span><em>R</em><b id="rotR">0</b><small>°</small></span>
-        <span class="sep">·</span>
-        <span><em>P</em><b id="rotP">0</b><small>°</small></span>
-        <span class="sep">·</span>
-        <span><em>Y</em><b id="rotY">0</b><small>°</small></span>
+        <span title="Roll"><em>R</em><b id="rotR">0</b></span>
+        <span title="Pitch"><em>P</em><b id="rotP">0</b></span>
+        <span title="Yaw"><em>Y</em><b id="rotY">0</b></span>
+        <small>deg</small>
       </div>
     </header>
 
@@ -70,7 +69,11 @@
         <span class="toggle-dot" aria-hidden="true"></span>8W
       </button>
       <span class="dock-div" aria-hidden="true"></span>
-      <button class="reset-btn" id="btnReset" title="Center tool & view (R)">↺</button>
+      <button class="reset-btn" id="btnReset" aria-label="Reset pose and camera" title="Center tool & view (R)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.5 4v6h6M4 10a8.4 8.4 0 1 1 1.7 7.6" />
+        </svg>
+      </button>
     </footer>
   </div>
 

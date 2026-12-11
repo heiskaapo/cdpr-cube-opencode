@@ -26,6 +26,8 @@
 
 ## Web & UI Design Style (Minimalistic First)
 
+- **CDPR visualization:** `cdpr_sim/` is the standalone Three.js simulation. Keep its assets local and preserve the millimetre, Z-up CAD coordinates and the separate 4-wire and 8-wire pose constraints. Use the source meshes in `cad/out/stl/` for fabrication.
+
 - **Minimal UI, Fewer Buttons, Less Text:** For every website, interactive visualization, dashboard, or UI design you create or update, default to a **clean, minimalistic, full-bleed visual interface** rather than cluttered control panels or walls of prose.
   - **Direct Manipulation Over Button Clutter:** Prefer letting the user drag, hover, click, or scrub directly on the canvas/scene rather than adding rows of mode buttons, camera presets, checkboxes, and slider stacks. Keep visible controls to the bare essentials (at most a compact floating pill, single scrub bar, or collapsible drawer for secondary settings).
   - **Visuals First, Minimal Copy:** Let graphics, motion, color cues, and clean inline callouts explain the concept—avoid multi-paragraph prose, repetitive legends, sticky navbars, and long below-the-fold text sections unless the user explicitly asks for written documentation.
