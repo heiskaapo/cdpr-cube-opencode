@@ -18,3 +18,4 @@ node_modules/
 fp-info-cache
 *.kicad_prl
 *-backups/
+.history/

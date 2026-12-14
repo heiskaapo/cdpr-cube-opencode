@@ -15,7 +15,7 @@ import { canvasMap, printUVs, surfaceTexture, wallpaper } from './finishes.js';
  *    ring clips (wire_guide_clip_short.stl) locked into the inner T-slots of the top
  *    3030 rails at (±250, ±206, 465 mm), guiding the fishing wires cleanly through
  *    each smooth elliptical eyelet
- *  - Bottom winches (4x): NEMA 17 Shenli SL42S247A steppers in real CAD horizontal-rail
+ *  - Bottom winches (4x): NEMA 17 Anycubic 42HD4027-01 steppers (40 mm body) in real CAD horizontal-rail
  *    parallel M8 T-nut holders (11/12_parallel_motor_cradle_right/left.stl) bolted onto
  *    the outside face of the bottom horizontal X-rails (zero XY interior footprint,
  *    motor body & Ø20 mm spool parallel to the rail, half the cantilever leverage at
@@ -56,7 +56,7 @@ const MOTOR = {
   railX: 192.0,                                  // upper X-rail winch center (front tab 247 < 250 post!)
   lowerRailY: 148.0,                             // lower Y-rail winch center (spool at Y=192.4 clears box!)
   bodyW: 42.3,
-  bodyLen: 48.0,
+  bodyLen: 40.0,
   chamfer: 4.5,
   bossD: 22.0,
   bossH: 2.0,
@@ -322,8 +322,50 @@ function createChamferedRectShape(w, h, ch) {
 }
 
 // ---------------------------------------------------------------------------
-// Detailed NEMA 17 Stepper Motor (Shenli SL42S247A, front face Y=0, body -Y)
+// Detailed NEMA 17 Stepper Motor (Anycubic 42HD4027-01, 40 mm body, front face Y=0, body -Y)
 // ---------------------------------------------------------------------------
+function anycubicRearLabel() {
+  const map = canvasMap(512, 512, ctx => {
+    ctx.clearRect(0, 0, 512, 512);
+    // White circle base
+    ctx.beginPath();
+    ctx.arc(256, 256, 240, 0, Math.PI * 2);
+    ctx.fillStyle = '#edf1f5';
+    ctx.fill();
+    // Signature Anycubic blue half-band
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(256, 256, 240, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = '#0e8fd0';
+    ctx.fillRect(0, 260, 512, 260);
+    ctx.restore();
+    // Center shaft hole cutout ring
+    ctx.beginPath();
+    ctx.arc(256, 256, 72, 0, Math.PI * 2);
+    ctx.fillStyle = '#252930';
+    ctx.fill();
+    // Branding & specs
+    ctx.fillStyle = '#14181f';
+    ctx.font = 'bold 28px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('ANYCUBIC', 256, 132);
+    ctx.font = 'bold 20px Arial';
+    ctx.fillText('STEPPER MOTOR', 256, 166);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 22px monospace';
+    ctx.fillText('Model: 42HD4027-01', 256, 368);
+    ctx.font = '18px monospace';
+    ctx.fillText('1.8°  1.5A  400mN·m', 256, 404);
+  });
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(15.5, 40),
+    new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.48, metalness: 0.1 })
+  );
+  disc.rotation.x = Math.PI / 2;
+  return disc;
+}
+
 function buildNema17Motor(mats) {
   const g = new THREE.Group();
   const bodyShape = createChamferedRectShape(MOTOR.bodyW - .5, MOTOR.bodyW - .5, MOTOR.chamfer);
@@ -358,11 +400,13 @@ function buildNema17Motor(mats) {
   shaft.position.y = MOTOR.shaftLen / 2;
   g.add(shaft);
 
-  // The rear bearing is visible through the teardrop vent. The M3 socket
-  // heads seat 3.6 mm down in the printed front faceplate counterbores.
-  for (const [r, depth, material] of [[10.5, .55, mats.darkSteel], [8.9, .8, mats.stainless],
-    [6.4, .95, mats.rubberFoot], [3.2, 1.1, mats.stainless]]) {
-    const bearing = new THREE.Mesh(new THREE.CylinderGeometry(r, r, depth, 32), material);
+  // Rear circular Anycubic 42HD4027-01 blue/white label + recessed rear bearing
+  const rearDisc = anycubicRearLabel();
+  rearDisc.position.y = -MOTOR.bodyLen - 0.12;
+  g.add(rearDisc);
+
+  for (const [r, depth, material] of [[4.6, .6, mats.darkSteel], [3.0, .9, mats.stainless]]) {
+    const bearing = new THREE.Mesh(new THREE.CylinderGeometry(r, r, depth, 24), material);
     bearing.position.y = -MOTOR.bodyLen - depth / 2;
     g.add(bearing);
   }
@@ -375,7 +419,7 @@ function buildNema17Motor(mats) {
     }
   }
 
-  // Top-rear white 6-pin JST PH 2.0 mm shrouded header (+Z)
+  // Side-rear white 6-pin JST PH 2.0 mm shrouded header (+Z -> outward +Y in winch frame)
   const conn = new THREE.Mesh(new THREE.BoxGeometry(14.5, 7.8, 6.0), mats.jstWhite);
   conn.position.set(0, -MOTOR.bodyLen + 5.5, MOTOR.bodyW / 2 + 3.0);
   conn.castShadow = true;
@@ -394,18 +438,20 @@ function cord(points, radius, material, segments = 16) {
 // behind the M8 tab, then enter the lower rail's outward-facing channel.
 function buildHarness(mats) {
   const g = new THREE.Group();
+  const plugX = MOTOR.frontFaceInX - MOTOR.bodyLen + 5.5; // -10.5 mm for 40 mm Anycubic body
   const plug = new THREE.Mesh(new THREE.BoxGeometry(6.9, 3.3, 13.2), mats.jstWhite);
-  plug.position.set(-18.5, 63.8, MOTOR.motorCtrZ);
+  plug.position.set(plugX, 63.8, MOTOR.motorCtrZ);
   g.add(plug);
-  const insulation = [0x192430, 0x245a79, 0x376954, 0xb02211];
+  // Blue, green, red, black ribbon colors matching the Anycubic 42HD4027-01 lead
+  const insulation = [0x1c55b5, 0x20854e, 0xc2272d, 0x1a1d24];
   for (const [i, offset] of [-5, -1, 1, 5].entries()) {
     const jacket = new THREE.MeshStandardMaterial({ color: insulation[i], roughness: .53 });
     const pin = new THREE.Mesh(new THREE.BoxGeometry(2.3, .22, 1.9), mats.motorStator);
-    pin.position.set(-18.5, 65.45, MOTOR.motorCtrZ + offset);
+    pin.position.set(plugX, 65.45, MOTOR.motorCtrZ + offset);
     g.add(pin);
     g.add(cord([
-      [-18.5, 65, MOTOR.motorCtrZ + offset], [-18.6, 71, MOTOR.motorCtrZ + offset],
-      [-23, 74 + i * .85, 24 + offset * .66], [-30, 74 + i * .82, 18 + offset * .31],
+      [plugX, 65, MOTOR.motorCtrZ + offset], [plugX - 0.1, 71, MOTOR.motorCtrZ + offset],
+      [plugX - 4.5, 74 + i * .85, 24 + offset * .66], [-30, 74 + i * .82, 18 + offset * .31],
       [-34, 73.3 + (i % 2 ? .75 : -.75), 16 + (i < 2 ? -.8 : .8)], [-37, 72, 14.5],
     ], .76, jacket));
   }
@@ -425,24 +471,27 @@ function buildHarness(mats) {
 
 function motorLabel() {
   const map = canvasMap(400, 312, ctx => {
-    ctx.fillStyle = '#e1e1db';
+    ctx.fillStyle = '#edf1f5';
     ctx.fillRect(0, 0, 400, 312);
+    ctx.fillStyle = '#0e8fd0';
+    ctx.fillRect(0, 0, 400, 82);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 40px Arial';
+    ctx.fillText('ANYCUBIC', 24, 56);
     ctx.fillStyle = '#15181a';
-    ctx.font = 'bold 41px Arial';
-    ctx.fillText('SHENLI', 24, 59);
-    ctx.fillRect(24, 76, 352, 4);
-    ctx.font = 'bold 48px monospace';
-    ctx.fillText('SL42S247A', 22, 143);
+    ctx.font = 'bold 42px monospace';
+    ctx.fillText('42HD4027-01', 22, 148);
     ctx.font = '24px monospace';
-    ctx.fillText('1.8°   STEPPING MOTOR', 24, 187);
-    for (let x = 25; x < 372; x += 7) ctx.fillRect(x, 216, 1 + x % 6, 66);
+    ctx.fillText('1.8°  1.5A  400mN·m', 24, 198);
+    ctx.font = '20px monospace';
+    ctx.fillText('40 mm NEMA 17 · TMC2209', 24, 246);
   });
   const label = new THREE.Mesh(new THREE.PlaneGeometry(23, 18), new THREE.MeshStandardMaterial({
     map, roughness: .54, metalness: .17,
   }));
   label.rotation.order = 'ZXY';
   label.rotation.set(Math.PI / 2, 0, Math.PI);
-  label.position.set(1, MOTOR.motorCtrY + MOTOR.bodyW / 2 + .06, MOTOR.motorCtrZ);
+  label.position.set(5, MOTOR.motorCtrY + MOTOR.bodyW / 2 + .06, MOTOR.motorCtrZ);
   return label;
 }
 
@@ -534,7 +583,7 @@ function buildM8Fastener(mats) {
 // ---------------------------------------------------------------------------
 function buildMotorSpoolV2(mats, geometry) {
   const g = new THREE.Group();
-  const spoolMesh = new THREE.Mesh(geometry, mats.petgOrange);
+  const spoolMesh = new THREE.Mesh(geometry, mats.petgBlue);
   spoolMesh.rotation.x = -Math.PI / 2;
   spoolMesh.castShadow = true;
   spoolMesh.receiveShadow = true;
@@ -1075,10 +1124,18 @@ async function init() {
       roughness: 0.61,
       envMapIntensity: .62,
     }),
-    // Signature warm signal-orange 3D-printed mechanical PETG (gate, spools, pulley yokes, twist keys)
+    // Signature warm signal-orange 3D-printed mechanical PETG (gate, wire guides)
     petgOrange: new THREE.MeshStandardMaterial({
       ...printed,
       color: 0xf04a04,
+      metalness: 0.03,
+      roughness: 0.52,
+      envMapIntensity: .69,
+    }),
+    // Vivid cobalt-blue 3D-printed mechanical PETG (motor pulley/spool wheels)
+    petgBlue: new THREE.MeshStandardMaterial({
+      ...printed,
+      color: 0x1d6ff2,
       metalness: 0.03,
       roughness: 0.52,
       envMapIntensity: .69,
