@@ -11,6 +11,7 @@ This repository (`cdpr-cube-opencode`, branch `main`) contains only the active C
 | [`CDPR_FabLab_Ready/02_PCB_Laser_xTool_F2_UV/`](CDPR_FabLab_Ready/02_PCB_Laser_xTool_F2_UV/) | Pre-mirrored xTool F2 Ultra UV FR-2 laser SVGs for 1-sided and 2-sided XIAO + 2× TMC2209 driver boards. |
 | [`CDPR_FabLab_Ready/03_PCB_Order_PCBWay_Gerbers/`](CDPR_FabLab_Ready/03_PCB_Order_PCBWay_Gerbers/) | Fab-house Gerber archive (`cdpr_xiao_tmc2209_2ch_2s_pcbway_gerbers.zip`). |
 | [`CDPR_FabLab_Ready/04_Source_CAD_and_KiCad/`](CDPR_FabLab_Ready/04_Source_CAD_and_KiCad/) | Source KiCad 10 projects (`01_PCB_KiCad_1_Sided_TMC2209/`, `02_PCB_KiCad_2_Sided_TMC2209/`) and 3D CAD STEPs + `motor_cradle_unified.py` (`03_3D_CAD_STEP_and_Scripts/`). |
+| [`motor_cli/`](motor_cli/) | Seeed XIAO RP2040 + 2× TMC2209 firmware (`stepper_control/stepper_control.ino`), Windows interactive motor CLI (`stepper_cli.js`, `start_motor_cli.cmd`), and one-command flasher (`flash_xiao_rp2040.ps1`). |
 | [`.agents/skills/`](.agents/skills/) | Workspace FabLab, CAD, and PCB manufacturing skills (including `makerspace_inventory.csv`). |
 | [`AGENTS.md`](AGENTS.md) | Workspace rules (auto git commit/push, hardware/firmware constraints, FabLab FR-2 design rules, UI style). |
 
