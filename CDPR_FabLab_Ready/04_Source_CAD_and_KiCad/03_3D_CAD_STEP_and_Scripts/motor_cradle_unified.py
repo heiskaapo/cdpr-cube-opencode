@@ -48,7 +48,8 @@ FLANGE_T = 8.0               # M8 rail-mounting tab thickness (for M8 x 16 mm SH
 RAIL_BACK_WALL_T = 14.0      # Solid backing bridge from rail face (Y=0) to motor inner face (Y=14)
 WALL_T = 5.0                 # Bottom AND integral top cage wall thickness
 OUTER_WALL_T = 4.0           # Closed outward-facing wall (+Y) with rear cable notch
-END_PLATE_T = 7.0            # Front M3 faceplate thickness (3.6 mm cbore + 3.4 mm web)
+END_PLATE_T = 7.0            # Front M3 faceplate thickness for 48 mm cradle (3.6 mm cbore + 3.4 mm web)
+END_PLATE_T_40MM = 10.0      # Front M3 faceplate thickness for 40 mm short cradle (+3.0 mm: 3.6 mm cbore + 6.4 mm web)
 M3_CBORE_D = 6.5
 M3_CBORE_DEPTH = 3.6
 
@@ -90,15 +91,24 @@ def _teardrop_yz_plus_y_sketch(cy: float, cz: float, radius: float) -> bd.Sketch
     return sk.sketch
 
 
-def build_unified_cradle(motor_len: float = 40.0, label: str | None = None) -> bd.Part:
+def build_unified_cradle(
+    motor_len: float = 40.0,
+    label: str | None = None,
+    end_plate_t: float | None = None,
+) -> bd.Part:
     """Build 100% support-free, open-rear, bottom-rail-leveled NEMA 17 motor cradle.
 
     Args:
         motor_len: NEMA 17 body length in mm (40.0 for short Anycubic, 48.0 for long Shenli).
+        label: Optional part label.
+        end_plate_t: Front M3 faceplate thickness in mm (defaults to 10.0 mm for 40 mm short, 7.0 mm for 48 mm long).
     """
+    if end_plate_t is None:
+        end_plate_t = END_PLATE_T_40MM if motor_len <= 40.0 else END_PLATE_T
+
     x_rear = -motor_len / 2.0                # Open rear (-X) for direct axial push-in!
     x_motor_front = motor_len / 2.0          # Inner face of front M3 faceplate
-    x_front_out = x_motor_front + END_PLATE_T
+    x_front_out = x_motor_front + end_plate_t
     cage_len_x = x_front_out - x_rear
 
     x_tab_rear_min = x_rear - TAB_LEN_X
@@ -130,9 +140,9 @@ def build_unified_cradle(motor_len: float = 40.0, label: str | None = None) -> b
         align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN),
     ).moved(bd.Pos(x_rear, Y_MOTOR_OUT, 0.0))
 
-    # 3. Single front 7.0 mm M3 faceplate (+X); rear (-X) stays completely OPEN for slide-in!
+    # 3. Single front M3 faceplate (+X); rear (-X) stays completely OPEN for slide-in!
     front_plate = bd.Box(
-        END_PLATE_T, Y_OUTER_MAX, Z_WALL_TOP,
+        end_plate_t, Y_OUTER_MAX, Z_WALL_TOP,
         align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN),
     ).moved(bd.Pos(x_motor_front, 0.0, 0.0))
 
@@ -177,7 +187,7 @@ def build_unified_cradle(motor_len: float = 40.0, label: str | None = None) -> b
 
     boss_bore = bd.extrude(
         _teardrop_yz_plus_y_sketch(Y_MOTOR_CTR, Z_MOTOR_CTR, r_boss),
-        amount=END_PLATE_T + 4.0,
+        amount=end_plate_t + 4.0,
     ).moved(bd.Pos(x_motor_front - 2.0, 0.0, 0.0))
     cradle = cradle - boss_bore
 
@@ -187,7 +197,7 @@ def build_unified_cradle(motor_len: float = 40.0, label: str | None = None) -> b
             cz = Z_MOTOR_CTR + sz * half_pitch
             m3_thru = bd.extrude(
                 _teardrop_yz_plus_y_sketch(cy, cz, r_m3_thru),
-                amount=END_PLATE_T + 4.0,
+                amount=end_plate_t + 4.0,
             ).moved(bd.Pos(x_motor_front - 2.0, 0.0, 0.0))
             m3_cbore = bd.extrude(
                 _teardrop_yz_plus_y_sketch(cy, cz, r_m3_cbore),
@@ -209,6 +219,8 @@ def build_unified_cradle(motor_len: float = 40.0, label: str | None = None) -> b
     assert cradle.is_valid, "Unified cradle geometry is invalid"
     bb = cradle.bounding_box()
     assert abs(bb.min.Y - 0.0) < 1e-4, f"Rear rail face must be flat on Y=0, got {bb.min.Y}"
+    expected_len_x = motor_len + end_plate_t + 2.0 * TAB_LEN_X
+    assert abs(bb.size.X - expected_len_x) < 1e-4, f"Expected X={expected_len_x:.2f}, got {bb.size.X:.2f}"
 
     cradle.label = label or f"motor_cradle_unified_{int(round(motor_len))}mm"
     cradle.color = bd.Color(0.22, 0.25, 0.29, 1.0)
@@ -242,59 +254,62 @@ def build_comparison_scene() -> bd.Compound:
 
 
 @model
+def motor_cradle_40mm_short():
+    """40 mm short Anycubic NEMA 17 motor cradle (10.0 mm M3 faceplate, 6.4 mm bolt web)."""
+    part = build_unified_cradle(40.0, "motor_cradle_40mm_short", end_plate_t=END_PLATE_T_40MM)
+    part.color = bd.Color(0.16, 0.45, 0.82, 1.0)
+    return part
+
+
+@model
 def motor_cradle_unified():
     """Unified ambidextrous bottom-rail-leveled NEMA 17 motor cradles: 40 mm Short (blue) & 48 mm Long (slate)."""
     return build_comparison_scene()
 
 
 def export_all() -> None:
-    out_dir = Path(__file__).resolve().parent / "out"
-    stl_dir = out_dir / "stl"
-    stl_dir.mkdir(parents=True, exist_ok=True)
+    script_dir = Path(__file__).resolve().parent
+    repo_root = script_dir.parents[2]
+    fab_print_dir = repo_root / "CDPR_FabLab_Ready" / "01_3D_Print_Motor_Cradles_and_Spool"
+    fab_print_dir.mkdir(parents=True, exist_ok=True)
 
-    desktop_root = Path(r"C:\Users\aapoh\Desktop\CDPR_FabLab_Ready")
-    print_dir = desktop_root / "01_3D_Print_Motor_Cradles_and_Spool"
-    print_dir.mkdir(parents=True, exist_ok=True)
+    desktop_print_dir = Path(r"C:\Users\aapoh\Desktop\CDPR_FabLab_Ready\01_3D_Print_Motor_Cradles_and_Spool")
 
-    for length, tag in [(40.0, "40mm_short_anycubic"), (48.0, "48mm_long_shenli")]:
-        asm_part = build_unified_cradle(length, f"motor_cradle_{tag}")
+    for length, tag, plate_t in [
+        (40.0, "40mm_short_anycubic", END_PLATE_T_40MM),
+        (48.0, "48mm_long_shenli", END_PLATE_T),
+    ]:
+        asm_part = build_unified_cradle(length, f"motor_cradle_{tag}", end_plate_t=plate_t)
         prt_part = orient_for_print(asm_part)
         prt_part.label = f"motor_cradle_{tag}_print"
 
-        # Save in repo cad/out/
-        bd.export_stl(prt_part, str(stl_dir / f"motor_cradle_{tag}.stl"))
-        bd.export_step(prt_part, str(out_dir / f"motor_cradle_{tag}.step"))
+        # Save canonical STL + STEP inside repo CDPR_FabLab_Ready/
+        bd.export_stl(prt_part, str(fab_print_dir / f"motor_cradle_{tag}.stl"))
+        bd.export_step(prt_part, str(script_dir / f"motor_cradle_{tag}.step"))
 
-        # Save print-ready STL + STEP directly into unified Desktop folder
-        bd.export_stl(prt_part, str(print_dir / f"motor_cradle_{tag}.stl"))
-        bd.export_step(prt_part, str(print_dir / f"motor_cradle_{tag}.step"))
-
-        # Also export 3MF via build123d Mesher if available
-        try:
-            mesher = bd.Mesher()
-            mesher.add_shape(prt_part)
-            mesher.write(str(print_dir / f"motor_cradle_{tag}.3mf"))
-        except Exception as exc:
-            print(f"Note: 3MF export skipped for {tag}: {exc}")
+        # Keep Desktop FabLab folder in sync if present
+        if desktop_print_dir.exists():
+            bd.export_stl(prt_part, str(desktop_print_dir / f"motor_cradle_{tag}.stl"))
 
         bb = asm_part.bounding_box()
         print(
-            f"Exported {tag}: X={bb.size.X:.1f} mm (inner {length + MOTOR_AXIAL_CLEAR:.1f} mm), "
+            f"Exported {tag}: X={bb.size.X:.1f} mm (plate {plate_t:.1f} mm, M3 web {plate_t - M3_CBORE_DEPTH:.1f} mm), "
             f"Y={bb.size.Y:.1f} mm, Z={bb.size.Z:.1f} mm (M8 pitch {bb.size.X - TAB_LEN_X:.1f} mm)"
         )
 
     # Also update cdpr_sim/assets/11_parallel_motor_cradle_right.stl & 12_...left.stl for 40mm Anycubic
-    sim_assets = Path(__file__).resolve().parent.parent / "cdpr_sim" / "assets"
+    sim_assets = repo_root / "cdpr_sim" / "assets"
     if sim_assets.exists():
-        c40_right = build_unified_cradle(40.0, "parallel_motor_cradle_40mm_right")
+        c40_right = build_unified_cradle(40.0, "parallel_motor_cradle_40mm_right", end_plate_t=END_PLATE_T_40MM)
         c40_left = bd.mirror(c40_right, bd.Plane.YZ)
         bd.export_stl(c40_right, str(sim_assets / "11_parallel_motor_cradle_right.stl"))
         bd.export_stl(c40_left, str(sim_assets / "12_parallel_motor_cradle_left.stl"))
-        print("Updated cdpr_sim/assets parallel motor cradle STLs with open-rear 40mm design.")
+        print("Updated cdpr_sim/assets parallel motor cradle STLs with 10 mm faceplate 40mm design.")
 
 
 if __name__ == "__main__":
     if "--export" in sys.argv:
         export_all()
     else:
+        motor_cradle_40mm_short()
         motor_cradle_unified()
