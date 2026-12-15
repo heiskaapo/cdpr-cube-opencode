@@ -128,6 +128,22 @@ function detectXiaoPort() {
   return selectSingleXiaoPort(list);
 }
 
+const MRES_LEVELS = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+
+function parseTmcJsonLine(line) {
+  if (!line) return null;
+  if (line.startsWith('TMC_SCAN ')) {
+    try { return { kind: 'scan', list: JSON.parse(line.slice(9)) }; } catch { return null; }
+  }
+  if (line.startsWith('TMC_OK ')) {
+    try { return { kind: 'one', item: JSON.parse(line.slice(7)) }; } catch { return null; }
+  }
+  if (line.startsWith('TMC_READ ')) {
+    try { return { kind: 'one', item: JSON.parse(line.slice(9)) }; } catch { return null; }
+  }
+  return null;
+}
+
 function parseStatusLine(line) {
   if (!line || !line.startsWith('STATUS ')) return null;
   const out = {};
@@ -636,14 +652,8 @@ Options:
 }
 
 async function runInteractive(opts, portInfo) {
-  const stepsPerRev = Math.max(1, Math.round(opts.microsteps * opts.fullSteps));
-  const maxRateHz = Math.min(LIVE_MAX_RATE, Math.max(100, rpmToHz(opts.maxRpm, stepsPerRev)));
-  const maxRpmEffective = hzToRpm(maxRateHz, stepsPerRev);
-  const maxSlewPerTick = Math.max(10, Math.round((opts.accelRps2 * stepsPerRev * TICK_MS) / 1000));
-
-  const STEP_FINE = Math.max(10, rpmToHz(1, stepsPerRev));   // 1 RPM
-  const STEP_MED = Math.max(20, rpmToHz(5, stepsPerRev));    // 5 RPM
-  const STEP_COARSE = Math.max(50, rpmToHz(20, stepsPerRev));// 20 RPM
+  const fullSteps = opts.fullSteps;
+  const maxSlewRpmPerTick = (opts.accelRps2 * 60 * TICK_MS) / 1000;
 
   const state = {
     connected: false,
@@ -652,22 +662,47 @@ async function runInteractive(opts, portInfo) {
     statusMsg: `Opening ${portInfo.address}...`,
     motorMode: opts.motor, // '1' | '2' | 'both'
     opposite: false,
-    target1: 0,
-    target2: 0,
-    actual1: 0,
-    actual2: 0,
+    // Store speeds in physical RPM so changing microstepping keeps EXACT same RPM!
+    targetRpm1: 0,
+    targetRpm2: 0,
+    actualRpm1: 0,
+    actualRpm2: 0,
     lastSent1: 0,
     lastSent2: 0,
     lastLiveSendMs: 0,
     lastStatusPollMs: 0,
+    lastTmcPollMs: 0,
     hwStatus: null,
+    tmc: {
+      1: { connected: false, addr: 0, mres: opts.microsteps, irun: 16, ihold: 6, cs_actual: 0, stealth: true, spread: false, sg_result: 0 },
+      2: { connected: false, addr: 1, mres: opts.microsteps, irun: 16, ihold: 6, cs_actual: 0, stealth: true, spread: false, sg_result: 0 },
+    },
     lastRx: '-',
     typingSpeed: false,
     quitting: false,
   };
 
+  const stepsPerRevFor = (m) => Math.max(1, Math.round((state.tmc[m].mres || opts.microsteps) * fullSteps));
+  const maxRpmFor = (m) => Math.min(opts.maxRpm, hzToRpm(LIVE_MAX_RATE, stepsPerRevFor(m)));
+  const motorRpmToHz = (m, rpm) => clamp(rpmToHz(rpm, stepsPerRevFor(m)), -LIVE_MAX_RATE, LIVE_MAX_RATE);
+
+  function selectedMotors() {
+    if (state.motorMode === '1') return [1];
+    if (state.motorMode === '2') return [2];
+    return [1, 2];
+  }
+
   const client = new XiaoSerialClient(portInfo.address);
   let tickTimer = null;
+
+  function formatTmcLine(m) {
+    const t = state.tmc[m];
+    if (!t.connected) {
+      return `    UART: offline (Addr #${t.addr}) | Using 1/${t.mres} (${stepsPerRevFor(m)} p/rev)`;
+    }
+    const mode = t.spread ? 'SpreadCycle' : 'StealthChop2';
+    return `    UART: ONLINE (#${t.addr}) | 1/${t.mres} | IRUN=${String(t.irun).padStart(2)}/31 IHOLD=${String(t.ihold).padStart(2)}/31 (CS=${t.cs_actual}) | ${mode} | SG=${t.sg_result}`;
+  }
 
   function render() {
     if (state.typingSpeed) return;
@@ -688,36 +723,45 @@ async function runInteractive(opts, portInfo) {
     const sel1 = state.motorMode === '1' || state.motorMode === 'both' ? '>' : ' ';
     const sel2 = state.motorMode === '2' || state.motorMode === 'both' ? '>' : ' ';
 
+    const hz1Act = motorRpmToHz(1, state.actualRpm1);
+    const hz1Tgt = motorRpmToHz(1, state.targetRpm1);
+    const hz2Act = motorRpmToHz(2, state.actualRpm2);
+    const hz2Tgt = motorRpmToHz(2, state.targetRpm2);
+    const maxRpm1 = maxRpmFor(1);
+    const maxRpm2 = maxRpmFor(2);
+
     const lines = [
       '\x1b[2J\x1b[H',
       '========================================================================',
-      `  CDPR Cube · Dual-Motor Single-XIAO Speed Controller (${pins.name})`,
+      `  CDPR Cube · Dual-Motor Single-XIAO Speed & Torque CLI (${pins.name})`,
       '========================================================================',
       `  Port:    ${portInfo.address}   |  Firmware: ${state.firmware || 'connecting...'} (500 ms watchdog)`,
       `  Status:  ${state.statusMsg}`,
-      `  Select:  ${modeLabel}`,
-      `  Config:  ${stepsPerRev} p/rev (1/${opts.microsteps}), cap ±${maxRpmEffective.toFixed(0)} RPM | Opposite: ${state.opposite ? 'ON' : 'OFF'}`,
+      `  Select:  ${modeLabel}  |  Opposite: ${state.opposite ? 'ON' : 'OFF'}`,
       '------------------------------------------------------------------------',
-      `${sel1} MOTOR 1 (${pins.m1})  ${dirTag(state.actual1)}  ${speedBar(state.actual1, maxRateHz)}`,
-      `    Actual: ${hzToRpm(state.actual1, stepsPerRev).toFixed(1).padStart(6)} RPM (${String(state.actual1).padStart(5)} p/s) | Target: ${hzToRpm(state.target1, stepsPerRev).toFixed(1).padStart(6)} RPM (${state.target1} p/s)`,
+      `${sel1} MOTOR 1 (${pins.m1})  ${dirTag(hz1Act)}  ${speedBar(state.actualRpm1, maxRpm1)}`,
+      `    Actual: ${state.actualRpm1.toFixed(1).padStart(6)} RPM (${String(hz1Act).padStart(5)} p/s) | Target: ${state.targetRpm1.toFixed(1).padStart(6)} RPM (${hz1Tgt} p/s, max ±${maxRpm1.toFixed(0)})`,
       `    EN: ${en1Str} | Steps: ${steps1Str}`,
+      formatTmcLine(1),
       '',
-      `${sel2} MOTOR 2 (${pins.m2})  ${dirTag(state.actual2)}  ${speedBar(state.actual2, maxRateHz)}`,
-      `    Actual: ${hzToRpm(state.actual2, stepsPerRev).toFixed(1).padStart(6)} RPM (${String(state.actual2).padStart(5)} p/s) | Target: ${hzToRpm(state.target2, stepsPerRev).toFixed(1).padStart(6)} RPM (${state.target2} p/s)`,
+      `${sel2} MOTOR 2 (${pins.m2})  ${dirTag(hz2Act)}  ${speedBar(state.actualRpm2, maxRpm2)}`,
+      `    Actual: ${state.actualRpm2.toFixed(1).padStart(6)} RPM (${String(hz2Act).padStart(5)} p/s) | Target: ${state.targetRpm2.toFixed(1).padStart(6)} RPM (${hz2Tgt} p/s, max ±${maxRpm2.toFixed(0)})`,
       `    EN: ${en2Str} | Steps: ${steps2Str}`,
+      formatTmcLine(2),
       '------------------------------------------------------------------------',
-      '  CONTROLS:',
+      '  SPEED & MOTION CONTROLS:',
       '    [1 / 2 / 0]   Select M1 (1), M2 (2), or Both (0) without stopping other',
       '    [Up / W]      +5 RPM       |   [Down / S]   -5 RPM',
       '    [Right / D]   +1 RPM fine  |   [Left / A]   -1 RPM fine',
       '    [+ / =]      +20 RPM fast  |   [- / _]     -20 RPM fast',
-      '    [T]           Type exact RPM (e.g. "15" or "15 -20" for M1 & M2)',
-      '    [R]           Reverse selected motor(s) smoothly through 0',
-      '    [O]           Toggle opposite direction & mirror M2 = -M1',
-      '    [E]           Equalize / sync M1 & M2 speeds (respects Opposite)',
-      '    [C]           Smooth-stop selected motor(s) only',
-      '    [SPACE / X]   IMMEDIATE STOP ALL (disables both EN1 & EN2 HIGH)',
-      '    [Q / Ctrl+C]  Stop & Exit safely',
+      '    [T]           Type exact RPM (e.g. "30" or "30 -30" for M1 & M2)',
+      '    [R] Reverse   [O] Opposite   [E] Sync   [C] Smooth-stop selected',
+      '  TMC2209 UART TORQUE & MICROSTEP CONTROLS (KEEPS SAME RPM!):',
+      '    [ [ / ] ]     Step size coarser / finer (1/1 .. 1/256) @ CONSTANT RPM',
+      '    [I / K]       Run current IRUN +2 / -2 (test torque live!)',
+      '    [U / J]       Hold current IHOLD +2 / -2 (standstill heat/torque)',
+      '    [M]           Toggle StealthChop2 (Silent) <-> SpreadCycle (Torque)',
+      '    [SPACE / X]   IMMEDIATE STOP ALL   |   [Q / Ctrl+C] Stop & Exit',
       '------------------------------------------------------------------------',
       `  Last XIAO reply: ${state.lastRx}`,
     ];
@@ -725,10 +769,10 @@ async function runInteractive(opts, portInfo) {
   }
 
   function immediateStop(reason = 'STOPPED ALL (EN1 & EN2 disabled HIGH)') {
-    state.target1 = 0;
-    state.target2 = 0;
-    state.actual1 = 0;
-    state.actual2 = 0;
+    state.targetRpm1 = 0;
+    state.targetRpm2 = 0;
+    state.actualRpm1 = 0;
+    state.actualRpm2 = 0;
     state.lastSent1 = 0;
     state.lastSent2 = 0;
     state.statusMsg = reason;
@@ -739,17 +783,82 @@ async function runInteractive(opts, portInfo) {
     render();
   }
 
-  function adjustTarget(deltaHz) {
+  function adjustTargetRpm(deltaRpm) {
     if (!state.connected) return;
-    [state.target1, state.target2] = applyTargetDelta(
-      [state.target1, state.target2],
-      state.motorMode,
-      deltaHz,
-      state.opposite,
-      maxRateHz
-    );
-    const anyTarget = state.target1 !== 0 || state.target2 !== 0;
+    if (state.motorMode === '1') {
+      state.targetRpm1 = clamp(state.targetRpm1 + deltaRpm, -maxRpmFor(1), maxRpmFor(1));
+    } else if (state.motorMode === '2') {
+      state.targetRpm2 = clamp(state.targetRpm2 + deltaRpm, -maxRpmFor(2), maxRpmFor(2));
+    } else {
+      const d2 = state.opposite ? -deltaRpm : deltaRpm;
+      state.targetRpm1 = clamp(state.targetRpm1 + deltaRpm, -maxRpmFor(1), maxRpmFor(1));
+      state.targetRpm2 = clamp(state.targetRpm2 + d2, -maxRpmFor(2), maxRpmFor(2));
+    }
+    const anyTarget = Math.abs(state.targetRpm1) > 0.01 || Math.abs(state.targetRpm2) > 0.01;
     state.statusMsg = anyTarget ? 'Running (LIVE watchdog active)' : 'Ramping to stop...';
+    render();
+  }
+
+  function changeMicrosteppingKeepRpm(stepDir) {
+    if (!state.connected) return;
+    const msgs = [];
+    for (const m of selectedMotors()) {
+      const curIdx = Math.max(0, MRES_LEVELS.indexOf(state.tmc[m].mres));
+      const nextIdx = clamp(curIdx + stepDir, 0, MRES_LEVELS.length - 1);
+      const nextMres = MRES_LEVELS[nextIdx];
+      state.tmc[m].mres = nextMres;
+      // Clamp RPM if finer microstepping lowers the 4000 p/s RPM ceiling
+      const cap = maxRpmFor(m);
+      if (m === 1) {
+        state.targetRpm1 = clamp(state.targetRpm1, -cap, cap);
+        state.actualRpm1 = clamp(state.actualRpm1, -cap, cap);
+      } else {
+        state.targetRpm2 = clamp(state.targetRpm2, -cap, cap);
+        state.actualRpm2 = clamp(state.actualRpm2, -cap, cap);
+      }
+      client.send(`TMC_MRES ${m} ${nextMres}`);
+      const rpm = m === 1 ? state.actualRpm1 : state.actualRpm2;
+      const newHz = motorRpmToHz(m, rpm);
+      msgs.push(`M${m} -> 1/${nextMres} (${newHz} p/s @ ${rpm.toFixed(1)} RPM)`);
+    }
+    // Immediately push rescaled LIVE pulse rate so shaft RPM stays constant!
+    const h1 = motorRpmToHz(1, state.actualRpm1);
+    const h2 = motorRpmToHz(2, state.actualRpm2);
+    if (h1 !== 0 || h2 !== 0) {
+      state.lastSent1 = h1;
+      state.lastSent2 = h2;
+      state.lastLiveSendMs = Date.now();
+      client.send(`LIVE ${h1} ${h2}`);
+    }
+    state.statusMsg = `Microstepping updated (constant RPM): ${msgs.join(' | ')}`;
+    render();
+  }
+
+  function changeCurrent(field, delta) {
+    if (!state.connected) return;
+    const msgs = [];
+    for (const m of selectedMotors()) {
+      const t = state.tmc[m];
+      if (field === 'irun') t.irun = clamp(t.irun + delta, 1, 31);
+      else t.ihold = clamp(t.ihold + delta, 1, 31);
+      client.send(`TMC_CURRENT ${m} ${t.irun} ${t.ihold} 20`);
+      msgs.push(`M${m}: IRUN=${t.irun}/31 IHOLD=${t.ihold}/31`);
+    }
+    state.statusMsg = `Current updated -> ${msgs.join(' | ')}`;
+    render();
+  }
+
+  function toggleDriverMode() {
+    if (!state.connected) return;
+    const msgs = [];
+    for (const m of selectedMotors()) {
+      const t = state.tmc[m];
+      t.spread = !t.spread;
+      t.stealth = !t.spread;
+      client.send(`TMC_MODE ${m} ${t.spread ? 'spread' : 'stealth'}`);
+      msgs.push(`M${m}: ${t.spread ? 'SpreadCycle (Torque)' : 'StealthChop2 (Silent)'}`);
+    }
+    state.statusMsg = `Driver mode -> ${msgs.join(' | ')}`;
     render();
   }
 
@@ -764,14 +873,14 @@ async function runInteractive(opts, portInfo) {
   function stopSelectedSmooth() {
     if (!state.connected) return;
     if (state.motorMode === '1') {
-      state.target1 = 0;
+      state.targetRpm1 = 0;
       state.statusMsg = 'Ramping M1 to stop (M2 unchanged)...';
     } else if (state.motorMode === '2') {
-      state.target2 = 0;
+      state.targetRpm2 = 0;
       state.statusMsg = 'Ramping M2 to stop (M1 unchanged)...';
     } else {
-      state.target1 = 0;
-      state.target2 = 0;
+      state.targetRpm1 = 0;
+      state.targetRpm2 = 0;
       state.statusMsg = 'Ramping M1 & M2 to stop...';
     }
     render();
@@ -784,11 +893,11 @@ async function runInteractive(opts, portInfo) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const scopeHint =
       state.motorMode === '1'
-        ? 'M1 RPM, or "M1 M2" pair'
+        ? `M1 RPM (±${Math.floor(maxRpmFor(1))}), or "M1 M2" pair`
         : state.motorMode === '2'
-          ? 'M2 RPM, or "M1 M2" pair'
-          : 'RPM for both, or "M1 M2" pair';
-    rl.question(`\nEnter ${scopeHint} (-${Math.floor(maxRpmEffective)} to +${Math.floor(maxRpmEffective)}, blank to cancel): `, (ans) => {
+          ? `M2 RPM (±${Math.floor(maxRpmFor(2))}), or "M1 M2" pair`
+          : `RPM for both, or "M1 M2" pair`;
+    rl.question(`\nEnter ${scopeHint} (blank to cancel): `, (ans) => {
       rl.close();
       state.typingSpeed = false;
       if (process.stdin.isTTY && !state.quitting) {
@@ -797,17 +906,20 @@ async function runInteractive(opts, portInfo) {
       }
       const trimmed = ans.trim();
       if (trimmed.length > 0) {
-        const next = parseRpmInput(
-          trimmed,
-          state.motorMode,
-          state.opposite,
-          [state.target1, state.target2],
-          stepsPerRev,
-          maxRateHz
-        );
-        if (next) {
-          [state.target1, state.target2] = next;
-          state.statusMsg = `Targets set: M1=${hzToRpm(state.target1, stepsPerRev).toFixed(1)} RPM, M2=${hzToRpm(state.target2, stepsPerRev).toFixed(1)} RPM`;
+        const parts = trimmed.split(/[\s,]+/).filter(Boolean);
+        if (parts.length === 1 && Number.isFinite(Number(parts[0]))) {
+          const rpm = Number(parts[0]);
+          if (state.motorMode === '1') state.targetRpm1 = clamp(rpm, -maxRpmFor(1), maxRpmFor(1));
+          else if (state.motorMode === '2') state.targetRpm2 = clamp(rpm, -maxRpmFor(2), maxRpmFor(2));
+          else {
+            state.targetRpm1 = clamp(rpm, -maxRpmFor(1), maxRpmFor(1));
+            state.targetRpm2 = clamp(state.opposite ? -rpm : rpm, -maxRpmFor(2), maxRpmFor(2));
+          }
+          state.statusMsg = `Targets set: M1=${state.targetRpm1.toFixed(1)} RPM, M2=${state.targetRpm2.toFixed(1)} RPM`;
+        } else if (parts.length === 2 && Number.isFinite(Number(parts[0])) && Number.isFinite(Number(parts[1]))) {
+          state.targetRpm1 = clamp(Number(parts[0]), -maxRpmFor(1), maxRpmFor(1));
+          state.targetRpm2 = clamp(Number(parts[1]), -maxRpmFor(2), maxRpmFor(2));
+          state.statusMsg = `Targets set: M1=${state.targetRpm1.toFixed(1)} RPM, M2=${state.targetRpm2.toFixed(1)} RPM`;
         } else {
           state.statusMsg = `Ignored invalid RPM "${trimmed}"`;
         }
@@ -831,8 +943,30 @@ async function runInteractive(opts, portInfo) {
     process.exit(code);
   }
 
+  function applyTmcTelemetry(item) {
+    if (!item || (item.motor !== 1 && item.motor !== 2)) return;
+    const t = state.tmc[item.motor];
+    t.connected = Boolean(item.connected);
+    if (item.connected) {
+      t.mres = item.mres || t.mres;
+      t.irun = typeof item.irun === 'number' ? item.irun : t.irun;
+      t.ihold = typeof item.ihold === 'number' ? item.ihold : t.ihold;
+      t.cs_actual = typeof item.cs_actual === 'number' ? item.cs_actual : t.cs_actual;
+      t.stealth = Boolean(item.stealth);
+      t.spread = Boolean(item.spread);
+      t.sg_result = typeof item.sg_result === 'number' ? item.sg_result : t.sg_result;
+    }
+  }
+
   client.onLine = (line) => {
     state.lastRx = line;
+    const tmcParsed = parseTmcJsonLine(line);
+    if (tmcParsed) {
+      if (tmcParsed.kind === 'scan') tmcParsed.list.forEach(applyTmcTelemetry);
+      else applyTmcTelemetry(tmcParsed.item);
+      render();
+      return;
+    }
     const parsed = parseStatusLine(line);
     if (parsed) {
       state.hwStatus = parsed;
@@ -840,10 +974,10 @@ async function runInteractive(opts, portInfo) {
       return;
     }
     if (line === 'LIVE TIMEOUT') {
-      state.target1 = 0;
-      state.target2 = 0;
-      state.actual1 = 0;
-      state.actual2 = 0;
+      state.targetRpm1 = 0;
+      state.targetRpm2 = 0;
+      state.actualRpm1 = 0;
+      state.actualRpm2 = 0;
       state.lastSent1 = 0;
       state.lastSent2 = 0;
       state.statusMsg = 'WATCHDOG TIMEOUT -> drivers auto-disabled!';
@@ -871,8 +1005,9 @@ async function runInteractive(opts, portInfo) {
   state.firmware = hello;
   await client.command('STOP', (l) => l === 'IDLE', 2000, 'initial STOP');
   client.send('STATUS');
+  client.send('TMC_SCAN');
   state.connected = true;
-  state.statusMsg = 'Ready · Drivers disabled (EN1/EN2=HIGH) · Press 1/2/0 and Up/W or T';
+  state.statusMsg = 'Ready · Use Up/W for RPM, [ / ] for step size @ constant RPM, I/K for torque (IRUN)';
   render();
 
   if (process.stdin.isTTY) {
@@ -882,39 +1017,52 @@ async function runInteractive(opts, portInfo) {
     process.stdin.on('data', (key) => {
       if (state.typingSpeed) return;
       if (key === '\u0003') { cleanupAndExit(0); return; }
-      if (key === '\u001b[A') { adjustTarget(STEP_MED); return; }
-      if (key === '\u001b[B') { adjustTarget(-STEP_MED); return; }
-      if (key === '\u001b[C') { adjustTarget(STEP_FINE); return; }
-      if (key === '\u001b[D') { adjustTarget(-STEP_FINE); return; }
-      if (key === '\u001b[1;2A') { adjustTarget(STEP_COARSE); return; }
-      if (key === '\u001b[1;2B') { adjustTarget(-STEP_COARSE); return; }
+      if (key === '\u001b[A') { adjustTargetRpm(5); return; }
+      if (key === '\u001b[B') { adjustTargetRpm(-5); return; }
+      if (key === '\u001b[C') { adjustTargetRpm(1); return; }
+      if (key === '\u001b[D') { adjustTargetRpm(-1); return; }
+      if (key === '\u001b[1;2A') { adjustTargetRpm(20); return; }
+      if (key === '\u001b[1;2B') { adjustTargetRpm(-20); return; }
 
       const lower = key.toLowerCase();
       if (key === ' ' || lower === 'x') immediateStop();
       else if (lower === 'c') stopSelectedSmooth();
-      else if (lower === 'w') adjustTarget(STEP_MED);
-      else if (lower === 's') adjustTarget(-STEP_MED);
-      else if (lower === 'd') adjustTarget(STEP_FINE);
-      else if (lower === 'a') adjustTarget(-STEP_FINE);
-      else if (key === '+' || key === '=') adjustTarget(STEP_COARSE);
-      else if (key === '-' || key === '_') adjustTarget(-STEP_COARSE);
+      else if (lower === 'w') adjustTargetRpm(5);
+      else if (lower === 's') adjustTargetRpm(-5);
+      else if (lower === 'd') adjustTargetRpm(1);
+      else if (lower === 'a') adjustTargetRpm(-1);
+      else if (key === '+' || key === '=') adjustTargetRpm(20);
+      else if (key === '-' || key === '_') adjustTargetRpm(-20);
+      else if (key === '[') changeMicrosteppingKeepRpm(-1);
+      else if (key === ']') changeMicrosteppingKeepRpm(+1);
+      else if (lower === 'i') changeCurrent('irun', +2);
+      else if (lower === 'k') changeCurrent('irun', -2);
+      else if (lower === 'u') changeCurrent('ihold', +2);
+      else if (lower === 'j') changeCurrent('ihold', -2);
+      else if (lower === 'm') toggleDriverMode();
       else if (lower === 't') promptExactRpm();
       else if (lower === 'r') {
         if (state.connected) {
-          [state.target1, state.target2] = reverseSelected([state.target1, state.target2], state.motorMode);
+          if (state.motorMode === '1') state.targetRpm1 = -state.targetRpm1 || 0;
+          else if (state.motorMode === '2') state.targetRpm2 = -state.targetRpm2 || 0;
+          else {
+            state.targetRpm1 = -state.targetRpm1 || 0;
+            state.targetRpm2 = -state.targetRpm2 || 0;
+          }
           state.statusMsg = 'Reversing selected motor(s) smoothly through 0...';
           render();
         }
       } else if (lower === 'o') {
         state.opposite = !state.opposite;
-        if (state.connected && state.motorMode === 'both' && (state.target1 !== 0 || state.target2 !== 0)) {
-          [state.target1, state.target2] = syncTargets([state.target1, state.target2], state.opposite);
+        if (state.connected && state.motorMode === 'both' && (state.targetRpm1 !== 0 || state.targetRpm2 !== 0)) {
+          state.targetRpm2 = (state.opposite ? -state.targetRpm1 : state.targetRpm1) || 0;
         }
         state.statusMsg = `Opposite direction ${state.opposite ? 'ON (M2 = -M1)' : 'OFF (M2 = +M1)'}`;
         render();
       } else if (lower === 'e') {
         if (state.connected) {
-          [state.target1, state.target2] = syncTargets([state.target1, state.target2], state.opposite);
+          if (state.targetRpm1 !== 0) state.targetRpm2 = (state.opposite ? -state.targetRpm1 : state.targetRpm1) || 0;
+          else if (state.targetRpm2 !== 0) state.targetRpm1 = (state.opposite ? -state.targetRpm2 : state.targetRpm2) || 0;
           state.statusMsg = `Synced M1 & M2 (${state.opposite ? 'opposite' : 'same'} dir)`;
           render();
         }
@@ -931,14 +1079,16 @@ async function runInteractive(opts, portInfo) {
   tickTimer = setInterval(() => {
     if (!state.connected || state.quitting) return;
     const now = Date.now();
-    const next1 = slewRate(state.actual1, state.target1, maxSlewPerTick);
-    const next2 = slewRate(state.actual2, state.target2, maxSlewPerTick);
+    const nextRpm1 = slewRate(state.actualRpm1, state.targetRpm1, maxSlewRpmPerTick);
+    const nextRpm2 = slewRate(state.actualRpm2, state.targetRpm2, maxSlewRpmPerTick);
+    state.actualRpm1 = Math.abs(nextRpm1) < 0.01 ? 0 : nextRpm1;
+    state.actualRpm2 = Math.abs(nextRpm2) < 0.01 ? 0 : nextRpm2;
+
+    const next1 = motorRpmToHz(1, state.actualRpm1);
+    const next2 = motorRpmToHz(2, state.actualRpm2);
     const changed = next1 !== state.lastSent1 || next2 !== state.lastSent2;
     const moving = next1 !== 0 || next2 !== 0;
     const needsKeepalive = moving && now - state.lastLiveSendMs >= KEEPALIVE_MS;
-
-    state.actual1 = next1;
-    state.actual2 = next2;
 
     if (changed || needsKeepalive) {
       state.lastSent1 = next1;
@@ -956,6 +1106,11 @@ async function runInteractive(opts, portInfo) {
     if (now - state.lastStatusPollMs >= STATUS_POLL_MS) {
       state.lastStatusPollMs = now;
       client.send('STATUS');
+    }
+    if (now - state.lastTmcPollMs >= 1200) {
+      state.lastTmcPollMs = now;
+      const pollM = state.motorMode === '1' ? 1 : (state.motorMode === '2' ? 2 : (state.tmc[2].connected ? 2 : 1));
+      client.send(`TMC_READ ${pollM}`);
     }
   }, TICK_MS);
 }
