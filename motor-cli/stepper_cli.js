@@ -694,18 +694,28 @@ async function runInteractive(opts, portInfo) {
 
   const client = new XiaoSerialClient(portInfo.address);
   let tickTimer = null;
+  let screenInitialized = false;
+  let lastFrame = '';
+  let lastRenderMs = 0;
+  let renderPending = null;
+  const MIN_RENDER_INTERVAL_MS = 65; // ~15 FPS max, rock-steady & flicker-free
 
   function formatTmcLine(m) {
     const t = state.tmc[m];
     if (!t.connected) {
-      return `    UART: offline (Addr #${t.addr}) | Using 1/${t.mres} (${stepsPerRevFor(m)} p/rev)`;
+      return `    UART: offline (Addr #${t.addr}) | Using 1/${String(t.mres).padEnd(3)} (${stepsPerRevFor(m)} p/rev)`;
     }
-    const mode = t.spread ? 'SpreadCycle' : 'StealthChop2';
-    return `    UART: ONLINE (#${t.addr}) | 1/${t.mres} | IRUN=${String(t.irun).padStart(2)}/31 IHOLD=${String(t.ihold).padStart(2)}/31 (CS=${t.cs_actual}) | ${mode} | SG=${t.sg_result}`;
+    const mode = t.spread ? 'SpreadCycle ' : 'StealthChop2';
+    return `    UART: ONLINE (#${t.addr}) | 1/${String(t.mres).padEnd(3)} | IRUN=${String(t.irun).padStart(2)}/31 IHOLD=${String(t.ihold).padStart(2)}/31 (CS=${String(t.cs_actual).padStart(2)}) | ${mode} | SG=${String(t.sg_result).padStart(3)}`;
   }
 
-  function render() {
-    if (state.typingSpeed) return;
+  function renderNow() {
+    if (state.typingSpeed || state.quitting) return;
+    if (renderPending) {
+      clearTimeout(renderPending);
+      renderPending = null;
+    }
+    lastRenderMs = Date.now();
     const pins = BOARD_PINOUTS[state.board] || BOARD_PINOUTS.RP2040;
     const modeLabel =
       state.motorMode === '1'
@@ -716,10 +726,10 @@ async function runInteractive(opts, portInfo) {
             ? 'BOTH MOTORS SELECTED (OPPOSITE DIR)'
             : 'BOTH MOTORS SELECTED (SAME DIR)';
 
-    const en1Str = state.hwStatus ? (state.hwStatus.en1 ? 'DISABLED (HIGH)' : 'ENABLED  (LOW) ') : 'waiting...';
-    const en2Str = state.hwStatus ? (state.hwStatus.en2 ? 'DISABLED (HIGH)' : 'ENABLED  (LOW) ') : 'waiting...';
-    const steps1Str = state.hwStatus ? `${state.hwStatus.steps1}` : '-';
-    const steps2Str = state.hwStatus ? `${state.hwStatus.steps2}` : '-';
+    const en1Str = state.hwStatus ? (state.hwStatus.en1 ? 'DISABLED (HIGH)' : 'ENABLED  (LOW) ') : 'waiting...     ';
+    const en2Str = state.hwStatus ? (state.hwStatus.en2 ? 'DISABLED (HIGH)' : 'ENABLED  (LOW) ') : 'waiting...     ';
+    const steps1Str = state.hwStatus ? String(state.hwStatus.steps1).padStart(7) : '      -';
+    const steps2Str = state.hwStatus ? String(state.hwStatus.steps2).padStart(7) : '      -';
     const sel1 = state.motorMode === '1' || state.motorMode === 'both' ? '>' : ' ';
     const sel2 = state.motorMode === '2' || state.motorMode === 'both' ? '>' : ' ';
 
@@ -729,23 +739,23 @@ async function runInteractive(opts, portInfo) {
     const hz2Tgt = motorRpmToHz(2, state.targetRpm2);
     const maxRpm1 = maxRpmFor(1);
     const maxRpm2 = maxRpmFor(2);
+    const shortRx = String(state.lastRx || '-').slice(0, 56);
 
-    const lines = [
-      '\x1b[2J\x1b[H',
+    const rows = [
       '========================================================================',
       `  CDPR Cube · Dual-Motor Single-XIAO Speed & Torque CLI (${pins.name})`,
       '========================================================================',
-      `  Port:    ${portInfo.address}   |  Firmware: ${state.firmware || 'connecting...'} (500 ms watchdog)`,
+      `  Port:    ${portInfo.address.padEnd(6)} | Firmware: ${(state.firmware || 'connecting...').padEnd(20)} (500 ms watchdog)`,
       `  Status:  ${state.statusMsg}`,
-      `  Select:  ${modeLabel}  |  Opposite: ${state.opposite ? 'ON' : 'OFF'}`,
+      `  Select:  ${modeLabel}  |  Opposite: ${state.opposite ? 'ON ' : 'OFF'}`,
       '------------------------------------------------------------------------',
       `${sel1} MOTOR 1 (${pins.m1})  ${dirTag(hz1Act)}  ${speedBar(state.actualRpm1, maxRpm1)}`,
-      `    Actual: ${state.actualRpm1.toFixed(1).padStart(6)} RPM (${String(hz1Act).padStart(5)} p/s) | Target: ${state.targetRpm1.toFixed(1).padStart(6)} RPM (${hz1Tgt} p/s, max ±${maxRpm1.toFixed(0)})`,
+      `    Actual: ${state.actualRpm1.toFixed(1).padStart(6)} RPM (${String(hz1Act).padStart(5)} p/s) | Target: ${state.targetRpm1.toFixed(1).padStart(6)} RPM (${String(hz1Tgt).padStart(5)} p/s, max ±${String(Math.round(maxRpm1)).padStart(3)})`,
       `    EN: ${en1Str} | Steps: ${steps1Str}`,
       formatTmcLine(1),
       '',
       `${sel2} MOTOR 2 (${pins.m2})  ${dirTag(hz2Act)}  ${speedBar(state.actualRpm2, maxRpm2)}`,
-      `    Actual: ${state.actualRpm2.toFixed(1).padStart(6)} RPM (${String(hz2Act).padStart(5)} p/s) | Target: ${state.targetRpm2.toFixed(1).padStart(6)} RPM (${hz2Tgt} p/s, max ±${maxRpm2.toFixed(0)})`,
+      `    Actual: ${state.actualRpm2.toFixed(1).padStart(6)} RPM (${String(hz2Act).padStart(5)} p/s) | Target: ${state.targetRpm2.toFixed(1).padStart(6)} RPM (${String(hz2Tgt).padStart(5)} p/s, max ±${String(Math.round(maxRpm2)).padStart(3)})`,
       `    EN: ${en2Str} | Steps: ${steps2Str}`,
       formatTmcLine(2),
       '------------------------------------------------------------------------',
@@ -763,9 +773,27 @@ async function runInteractive(opts, portInfo) {
       '    [M]           Toggle StealthChop2 (Silent) <-> SpreadCycle (Torque)',
       '    [SPACE / X]   IMMEDIATE STOP ALL   |   [Q / Ctrl+C] Stop & Exit',
       '------------------------------------------------------------------------',
-      `  Last XIAO reply: ${state.lastRx}`,
+      `  Last XIAO reply: ${shortRx}`,
     ];
-    process.stdout.write(lines.join('\n') + '\n');
+
+    const body = rows.map((r) => `${r}\x1b[K`).join('\n') + '\x1b[J';
+    if (body === lastFrame && screenInitialized) return;
+    lastFrame = body;
+
+    // Clear once on initial paint & hide cursor; afterwards overwrite in-place with synchronized output (zero flicker!)
+    const prefix = screenInitialized ? '\x1b[?2026h\x1b[H' : '\x1b[?25l\x1b[2J\x1b[H\x1b[?2026h';
+    screenInitialized = true;
+    process.stdout.write(`${prefix}${body}\x1b[?2026l`);
+  }
+
+  function render(immediate = false) {
+    if (state.typingSpeed || state.quitting) return;
+    const elapsed = Date.now() - lastRenderMs;
+    if (immediate || elapsed >= MIN_RENDER_INTERVAL_MS) {
+      renderNow();
+    } else if (!renderPending) {
+      renderPending = setTimeout(renderNow, MIN_RENDER_INTERVAL_MS - elapsed);
+    }
   }
 
   function immediateStop(reason = 'STOPPED ALL (EN1 & EN2 disabled HIGH)') {
@@ -889,6 +917,7 @@ async function runInteractive(opts, portInfo) {
   function promptExactRpm() {
     if (!state.connected || !process.stdin.isTTY) return;
     state.typingSpeed = true;
+    process.stdout.write('\x1b[?25h'); // Show cursor while typing
     process.stdin.setRawMode(false);
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const scopeHint =
@@ -900,6 +929,8 @@ async function runInteractive(opts, portInfo) {
     rl.question(`\nEnter ${scopeHint} (blank to cancel): `, (ans) => {
       rl.close();
       state.typingSpeed = false;
+      screenInitialized = false; // Re-clear cleanly after prompt line
+      lastFrame = '';
       if (process.stdin.isTTY && !state.quitting) {
         process.stdin.setRawMode(true);
         process.stdin.resume();
@@ -932,6 +963,8 @@ async function runInteractive(opts, portInfo) {
     if (state.quitting) return;
     state.quitting = true;
     if (tickTimer) clearInterval(tickTimer);
+    if (renderPending) clearTimeout(renderPending);
+    process.stdout.write('\x1b[?25h\n'); // Always restore cursor cleanly on exit
     if (process.stdin.isTTY) {
       try { process.stdin.setRawMode(false); } catch {}
       process.stdin.pause();
@@ -943,11 +976,13 @@ async function runInteractive(opts, portInfo) {
     process.exit(code);
   }
 
+  const tmcMisses = { 1: 0, 2: 0 };
   function applyTmcTelemetry(item) {
     if (!item || (item.motor !== 1 && item.motor !== 2)) return;
     const t = state.tmc[item.motor];
-    t.connected = Boolean(item.connected);
     if (item.connected) {
+      tmcMisses[item.motor] = 0;
+      t.connected = true;
       t.mres = item.mres || t.mres;
       t.irun = typeof item.irun === 'number' ? item.irun : t.irun;
       t.ihold = typeof item.ihold === 'number' ? item.ihold : t.ihold;
@@ -955,6 +990,11 @@ async function runInteractive(opts, portInfo) {
       t.stealth = Boolean(item.stealth);
       t.spread = Boolean(item.spread);
       t.sg_result = typeof item.sg_result === 'number' ? item.sg_result : t.sg_result;
+    } else {
+      tmcMisses[item.motor]++;
+      if (tmcMisses[item.motor] >= 3) {
+        t.connected = false;
+      }
     }
   }
 
