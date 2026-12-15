@@ -129,7 +129,15 @@
       const line = await apiCmd('TMC_SCAN', 'TMC_SCAN ', 3000);
       const arr = JSON.parse(line.slice('TMC_SCAN '.length));
       arr.forEach(renderDriverCard);
-      const cur = arr.find((x) => x.motor === activeMotor);
+      let cur = arr.find((x) => x.motor === activeMotor);
+      if (cur && !cur.connected) {
+        const onlineOther = arr.find((x) => x.connected);
+        if (onlineOther) {
+          activeMotor = onlineOther.motor;
+          document.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.motor) === activeMotor));
+          cur = onlineOther;
+        }
+      }
       if (cur) syncUiFromDriver(cur);
       const found = arr.filter((x) => x.connected).map((x) => `M${x.motor}(#${x.addr})`).join(', ');
       log(found ? `UART online: ${found}` : 'No TMC2209 replied on UART (check power & jumpers).');

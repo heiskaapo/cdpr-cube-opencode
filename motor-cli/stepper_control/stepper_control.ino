@@ -359,20 +359,33 @@ static bool tmcReadReg(uint8_t addr, uint8_t reg, uint32_t& outVal) {
   uint8_t req[4] = {0x05, static_cast<uint8_t>(addr & 0x03), static_cast<uint8_t>(reg & 0x7F), 0};
   req[3] = tmcCrc8(req, 3);
 
-  for (int attempt = 0; attempt < 3; ++attempt) {
+  // Release D6 right at the end of the 4th byte's stop bit / early SENDDELAY (~385..415 us at 115200 baud)
+  // so R3 never fights a StepStick's internal series resistor during the 8-byte TMC2209 reply.
+  static const uint16_t releaseDelaysUs[4] = {392, 405, 382, 415};
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    gpio_pull_up(D10);
+    gpio_set_oeover(D6, GPIO_OVERRIDE_NORMAL);
+    delayMicroseconds(100);
     while (tmcUart.available()) tmcUart.read();
+
+    const uint32_t tStart = micros();
     tmcUart.write(req, 4);
-    tmcUart.flush();
+    while ((micros() - tStart) < releaseDelaysUs[attempt]) {
+      // busy-wait with microsecond precision until 4th stop bit finishes
+    }
+    gpio_set_oeover(D6, GPIO_OVERRIDE_LOW);
 
     uint8_t buf[24];
     uint8_t n = 0;
-    const uint32_t t0 = micros();
-    while ((micros() - t0) < 6000UL && n < sizeof(buf)) {
+    const uint32_t tRx = micros();
+    while ((micros() - tRx) < 1600UL && n < sizeof(buf)) {
       if (tmcUart.available()) {
         buf[n++] = static_cast<uint8_t>(tmcUart.read());
-        if (n >= 12) break; // 4 echo + 8 reply
+        if (n >= 13) break;
       }
     }
+    gpio_set_oeover(D6, GPIO_OVERRIDE_NORMAL);
+
     for (int k = 0; k + 8 <= n; ++k) {
       if (buf[k] == 0x05 && buf[k + 1] == 0xFF && buf[k + 2] == (reg & 0x7F)) {
         if (tmcCrc8(buf + k, 7) == buf[k + 7]) {
@@ -384,7 +397,7 @@ static bool tmcReadReg(uint8_t addr, uint8_t reg, uint32_t& outVal) {
         }
       }
     }
-    delayMicroseconds(500);
+    delayMicroseconds(600);
   }
   return false;
 }
@@ -419,6 +432,13 @@ static bool tmcApplyGconf(int idx) {
 static bool tmcApplyCurrent(int idx) {
   const uint8_t addr = TMC_ADDR[idx];
   tmcApplyGconf(idx);
+  // Ensure CHOPCONF.MRES matches shadow (default 1/8) whenever mstep_reg_select is enabled
+  uint32_t chop = 0x10000053UL;
+  if (tmcReadReg(addr, 0x6C, chop) && bitsToMres(static_cast<uint8_t>((chop >> 24) & 0x0F)) == 256 && tmcCfg[idx].mres != 256) {
+    chop &= ~(0x0FUL << 24);
+    chop |= (static_cast<uint32_t>(mresToBits(tmcCfg[idx].mres)) << 24) | (1UL << 28);
+    tmcWriteReg(addr, 0x6C, chop);
+  }
   uint32_t iholdIrun = (static_cast<uint32_t>(tmcCfg[idx].ihold & 0x1F)) |
                        (static_cast<uint32_t>(tmcCfg[idx].irun & 0x1F) << 8) |
                        (static_cast<uint32_t>(tmcCfg[idx].iholddelay & 0x0F) << 16);
@@ -528,22 +548,62 @@ void handleCommand(char* input) {
     Serial.println(']');
     return;
   }
+  if (!strcmp(input, "TMC_LOGIC")) {
+    // Capture D10 bit-level waveform (1 sample per 4 us = ~2.17 samples/bit at 115200) for addrs 0 & 1
+    // Mode 0: D6 stays HIGH (normal R3); Mode 1: D6 Hi-Z after 4 echo bytes
+    for (int mode = 0; mode < 2; ++mode) {
+      for (uint8_t a = 0; a < 2; ++a) {
+        uint8_t req[4] = {0x05, a, 0x06, 0};
+        req[3] = tmcCrc8(req, 3);
+        gpio_pull_up(D10);
+        gpio_set_oeover(D6, GPIO_OVERRIDE_NORMAL);
+        while (tmcUart.available()) tmcUart.read();
+        tmcUart.write(req, 4);
+        tmcUart.flush();
+        // Wait for 4 echo bytes (~380 us)
+        uint8_t ec = 0;
+        const uint32_t te = micros();
+        while (ec < 4 && (micros() - te) < 900UL) {
+          if (tmcUart.available()) { tmcUart.read(); ec++; }
+        }
+        if (mode == 1) gpio_set_oeover(D6, GPIO_OVERRIDE_LOW);
+        // Sample 240 points @ 5 us = 1200 us (covers SENDDELAY + full 8-byte reply!)
+        char trace[241];
+        for (int i = 0; i < 240; ++i) {
+          trace[i] = digitalRead(D10) ? '1' : '0';
+          delayMicroseconds(5);
+        }
+        trace[240] = '\0';
+        gpio_set_oeover(D6, GPIO_OVERRIDE_NORMAL);
+        Serial.print("LOGIC m="); Serial.print(mode);
+        Serial.print(" a="); Serial.print(a);
+        Serial.print(" "); Serial.println(trace);
+      }
+    }
+    Serial.println("LOGIC_DONE");
+    return;
+  }
   if (!strcmp(input, "TMC_DEBUG")) {
-    // Raw diagnostic: probe D10 idle level, send IOIN read to addrs 0..3, print exact RX hex bytes
-    Serial.print("TMC_DEBUG d10_idle=");
-    Serial.print(digitalRead(D10));
+    // Raw diagnostic with exact 365 us Hi-Z release for addrs 0..3
+    Serial.print("TMC_DEBUG");
     for (uint8_t a = 0; a < 4; ++a) {
       uint8_t req[4] = {0x05, a, 0x06, 0};
       req[3] = tmcCrc8(req, 3);
+      gpio_pull_up(D10);
+      gpio_set_oeover(D6, GPIO_OVERRIDE_NORMAL);
+      delayMicroseconds(150);
       while (tmcUart.available()) tmcUart.read();
+      const uint32_t tStart = micros();
       tmcUart.write(req, 4);
-      tmcUart.flush();
+      while ((micros() - tStart) < 370UL) {}
+      gpio_set_oeover(D6, GPIO_OVERRIDE_LOW);
       uint8_t buf[24];
       uint8_t n = 0;
-      const uint32_t t0 = micros();
-      while ((micros() - t0) < 12000UL && n < sizeof(buf)) {
+      const uint32_t tRx = micros();
+      while ((micros() - tRx) < 1500UL && n < sizeof(buf)) {
         if (tmcUart.available()) buf[n++] = static_cast<uint8_t>(tmcUart.read());
       }
+      gpio_set_oeover(D6, GPIO_OVERRIDE_NORMAL);
       Serial.print(" a"); Serial.print(a); Serial.print("("); Serial.print(n); Serial.print(")=");
       for (uint8_t i = 0; i < n; ++i) {
         if (buf[i] < 16) Serial.print('0');
