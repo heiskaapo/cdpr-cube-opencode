@@ -26,7 +26,7 @@ constexpr long MAX_DURATION_MS = 60000;  // Up to 60 seconds per timed command
 constexpr long MAX_MOVE_STEPS = 2000000; // Up to 2M microsteps per MOVE command
 constexpr uint32_t PULSE_US = 10;        // 10 us STEP pulse (well above 100 ns TMC2209 min; clean on scopes)
 constexpr uint32_t LIVE_TIMEOUT_MS = 500;
-constexpr long LIVE_MAX_RATE = 4000;
+constexpr long LIVE_MAX_RATE = 25000;
 
 enum MotionMode : uint8_t {
   MODE_IDLE = 0,
@@ -302,12 +302,13 @@ struct TmcShadow {
   uint8_t tpowerdown;
   uint16_t mres;
   bool spreadCycle;
+  bool intpol;
   bool holdEn;
   bool uartReady;
 };
 TmcShadow tmcCfg[2] = {
-  {16, 6, 6, 20, 8, false, false, false},
-  {16, 6, 6, 20, 8, false, false, false}
+  {16, 6, 6, 20, 8, false, true, false, false},
+  {16, 6, 6, 20, 8, false, true, false, false}
 };
 
 struct TensionGuard {
@@ -459,13 +460,15 @@ static bool tmcApplyMres(int idx) {
   }
   chop &= ~(0x0FUL << 24);
   chop |= (static_cast<uint32_t>(mresToBits(tmcCfg[idx].mres)) << 24);
-  chop |= (1UL << 28); // intpol = 1 (smooth 256x interpolation)
+  if (tmcCfg[idx].intpol) chop |= (1UL << 28);
+  else chop &= ~(1UL << 28);
   // Write twice with clean idle gap if first write didn't latch
   for (int tries = 0; tries < 2; ++tries) {
     tmcWriteReg(addr, 0x6C, chop);
     uint32_t verify = 0;
     if (tmcReadReg(addr, 0x6C, verify) &&
-        bitsToMres(static_cast<uint8_t>((verify >> 24) & 0x0F)) == tmcCfg[idx].mres) {
+        bitsToMres(static_cast<uint8_t>((verify >> 24) & 0x0F)) == tmcCfg[idx].mres &&
+        (((verify >> 28) & 1UL) != 0) == tmcCfg[idx].intpol) {
       return true;
     }
   }
@@ -499,6 +502,7 @@ static void printTmcJson(int idx) {
     }
     if (tmcReadReg(addr, 0x6C, chop)) {
       tmcCfg[idx].mres = bitsToMres(static_cast<uint8_t>((chop >> 24) & 0x0F));
+      tmcCfg[idx].intpol = ((chop & (1UL << 28)) != 0);
     }
     tmcReadReg(addr, 0x6F, drv);
     tmcReadReg(addr, 0x41, sg);
@@ -524,6 +528,7 @@ static void printTmcJson(int idx) {
   Serial.print(",\"ola\":"); Serial.print(((drv >> 6) & 1) ? "true" : "false");
   Serial.print(",\"olb\":"); Serial.print(((drv >> 7) & 1) ? "true" : "false");
   Serial.print(",\"mres\":"); Serial.print(tmcCfg[idx].mres);
+  Serial.print(",\"intpol\":"); Serial.print(tmcCfg[idx].intpol ? "true" : "false");
   Serial.print(",\"irun\":"); Serial.print(tmcCfg[idx].irun);
   Serial.print(",\"ihold\":"); Serial.print(tmcCfg[idx].ihold);
   Serial.print(",\"spread\":"); Serial.print(tmcCfg[idx].spreadCycle ? "true" : "false");
@@ -703,9 +708,12 @@ void handleCommand(char* input) {
     return;
   }
 
-  // TMC_MRES <1|2> <1|2|4|8|16|32|64|128|256>
+  // TMC_MRES <1|2> <1|2|4|8|16|32|64|128|256> [syncSignedHz]
+  // Optional syncSignedHz atomically rescales the step pulse rate right as CHOPCONF updates
+  // so shaft RPM stays completely constant while testing torque across step sizes.
   if (!strcmp(command, "TMC_MRES")) {
-    long m, mres;
+    long m, mres, syncHz = 0;
+    bool hasSyncHz = false;
     if (!parseNumber(strtok_r(nullptr, " ", &state), m) ||
         !parseNumber(strtok_r(nullptr, " ", &state), mres) ||
         m < 1 || m > 2 ||
@@ -714,9 +722,40 @@ void handleCommand(char* input) {
       Serial.println("ERR invalid command");
       return;
     }
+    const char* hzTok = strtok_r(nullptr, " ", &state);
+    if (hzTok) {
+      if (!parseNumber(hzTok, syncHz) || labs(syncHz) > MAX_RATE) {
+        Serial.println("ERR invalid command");
+        return;
+      }
+      hasSyncHz = true;
+    }
     const int idx = static_cast<int>(m - 1);
     tmcCfg[idx].mres = static_cast<uint16_t>(mres);
     tmcApplyMres(idx);
+    if (hasSyncHz) {
+      setContinuous(idx, syncHz);
+      if (liveActive) lastLiveMs = millis();
+    }
+    Serial.print("TMC_OK ");
+    printTmcJson(idx);
+    Serial.println();
+    return;
+  }
+
+  // TMC_INTPOL <1|2> <0|1>
+  if (!strcmp(command, "TMC_INTPOL")) {
+    long m, en;
+    if (!parseNumber(strtok_r(nullptr, " ", &state), m) ||
+        !parseNumber(strtok_r(nullptr, " ", &state), en) ||
+        m < 1 || m > 2 || (en != 0 && en != 1)) {
+      Serial.println("ERR invalid command");
+      return;
+    }
+    const int idx = static_cast<int>(m - 1);
+    tmcCfg[idx].intpol = (en != 0);
+    tmcApplyMres(idx);
+    if (liveActive) lastLiveMs = millis();
     Serial.print("TMC_OK ");
     printTmcJson(idx);
     Serial.println();

@@ -5,7 +5,7 @@ const readline = require('node:readline');
 const { spawn, execFileSync } = require('node:child_process');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
-const LIVE_MAX_RATE = 4000; // Firmware LIVE_MAX_RATE cap (pulses/s)
+const LIVE_MAX_RATE = 25000; // Firmware LIVE_MAX_RATE cap (pulses/s -> keeps 30-60 RPM even at 1/128!)
 const TICK_MS = 25;         // 40 Hz smooth slew loop
 const KEEPALIVE_MS = 100;   // Refreshes 500 ms firmware watchdog 5x per timeout
 const STATUS_POLL_MS = 400; // Live hardware EN/DIR/steps telemetry interval
@@ -674,8 +674,8 @@ async function runInteractive(opts, portInfo) {
     lastTmcPollMs: 0,
     hwStatus: null,
     tmc: {
-      1: { connected: false, addr: 0, mres: opts.microsteps, irun: 16, ihold: 6, cs_actual: 0, stealth: true, spread: false, sg_result: 0 },
-      2: { connected: false, addr: 1, mres: opts.microsteps, irun: 16, ihold: 6, cs_actual: 0, stealth: true, spread: false, sg_result: 0 },
+      1: { connected: false, addr: 0, mres: opts.microsteps, intpol: true, irun: 16, ihold: 6, cs_actual: 0, stealth: true, spread: false, sg_result: 0 },
+      2: { connected: false, addr: 1, mres: opts.microsteps, intpol: true, irun: 16, ihold: 6, cs_actual: 0, stealth: true, spread: false, sg_result: 0 },
     },
     lastRx: '-',
     typingSpeed: false,
@@ -703,10 +703,11 @@ async function runInteractive(opts, portInfo) {
   function formatTmcLine(m) {
     const t = state.tmc[m];
     if (!t.connected) {
-      return `    UART: offline (Addr #${t.addr}) | Using 1/${String(t.mres).padEnd(3)} (${stepsPerRevFor(m)} p/rev)`;
+      return `    UART: offline (Addr #${t.addr}) | Step 1/${String(t.mres).padEnd(3)} (${stepsPerRevFor(m)} p/rev)`;
     }
     const mode = t.spread ? 'SpreadCycle ' : 'StealthChop2';
-    return `    UART: ONLINE (#${t.addr}) | 1/${String(t.mres).padEnd(3)} | IRUN=${String(t.irun).padStart(2)}/31 IHOLD=${String(t.ihold).padStart(2)}/31 (CS=${String(t.cs_actual).padStart(2)}) | ${mode} | SG=${String(t.sg_result).padStart(3)}`;
+    const ip = t.intpol ? '256x-interp' : 'RAW-steps  ';
+    return `    UART: ONLINE (#${t.addr}) | Step 1/${String(t.mres).padEnd(3)} (${ip}) | IRUN=${String(t.irun).padStart(2)}/31 (CS=${String(t.cs_actual).padStart(2)}) | ${mode} | SG=${String(t.sg_result).padStart(3)}`;
   }
 
   function renderNow() {
@@ -766,12 +767,12 @@ async function runInteractive(opts, portInfo) {
       '    [+ / =]      +20 RPM fast  |   [- / _]     -20 RPM fast',
       '    [T]           Type exact RPM (e.g. "30" or "30 -30" for M1 & M2)',
       '    [R] Reverse   [O] Opposite   [E] Sync   [C] Smooth-stop selected',
-      '  TMC2209 UART TORQUE & MICROSTEP CONTROLS (KEEPS SAME RPM!):',
-      '    [ [ / ] ]     Step size coarser / finer (1/1 .. 1/256) @ CONSTANT RPM',
-      '    [I / K]       Run current IRUN +2 / -2 (test torque live!)',
-      '    [U / J]       Hold current IHOLD +2 / -2 (standstill heat/torque)',
+      '  STEP-SIZE & TORQUE TEST CONTROLS (KEEPS RPM & CURRENT LOCKED!):',
+      '    [, / .] or [PgDn / PgUp]  Change step size (1/1 .. 1/256) @ SAME RPM & CURRENT',
+      '    [P]           Toggle 256x Interpolation ON/OFF (OFF = feel raw step torque)',
+      '    [I / K]       Run current IRUN +2 / -2  |  [U / J] Hold IHOLD +2 / -2',
       '    [M]           Toggle StealthChop2 (Silent) <-> SpreadCycle (Torque)',
-      '    [SPACE / X]   IMMEDIATE STOP ALL   |   [Q / Ctrl+C] Stop & Exit',
+      '    [SPACE / X]   IMMEDIATE STOP ALL        |  [Q / Ctrl+C] Stop & Exit',
       '------------------------------------------------------------------------',
       `  Last XIAO reply: ${shortRx}`,
     ];
@@ -835,7 +836,7 @@ async function runInteractive(opts, portInfo) {
       const nextIdx = clamp(curIdx + stepDir, 0, MRES_LEVELS.length - 1);
       const nextMres = MRES_LEVELS[nextIdx];
       state.tmc[m].mres = nextMres;
-      // Clamp RPM if finer microstepping lowers the 4000 p/s RPM ceiling
+      // Clamp RPM only if exceeding 25000 p/s hardware ceiling
       const cap = maxRpmFor(m);
       if (m === 1) {
         state.targetRpm1 = clamp(state.targetRpm1, -cap, cap);
@@ -844,22 +845,34 @@ async function runInteractive(opts, portInfo) {
         state.targetRpm2 = clamp(state.targetRpm2, -cap, cap);
         state.actualRpm2 = clamp(state.actualRpm2, -cap, cap);
       }
-      client.send(`TMC_MRES ${m} ${nextMres}`);
       const rpm = m === 1 ? state.actualRpm1 : state.actualRpm2;
       const newHz = motorRpmToHz(m, rpm);
-      msgs.push(`M${m} -> 1/${nextMres} (${newHz} p/s @ ${rpm.toFixed(1)} RPM)`);
+      // Atomic firmware command: switches CHOPCONF.MRES + step pulse rate together with current unchanged!
+      if (newHz !== 0) {
+        client.send(`TMC_MRES ${m} ${nextMres} ${newHz}`);
+        if (m === 1) state.lastSent1 = newHz;
+        else state.lastSent2 = newHz;
+        state.lastLiveSendMs = Date.now();
+      } else {
+        client.send(`TMC_MRES ${m} ${nextMres}`);
+      }
+      msgs.push(`M${m} -> 1/${nextMres} (${newHz} p/s @ ${rpm.toFixed(1)} RPM, IRUN=${state.tmc[m].irun})`);
     }
-    // Immediately push rescaled LIVE pulse rate so shaft RPM stays constant!
-    const h1 = motorRpmToHz(1, state.actualRpm1);
-    const h2 = motorRpmToHz(2, state.actualRpm2);
-    if (h1 !== 0 || h2 !== 0) {
-      state.lastSent1 = h1;
-      state.lastSent2 = h2;
-      state.lastLiveSendMs = Date.now();
-      client.send(`LIVE ${h1} ${h2}`);
+    state.statusMsg = `Step size changed (RPM & current locked): ${msgs.join(' | ')}`;
+    render(true);
+  }
+
+  function toggleInterpolation() {
+    if (!state.connected) return;
+    const msgs = [];
+    for (const m of selectedMotors()) {
+      const t = state.tmc[m];
+      t.intpol = !t.intpol;
+      client.send(`TMC_INTPOL ${m} ${t.intpol ? 1 : 0}`);
+      msgs.push(`M${m}: ${t.intpol ? '256x Interpolation ON' : 'RAW steps (Interpolation OFF)'}`);
     }
-    state.statusMsg = `Microstepping updated (constant RPM): ${msgs.join(' | ')}`;
-    render();
+    state.statusMsg = msgs.join(' | ');
+    render(true);
   }
 
   function changeCurrent(field, delta) {
@@ -984,6 +997,7 @@ async function runInteractive(opts, portInfo) {
       tmcMisses[item.motor] = 0;
       t.connected = true;
       t.mres = item.mres || t.mres;
+      if (typeof item.intpol === 'boolean') t.intpol = item.intpol;
       t.irun = typeof item.irun === 'number' ? item.irun : t.irun;
       t.ihold = typeof item.ihold === 'number' ? item.ihold : t.ihold;
       t.cs_actual = typeof item.cs_actual === 'number' ? item.cs_actual : t.cs_actual;
@@ -1064,6 +1078,8 @@ async function runInteractive(opts, portInfo) {
       if (key === '\u001b[1;2A') { adjustTargetRpm(20); return; }
       if (key === '\u001b[1;2B') { adjustTargetRpm(-20); return; }
 
+      if (key === '\u001b[5~') { changeMicrosteppingKeepRpm(+1); return; } // PgUp = finer
+      if (key === '\u001b[6~') { changeMicrosteppingKeepRpm(-1); return; } // PgDn = coarser
       const lower = key.toLowerCase();
       if (key === ' ' || lower === 'x') immediateStop();
       else if (lower === 'c') stopSelectedSmooth();
@@ -1073,8 +1089,9 @@ async function runInteractive(opts, portInfo) {
       else if (lower === 'a') adjustTargetRpm(-1);
       else if (key === '+' || key === '=') adjustTargetRpm(20);
       else if (key === '-' || key === '_') adjustTargetRpm(-20);
-      else if (key === '[') changeMicrosteppingKeepRpm(-1);
-      else if (key === ']') changeMicrosteppingKeepRpm(+1);
+      else if (key === ',' || key === '<' || key === '[') changeMicrosteppingKeepRpm(-1);
+      else if (key === '.' || key === '>' || key === ']') changeMicrosteppingKeepRpm(+1);
+      else if (lower === 'p') toggleInterpolation();
       else if (lower === 'i') changeCurrent('irun', +2);
       else if (lower === 'k') changeCurrent('irun', -2);
       else if (lower === 'u') changeCurrent('ihold', +2);
