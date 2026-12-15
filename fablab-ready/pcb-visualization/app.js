@@ -311,7 +311,7 @@
     // Component-side / Solder-side jumper bars (color-coded so you immediately know which jumper wire goes in which two holes!)
     const jumperSpecs = [
       { ref: 'JP1', x: 31.0, y: 28.5, p: 12.70, rot: 90, col: '#ef4444', txt: 'JP1 +3V3', topOx: 3.4, topOy: 0 },
-      { ref: 'JP2', x: 74.0, y: 28.5, p: 15.24, rot: 90, col: '#ef4444', txt: 'JP2 +3V3', topOx: -3.4, topOy: 9.2 },
+      { ref: 'JP2', x: 74.0, y: 28.5, p: 15.24, rot: 90, col: '#ef4444', txt: 'JP2 +3V3', topOx: 0.0, topOy: 10.8 },
       { ref: 'JP6', x: 18.58, y: 54.0, p: 10.16, rot: 90, col: '#f97316', txt: 'JP6 MS1', topOx: -4.2, topOy: 0 },
       { ref: 'JP4', x: 66.85, y: 55.0, p: 12.70, rot: 90, col: '#eab308', txt: 'JP4 STEP', topOx: 4.4, topOy: 0 },
       { ref: 'JP3', x: 23.50, y: 45.4, p: 12.70, rot: 0, col: '#3b82f6', txt: 'JP3 UART', topOx: 0, topOy: 2.3 },
@@ -365,7 +365,7 @@
     // Ceramic decoupling caps
     drawBadge(ctx, mx(isBottom ? 26.4 : 30.8), my(14.0), 'C4 100n', 'rgba(146,64,14,0.9)', '#fef3c7', 19, '#fbbf24');
     drawBadge(ctx, mx(isBottom ? 69.4 : 73.6), my(14.0), 'C3 100n', 'rgba(146,64,14,0.9)', '#fef3c7', 19, '#fbbf24');
-    drawBadge(ctx, mx(isBottom ? 24.0 : 24.0), my(isBottom ? 61.5 : 66.8), 'C5 100n', 'rgba(146,64,14,0.9)', '#fef3c7', 19, '#fbbf24');
+    drawBadge(ctx, mx(isBottom ? 24.0 : 21.6), my(isBottom ? 61.5 : 66.8), 'C5 100n', 'rgba(146,64,14,0.9)', '#fef3c7', 19, '#fbbf24');
 
     // Module center titles (especially clear on the solder side!)
     if (isBottom) {
@@ -642,6 +642,38 @@
     return mesh;
   }
 
+  const modulePinoutPlanes = [];
+
+  function makeModulePinoutOverlay(comp, planeW, planeH, drawFn) {
+    const scale = 36; // high-DPI canvas px/mm
+    const c = document.createElement('canvas');
+    c.width = Math.round(planeW * scale);
+    c.height = Math.round(planeH * scale);
+    const ctx = c.getContext('2d');
+    const compPads = DATA.pads.filter(p => p.ref === comp.ref);
+    drawFn(ctx, compPads, scale, planeW, planeH);
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(planeW, planeH),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+    );
+    mesh.position.set(0, 0, 10.24);
+    modulePinoutPlanes.push(mesh);
+    return mesh;
+  }
+
+  function pinBadgeColors(lbl) {
+    if (lbl === 'VM') return ['rgba(185,28,28,0.94)', '#fff', '#fca5a5'];
+    if (lbl === 'VIO' || lbl === '3V3') return ['rgba(220,38,38,0.92)', '#fff', '#fca5a5'];
+    if (lbl === 'EN') return ['rgba(217,119,6,0.94)', '#fff', '#fde68a'];
+    if (lbl === 'PDN' || lbl === 'D6' || lbl === 'D10') return ['rgba(37,99,235,0.94)', '#fff', '#93c5fd'];
+    if (lbl === 'GND') return ['rgba(30,41,59,0.94)', '#cbd5e1', '#64748b'];
+    if (lbl === '5V') return ['rgba(146,64,14,0.92)', '#fde68a', '#fbbf24'];
+    return ['rgba(15,23,42,0.92)', '#f8fafc', 'rgba(255,255,255,0.3)'];
+  }
+
   function buildTMC2209(comp) {
     const g = new THREE.Group();
     for (const sy of [-6.35, 6.35]) {
@@ -673,6 +705,32 @@
     const lbl = makeTopLabelSprite(comp.ref === 'A2' ? 'A2 · ADR 1' : 'A1 · ADR 0', 9.2, 2.6, 'rgba(15,23,42,0.85)', '#fde68a', '#f59e0b');
     lbl.position.set(0, -1.6, 10.35);
     g.add(lbl);
+    // Component-side 16-pin pinout overlay along top & bottom pin rows
+    const pinOverlay = makeModulePinoutOverlay(comp, 22.8, 22.8, (ctx, compPads, scale, pw, ph) => {
+      const cx0 = (pw / 2) * scale;
+      const cy0 = (ph / 2) * scale;
+      for (const p of compPads) {
+        const dx = p.x - comp.x; // +X right
+        const dy = p.y - comp.y; // KiCad +Y down
+        const isTop = dy < 0;
+        const px = cx0 + dx * scale;
+        const pinY = cy0 + dy * scale;
+        const lblY = cy0 + (isTop ? -9.25 : 9.25) * scale;
+        const [bg, fg, border] = pinBadgeColors(p.pinLabel);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(px, pinY + (isTop ? -0.9 : 0.9) * scale);
+        ctx.lineTo(px, lblY + (isTop ? 1.55 : -1.55) * scale);
+        ctx.stroke();
+        ctx.translate(px, lblY);
+        ctx.rotate(-Math.PI / 2);
+        drawBadge(ctx, 0, 0, p.pinLabel, bg, fg, 26, border);
+        ctx.restore();
+      }
+    });
+    g.add(pinOverlay);
     return g;
   }
 
@@ -685,6 +743,9 @@
         const pin = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.64, 3.6), matGoldPin);
         pin.position.set(sx, py, -0.5);
         g.add(pin);
+        const topPad = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.45, 12).rotateX(Math.PI / 2), matGoldPin);
+        topPad.position.set(sx, py, 10.22);
+        g.add(topPad);
       }
     }
     addBox(g, 17.8, 21.0, 1.6, 0, 0, 9.3, 0x1a1d22, 0.45, 0.1);
@@ -697,6 +758,30 @@
     const lbl = makeTopLabelSprite('U1 · XIAO RP2040', 13.6, 2.8, 'rgba(15,23,42,0.86)', '#e9d5ff', '#a78bfa');
     lbl.position.set(0, 7.6, 10.22);
     g.add(lbl);
+    // Component-side 14-pin pinout overlay along left & right edges of XIAO
+    const pinOverlay = makeModulePinoutOverlay(comp, 26.8, 21.6, (ctx, compPads, scale, pw, ph) => {
+      const cx0 = (pw / 2) * scale;
+      const cy0 = (ph / 2) * scale;
+      for (const p of compPads) {
+        const dx = p.x - comp.x; // -7.62 left, +7.62 right
+        const dy = p.y - comp.y; // KiCad +Y down
+        const isLeft = dx < 0;
+        const pinX = cx0 + dx * scale;
+        const py = cy0 + dy * scale;
+        const lblX = cx0 + (isLeft ? -10.8 : 10.8) * scale;
+        const [bg, fg, border] = pinBadgeColors(p.pinLabel);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(pinX + (isLeft ? -0.9 : 0.9) * scale, py);
+        ctx.lineTo(lblX + (isLeft ? 1.6 : -1.6) * scale, py);
+        ctx.stroke();
+        drawBadge(ctx, lblX, py, p.pinLabel, bg, fg, 26, border);
+        ctx.restore();
+      }
+    });
+    g.add(pinOverlay);
     return g;
   }
 
@@ -798,7 +883,7 @@
 
       const compMeshes = [];
       g.traverse((obj) => {
-        if (obj.isMesh) {
+        if (obj.isMesh && !modulePinoutPlanes.includes(obj)) {
           registerPickable(obj, {
             type: 'component',
             ref: comp.ref,
@@ -866,6 +951,9 @@
     btnLabels.classList.toggle('active', showLabels);
     bottomLabelsPlane.visible = showLabels;
     topLabelsPlane.visible = showLabels;
+    for (const mp of modulePinoutPlanes) {
+      mp.visible = showLabels;
+    }
   }
 
   function resetView() {
