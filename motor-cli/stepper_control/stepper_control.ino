@@ -347,6 +347,8 @@ static bool tmcWriteReg(uint8_t addr, uint8_t reg, uint32_t val) {
     0
   };
   frame[7] = tmcCrc8(frame, 7);
+  gpio_set_oeover(D6, GPIO_OVERRIDE_NORMAL);
+  delayMicroseconds(500); // Guarantee clean >12-bit HIGH idle before sync byte
   while (tmcUart.available()) tmcUart.read();
   tmcUart.write(frame, 8);
   tmcUart.flush();
@@ -451,11 +453,23 @@ static bool tmcApplyMres(int idx) {
   const uint8_t addr = TMC_ADDR[idx];
   tmcApplyGconf(idx);
   uint32_t chop = 0x10000053UL;
-  tmcReadReg(addr, 0x6C, chop);
+  if (!tmcReadReg(addr, 0x6C, chop) || (chop & 0x0FUL) == 0) {
+    // Fallback to TMC2209 factory CHOPCONF reset value (TOFF=3, HSTRT=5, TBL=2, intpol=1)
+    chop = 0x10000053UL;
+  }
   chop &= ~(0x0FUL << 24);
   chop |= (static_cast<uint32_t>(mresToBits(tmcCfg[idx].mres)) << 24);
   chop |= (1UL << 28); // intpol = 1 (smooth 256x interpolation)
-  return tmcWriteReg(addr, 0x6C, chop);
+  // Write twice with clean idle gap if first write didn't latch
+  for (int tries = 0; tries < 2; ++tries) {
+    tmcWriteReg(addr, 0x6C, chop);
+    uint32_t verify = 0;
+    if (tmcReadReg(addr, 0x6C, verify) &&
+        bitsToMres(static_cast<uint8_t>((verify >> 24) & 0x0F)) == tmcCfg[idx].mres) {
+      return true;
+    }
+  }
+  return false;
 }
 
 static void tmcInitChannel(int idx) {
@@ -480,13 +494,15 @@ static void printTmcJson(int idx) {
   tmcCfg[idx].uartReady = connected;
   if (connected) {
     tmcReadReg(addr, 0x02, ifcnt);
-    tmcReadReg(addr, 0x00, gconf);
-    tmcReadReg(addr, 0x6C, chop);
+    if (tmcReadReg(addr, 0x00, gconf)) {
+      tmcCfg[idx].spreadCycle = ((gconf & (1UL << 2)) != 0);
+    }
+    if (tmcReadReg(addr, 0x6C, chop)) {
+      tmcCfg[idx].mres = bitsToMres(static_cast<uint8_t>((chop >> 24) & 0x0F));
+    }
     tmcReadReg(addr, 0x6F, drv);
     tmcReadReg(addr, 0x41, sg);
     tmcReadReg(addr, 0x12, tstep);
-    tmcCfg[idx].mres = bitsToMres(static_cast<uint8_t>((chop >> 24) & 0x0F));
-    tmcCfg[idx].spreadCycle = ((gconf & (1UL << 2)) != 0);
   }
   Serial.print("{\"motor\":"); Serial.print(idx + 1);
   Serial.print(",\"addr\":"); Serial.print(addr);
