@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TMC2209 UART Interactive Lab — XIAO RP2040</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="status-dot" id="conn-dot"></span>
+        <span class="brand-title">TMC2209 UART Lab</span>
+        <span class="brand-sub" id="conn-label">Connecting…</span>
+      </div>
+      <div class="top-controls">
+        <div class="motor-switch" role="group" aria-label="Target motor">
+          <button class="seg-btn active" data-motor="1">M1 · A1 (Addr 0)</button>
+          <button class="seg-btn" data-motor="2">M2 · A2 (Addr 1)</button>
+        </div>
+        <button class="btn-stop" id="btn-stop" title="Emergency Stop (Space)">STOP</button>
+      </div>
+    </header>
+
+    <nav class="lab-tabs" id="lab-tabs">
+      <button class="tab active" data-lab="bus">1 · Bus &amp; Addresses</button>
+      <button class="tab" data-lab="mode">2 · Silent vs Torque</button>
+      <button class="tab" data-lab="current">3 · Cool Standstill</button>
+      <button class="tab" data-lab="mres">4 · Live Microstepping</button>
+      <button class="tab" data-lab="tension">5 · Tension Sensing</button>
+    </nav>
+
+    <main class="stage">
+      <!-- LAB 1: Bus & Addresses -->
+      <section class="lab-panel active" id="lab-bus">
+        <div class="panel-head">
+          <div>
+            <span class="pin-chip">MS1 / MS2 + PDN_UART</span>
+            <h1>One Wire, Two Independent Drivers</h1>
+            <p class="lead">Your board sets <strong>A1 = Addr #0</strong> (MS1=GND) and <strong>A2 = Addr #1</strong> (MS1=+3.3 V via orange JP6), letting the XIAO chat with both drivers over one shared wire (<code>D6 → R3 → bus ← D10</code>) and read real-time health flags.</p>
+          </div>
+          <button class="btn-primary" id="btn-scan">Scan UART Bus</button>
+        </div>
+        <div class="driver-grid">
+          <article class="driver-card" id="card-m1">
+            <div class="card-top">
+              <span class="card-title">Motor 1 · Driver A1</span>
+              <span class="badge offline" id="m1-badge">Checking…</span>
+            </div>
+            <div class="kv-grid" id="m1-kv"></div>
+          </article>
+          <article class="driver-card" id="card-m2">
+            <div class="card-top">
+              <span class="card-title">Motor 2 · Driver A2</span>
+              <span class="badge offline" id="m2-badge">Checking…</span>
+            </div>
+            <div class="kv-grid" id="m2-kv"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- LAB 2: StealthChop2 vs SpreadCycle -->
+      <section class="lab-panel" id="lab-mode">
+        <div class="panel-head">
+          <div>
+            <span class="pin-chip">PDN_UART → GCONF.en_SpreadCycle</span>
+            <h1>Whisper-Quiet vs High-Torque Mode</h1>
+            <p class="lead">Spin the motor steadily, then flip between <strong>StealthChop2</strong> (almost silent, smooth, enables StallGuard) and <strong>SpreadCycle</strong> (louder, snappier high-speed torque). Listen closely as you switch mid-spin.</p>
+          </div>
+          <button class="btn-primary" id="btn-mode-spin">Spin Motor (600 Hz)</button>
+        </div>
+        <div class="mode-cards">
+          <button class="mode-card active" id="btn-stealth">
+            <span class="mode-tag">SILENT</span>
+            <strong>StealthChop2</strong>
+            <span>Voltage-PWM silent drive · required for StallGuard4 tension sensing</span>
+          </button>
+          <button class="mode-card" id="btn-spread">
+            <span class="mode-tag">TORQUE</span>
+            <strong>SpreadCycle</strong>
+            <span>Cycle-by-cycle current chopper · max torque &amp; fast accelerations</span>
+          </button>
+        </div>
+        <div class="live-strip" id="mode-status">Driver mode: —</div>
+      </section>
+
+      <!-- LAB 3: Cool Standstill & Current Control -->
+      <section class="lab-panel" id="lab-current">
+        <div class="panel-head">
+          <div>
+            <span class="pin-chip">PDN_UART → IHOLD_IRUN + TPOWERDOWN</span>
+            <h1>Software Current Limit &amp; Cool Holding</h1>
+            <p class="lead">No screwdriver needed: set <strong>Run Current (IRUN)</strong> for motion and a lower <strong>Hold Current (IHOLD)</strong> so motors stay cool while holding cables still. Press <strong>Hold Shaft</strong>, wait 0.5 s, watch <code>CS_ACTUAL</code> drop automatically, and gently twist the shaft to feel the difference.</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn-secondary" id="btn-hold-toggle">Hold Shaft: OFF</button>
+            <button class="btn-primary" id="btn-cur-spin">Pulse Spin (1.5 s)</button>
+          </div>
+        </div>
+        <div class="sliders-box">
+          <label class="slider-row">
+            <span>Run Current <strong>IRUN</strong> <em id="irun-val">16 / 31</em></span>
+            <input type="range" id="slider-irun" min="2" max="28" value="16" />
+          </label>
+          <label class="slider-row">
+            <span>Standstill Hold <strong>IHOLD</strong> <em id="ihold-val">6 / 31</em></span>
+            <input type="range" id="slider-ihold" min="1" max="28" value="6" />
+          </label>
+        </div>
+        <div class="meter-box">
+          <div class="meter-head">
+            <span>Live Driver Current Scale (<code>DRV_STATUS.CS_ACTUAL</code>)</span>
+            <strong id="cs-actual-text">—</strong>
+          </div>
+          <div class="meter-track"><div class="meter-fill" id="cs-actual-bar"></div></div>
+        </div>
+      </section>
+
+      <!-- LAB 4: Live Microstepping -->
+      <section class="lab-panel" id="lab-mres">
+        <div class="panel-head">
+          <div>
+            <span class="pin-chip">PDN_UART → CHOPCONF.MRES</span>
+            <h1>Dynamic Microstepping (Overrides MS1/MS2)</h1>
+            <p class="lead">Even though MS1/MS2 are dedicated to UART addressing, UART unlocks <strong>every resolution from 1/1 to 1/256</strong> on the fly. Spin at a fixed 800 Hz step rate and tap resolutions to hear &amp; see the rotation speed halve or double immediately.</p>
+          </div>
+          <button class="btn-primary" id="btn-mres-spin">Spin Motor (800 Hz)</button>
+        </div>
+        <div class="mres-grid" id="mres-grid">
+          <button class="mres-btn" data-mres="2">1/2</button>
+          <button class="mres-btn" data-mres="4">1/4</button>
+          <button class="mres-btn active" data-mres="8">1/8</button>
+          <button class="mres-btn" data-mres="16">1/16</button>
+          <button class="mres-btn" data-mres="32">1/32</button>
+          <button class="mres-btn" data-mres="64">1/64</button>
+          <button class="mres-btn" data-mres="128">1/128</button>
+          <button class="mres-btn" data-mres="256">1/256</button>
+        </div>
+        <div class="live-strip" id="mres-status">Active microstepping: —</div>
+      </section>
+
+      <!-- LAB 5: StallGuard4 Tension / Load Sensing -->
+      <section class="lab-panel" id="lab-tension">
+        <div class="panel-head">
+          <div>
+            <span class="pin-chip">PDN_UART → SG_RESULT (StallGuard4)</span>
+            <h1>Sensorless Cable Tension &amp; Snag-Stop</h1>
+            <p class="lead">While spinning in StealthChop2, the driver streams <code>SG_RESULT</code> (<strong>0–510</strong>): high = free spinning, <strong>drops sharply as load/tension increases</strong>. Start the test, note your free-spin number, set the orange threshold below it, then gently pinch the motor shaft to trigger an automatic stop.</p>
+          </div>
+          <button class="btn-primary" id="btn-tension-run">Start Tension Test</button>
+        </div>
+        <div class="tension-controls">
+          <label class="slider-row compact">
+            <span>Spin Speed <em id="sg-rate-val">900 Hz</em></span>
+            <input type="range" id="slider-sg-rate" min="300" max="2400" step="100" value="900" />
+          </label>
+          <label class="slider-row compact">
+            <span>Auto-Stop Threshold <em id="sg-thresh-val">60</em></span>
+            <input type="range" id="slider-sg-thresh" min="0" max="300" step="5" value="60" />
+          </label>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="sg-chart" width="900" height="240"></canvas>
+          <div class="chart-overlay">
+            <span>SG_RESULT</span>
+            <strong id="sg-live-val">—</strong>
+          </div>
+        </div>
+        <div class="live-strip" id="tension-status">Idle — set threshold = 0 to observe free-spin baseline first.</div>
+      </section>
+    </main>
+
+    <footer class="log-strip" id="log-strip">Ready.</footer>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

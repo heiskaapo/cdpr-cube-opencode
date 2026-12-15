@@ -9,7 +9,10 @@
 struct MotorPins { int step, dir, enable; };
 #if defined(ARDUINO_SEEED_XIAO_RP2040)
 #include <hardware/gpio.h>
+#include <SerialPIO.h>
 const MotorPins MOTORS[2] = {{D1, D2, D0}, {D8, D7, D9}};
+const uint8_t TMC_ADDR[2] = {0, 1}; // A1 (M1): MS1=GND,MS2=GND -> Addr 0; A2 (M2): MS1=+3V3(JP6),MS2=GND -> Addr 1
+SerialPIO tmcUart(D6, D10, 64);     // Shared single-wire TMC2209 UART: TX=D6(GPIO0) -> R3 -> bus <- RX=D10(GPIO3)
 const char LIVE_ID[] = "READY LIVE4 RP2040";
 #elif defined(ARDUINO_ARCH_SAMD)
 const MotorPins MOTORS[2] = {{2, 1, 0}, {8, 7, 9}};
@@ -289,6 +292,212 @@ void printPinTest() {
 #endif
 }
 
+// ---------------------------------------------------------------------------
+// TMC2209 Single-Wire Half-Duplex UART Driver (D6 TX -> R3 -> Bus <- D10 RX)
+// ---------------------------------------------------------------------------
+struct TmcShadow {
+  uint8_t irun;
+  uint8_t ihold;
+  uint8_t iholddelay;
+  uint8_t tpowerdown;
+  uint16_t mres;
+  bool spreadCycle;
+  bool holdEn;
+  bool uartReady;
+};
+TmcShadow tmcCfg[2] = {
+  {16, 6, 6, 20, 8, false, false, false},
+  {16, 6, 6, 20, 8, false, false, false}
+};
+
+struct TensionGuard {
+  bool active;
+  int chIdx;
+  uint16_t threshold;
+  uint32_t startMs;
+  uint32_t lastPollMs;
+  uint32_t maxMs;
+  uint8_t lowCount;
+};
+TensionGuard tensionGuard = {false, 0, 80, 0, 0, 0, 0};
+
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+static uint8_t tmcCrc8(const uint8_t* data, uint8_t len) {
+  uint8_t crc = 0;
+  for (uint8_t i = 0; i < len; ++i) {
+    uint8_t b = data[i];
+    for (uint8_t j = 0; j < 8; ++j) {
+      if (((crc >> 7) ^ (b & 0x01)) != 0) crc = (crc << 1) ^ 0x07;
+      else crc <<= 1;
+      b >>= 1;
+    }
+  }
+  return crc;
+}
+
+static bool tmcWriteReg(uint8_t addr, uint8_t reg, uint32_t val) {
+  uint8_t frame[8] = {
+    0x05,
+    static_cast<uint8_t>(addr & 0x03),
+    static_cast<uint8_t>(reg | 0x80),
+    static_cast<uint8_t>((val >> 24) & 0xFF),
+    static_cast<uint8_t>((val >> 16) & 0xFF),
+    static_cast<uint8_t>((val >> 8) & 0xFF),
+    static_cast<uint8_t>(val & 0xFF),
+    0
+  };
+  frame[7] = tmcCrc8(frame, 7);
+  while (tmcUart.available()) tmcUart.read();
+  tmcUart.write(frame, 8);
+  tmcUart.flush();
+  delayMicroseconds(1200);
+  while (tmcUart.available()) tmcUart.read();
+  return true;
+}
+
+static bool tmcReadReg(uint8_t addr, uint8_t reg, uint32_t& outVal) {
+  uint8_t req[4] = {0x05, static_cast<uint8_t>(addr & 0x03), static_cast<uint8_t>(reg & 0x7F), 0};
+  req[3] = tmcCrc8(req, 3);
+
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    while (tmcUart.available()) tmcUart.read();
+    tmcUart.write(req, 4);
+    tmcUart.flush();
+
+    uint8_t buf[24];
+    uint8_t n = 0;
+    const uint32_t t0 = micros();
+    while ((micros() - t0) < 6000UL && n < sizeof(buf)) {
+      if (tmcUart.available()) {
+        buf[n++] = static_cast<uint8_t>(tmcUart.read());
+        if (n >= 12) break; // 4 echo + 8 reply
+      }
+    }
+    for (int k = 0; k + 8 <= n; ++k) {
+      if (buf[k] == 0x05 && buf[k + 1] == 0xFF && buf[k + 2] == (reg & 0x7F)) {
+        if (tmcCrc8(buf + k, 7) == buf[k + 7]) {
+          outVal = (static_cast<uint32_t>(buf[k + 3]) << 24) |
+                   (static_cast<uint32_t>(buf[k + 4]) << 16) |
+                   (static_cast<uint32_t>(buf[k + 5]) << 8) |
+                   static_cast<uint32_t>(buf[k + 6]);
+          return true;
+        }
+      }
+    }
+    delayMicroseconds(500);
+  }
+  return false;
+}
+
+static uint8_t mresToBits(uint16_t mres) {
+  switch (mres) {
+    case 256: return 0;
+    case 128: return 1;
+    case 64:  return 2;
+    case 32:  return 3;
+    case 16:  return 4;
+    case 8:   return 5;
+    case 4:   return 6;
+    case 2:   return 7;
+    case 1:   return 8;
+    default:  return 5;
+  }
+}
+
+static uint16_t bitsToMres(uint8_t bits) {
+  if (bits > 8) return 8;
+  return static_cast<uint16_t>(256u >> bits);
+}
+
+static bool tmcApplyGconf(int idx) {
+  const uint8_t addr = TMC_ADDR[idx];
+  // bit0=0 (internal IRUN/IHOLD), bit2=en_SpreadCycle, bit6=pdn_disable, bit7=mstep_reg_select, bit8=multistep_filt
+  uint32_t gconf = 0x000001C0UL | (tmcCfg[idx].spreadCycle ? (1UL << 2) : 0UL);
+  return tmcWriteReg(addr, 0x00, gconf);
+}
+
+static bool tmcApplyCurrent(int idx) {
+  const uint8_t addr = TMC_ADDR[idx];
+  tmcApplyGconf(idx);
+  uint32_t iholdIrun = (static_cast<uint32_t>(tmcCfg[idx].ihold & 0x1F)) |
+                       (static_cast<uint32_t>(tmcCfg[idx].irun & 0x1F) << 8) |
+                       (static_cast<uint32_t>(tmcCfg[idx].iholddelay & 0x0F) << 16);
+  tmcWriteReg(addr, 0x10, iholdIrun);
+  tmcWriteReg(addr, 0x11, tmcCfg[idx].tpowerdown);
+  return true;
+}
+
+static bool tmcApplyMres(int idx) {
+  const uint8_t addr = TMC_ADDR[idx];
+  tmcApplyGconf(idx);
+  uint32_t chop = 0x10000053UL;
+  tmcReadReg(addr, 0x6C, chop);
+  chop &= ~(0x0FUL << 24);
+  chop |= (static_cast<uint32_t>(mresToBits(tmcCfg[idx].mres)) << 24);
+  chop |= (1UL << 28); // intpol = 1 (smooth 256x interpolation)
+  return tmcWriteReg(addr, 0x6C, chop);
+}
+
+static void tmcInitChannel(int idx) {
+  uint32_t ioin = 0;
+  if (tmcReadReg(TMC_ADDR[idx], 0x06, ioin) && ((ioin >> 24) & 0xFF) == 0x21) {
+    tmcCfg[idx].uartReady = true;
+    tmcApplyCurrent(idx);
+    tmcApplyMres(idx);
+    tmcWriteReg(TMC_ADDR[idx], 0x14, 0x000FFFFFUL); // TCOOLTHRS max so StallGuard4 is always active in StealthChop2
+    tmcWriteReg(TMC_ADDR[idx], 0x40, 40);           // Default SGTHRS
+  } else {
+    tmcCfg[idx].uartReady = false;
+  }
+}
+
+static void printTmcJson(int idx) {
+  const uint8_t addr = TMC_ADDR[idx];
+  uint32_t ioin = 0, ifcnt = 0, gconf = 0, chop = 0, drv = 0, sg = 0, tstep = 0;
+  const bool ok = tmcReadReg(addr, 0x06, ioin);
+  const uint8_t ver = ok ? static_cast<uint8_t>((ioin >> 24) & 0xFF) : 0;
+  const bool connected = ok && (ver == 0x21);
+  tmcCfg[idx].uartReady = connected;
+  if (connected) {
+    tmcReadReg(addr, 0x02, ifcnt);
+    tmcReadReg(addr, 0x00, gconf);
+    tmcReadReg(addr, 0x6C, chop);
+    tmcReadReg(addr, 0x6F, drv);
+    tmcReadReg(addr, 0x41, sg);
+    tmcReadReg(addr, 0x12, tstep);
+    tmcCfg[idx].mres = bitsToMres(static_cast<uint8_t>((chop >> 24) & 0x0F));
+    tmcCfg[idx].spreadCycle = ((gconf & (1UL << 2)) != 0);
+  }
+  Serial.print("{\"motor\":"); Serial.print(idx + 1);
+  Serial.print(",\"addr\":"); Serial.print(addr);
+  Serial.print(",\"connected\":"); Serial.print(connected ? "true" : "false");
+  Serial.print(",\"version\":"); Serial.print(ver);
+  Serial.print(",\"ifcnt\":"); Serial.print(ifcnt & 0xFF);
+  Serial.print(",\"ms1\":"); Serial.print((ioin >> 6) & 1);
+  Serial.print(",\"ms2\":"); Serial.print((ioin >> 7) & 1);
+  Serial.print(",\"enn\":"); Serial.print(ioin & 1);
+  Serial.print(",\"sg_result\":"); Serial.print(sg & 0x3FF);
+  Serial.print(",\"tstep\":"); Serial.print(tstep & 0xFFFFF);
+  Serial.print(",\"cs_actual\":"); Serial.print((drv >> 16) & 0x1F);
+  Serial.print(",\"stealth\":"); Serial.print(((drv >> 30) & 1) ? "true" : "false");
+  Serial.print(",\"standstill\":"); Serial.print(((drv >> 31) & 1) ? "true" : "false");
+  Serial.print(",\"otpw\":"); Serial.print((drv & 1) ? "true" : "false");
+  Serial.print(",\"ot\":"); Serial.print(((drv >> 1) & 1) ? "true" : "false");
+  Serial.print(",\"s2ga\":"); Serial.print(((drv >> 2) & 1) ? "true" : "false");
+  Serial.print(",\"s2gb\":"); Serial.print(((drv >> 3) & 1) ? "true" : "false");
+  Serial.print(",\"ola\":"); Serial.print(((drv >> 6) & 1) ? "true" : "false");
+  Serial.print(",\"olb\":"); Serial.print(((drv >> 7) & 1) ? "true" : "false");
+  Serial.print(",\"mres\":"); Serial.print(tmcCfg[idx].mres);
+  Serial.print(",\"irun\":"); Serial.print(tmcCfg[idx].irun);
+  Serial.print(",\"ihold\":"); Serial.print(tmcCfg[idx].ihold);
+  Serial.print(",\"spread\":"); Serial.print(tmcCfg[idx].spreadCycle ? "true" : "false");
+  Serial.print(",\"hold\":"); Serial.print(tmcCfg[idx].holdEn ? "true" : "false");
+  Serial.print(",\"running\":"); Serial.print(ch[idx].mode != MODE_IDLE ? "true" : "false");
+  Serial.print(",\"rate\":"); Serial.print(ch[idx].mode != MODE_IDLE ? ch[idx].currentRate : 0);
+  Serial.print('}');
+}
+#endif
+
 void handleCommand(char* input) {
   if (!strcmp(input, "HELLO")) {
     Serial.println(LIVE_ID);
@@ -310,7 +519,20 @@ void handleCommand(char* input) {
     printPinTest();
     return;
   }
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  if (!strcmp(input, "TMC_SCAN")) {
+    Serial.print("TMC_SCAN [");
+    printTmcJson(0);
+    Serial.print(',');
+    printTmcJson(1);
+    Serial.println(']');
+    return;
+  }
+#endif
   if (!strcmp(input, "STOP")) {
+    tensionGuard.active = false;
+    tmcCfg[0].holdEn = false;
+    tmcCfg[1].holdEn = false;
     const bool wasActive = anyActive();
     uint32_t lastRate = 0;
     uint32_t elapsedMs = 0;
@@ -339,6 +561,147 @@ void handleCommand(char* input) {
     Serial.println("ERR invalid command");
     return;
   }
+
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  // TMC_READ <1|2>
+  if (!strcmp(command, "TMC_READ")) {
+    long m;
+    if (!parseNumber(strtok_r(nullptr, " ", &state), m) || m < 1 || m > 2) {
+      Serial.println("ERR invalid command");
+      return;
+    }
+    Serial.print("TMC_READ ");
+    printTmcJson(static_cast<int>(m - 1));
+    Serial.println();
+    return;
+  }
+
+  // TMC_CURRENT <1|2> <irun:0..31> <ihold:0..31> [tpowerdown:0..255]
+  if (!strcmp(command, "TMC_CURRENT")) {
+    long m, irun, ihold, tp = 20;
+    if (!parseNumber(strtok_r(nullptr, " ", &state), m) ||
+        !parseNumber(strtok_r(nullptr, " ", &state), irun) ||
+        !parseNumber(strtok_r(nullptr, " ", &state), ihold) ||
+        m < 1 || m > 2 || irun < 0 || irun > 31 || ihold < 0 || ihold > 31) {
+      Serial.println("ERR invalid command");
+      return;
+    }
+    const char* tpTok = strtok_r(nullptr, " ", &state);
+    if (tpTok && (!parseNumber(tpTok, tp) || tp < 0 || tp > 255)) {
+      Serial.println("ERR invalid command");
+      return;
+    }
+    const int idx = static_cast<int>(m - 1);
+    tmcCfg[idx].irun = static_cast<uint8_t>(irun);
+    tmcCfg[idx].ihold = static_cast<uint8_t>(ihold);
+    tmcCfg[idx].tpowerdown = static_cast<uint8_t>(tp);
+    tmcApplyCurrent(idx);
+    Serial.print("TMC_OK ");
+    printTmcJson(idx);
+    Serial.println();
+    return;
+  }
+
+  // TMC_MRES <1|2> <1|2|4|8|16|32|64|128|256>
+  if (!strcmp(command, "TMC_MRES")) {
+    long m, mres;
+    if (!parseNumber(strtok_r(nullptr, " ", &state), m) ||
+        !parseNumber(strtok_r(nullptr, " ", &state), mres) ||
+        m < 1 || m > 2 ||
+        (mres != 1 && mres != 2 && mres != 4 && mres != 8 && mres != 16 &&
+         mres != 32 && mres != 64 && mres != 128 && mres != 256)) {
+      Serial.println("ERR invalid command");
+      return;
+    }
+    const int idx = static_cast<int>(m - 1);
+    tmcCfg[idx].mres = static_cast<uint16_t>(mres);
+    tmcApplyMres(idx);
+    Serial.print("TMC_OK ");
+    printTmcJson(idx);
+    Serial.println();
+    return;
+  }
+
+  // TMC_MODE <1|2> <stealth|spread>
+  if (!strcmp(command, "TMC_MODE")) {
+    long m;
+    const char* modeTok = nullptr;
+    if (!parseNumber(strtok_r(nullptr, " ", &state), m) || m < 1 || m > 2 ||
+        !(modeTok = strtok_r(nullptr, " ", &state))) {
+      Serial.println("ERR invalid command");
+      return;
+    }
+    const int idx = static_cast<int>(m - 1);
+    if (!strcmp(modeTok, "stealth")) tmcCfg[idx].spreadCycle = false;
+    else if (!strcmp(modeTok, "spread")) tmcCfg[idx].spreadCycle = true;
+    else {
+      Serial.println("ERR invalid mode");
+      return;
+    }
+    tmcApplyGconf(idx);
+    Serial.print("TMC_OK ");
+    printTmcJson(idx);
+    Serial.println();
+    return;
+  }
+
+  // TMC_HOLD <1|2> <on|off>  (holds EN LOW without stepping so user can feel IHOLD torque)
+  if (!strcmp(command, "TMC_HOLD")) {
+    long m;
+    const char* onTok = nullptr;
+    if (!parseNumber(strtok_r(nullptr, " ", &state), m) || m < 1 || m > 2 ||
+        !(onTok = strtok_r(nullptr, " ", &state))) {
+      Serial.println("ERR invalid command");
+      return;
+    }
+    const int idx = static_cast<int>(m - 1);
+    if (!strcmp(onTok, "on")) {
+      stopChannel(idx);
+      tmcCfg[idx].holdEn = true;
+      digitalWrite(MOTORS[idx].enable, LOW);
+    } else if (!strcmp(onTok, "off")) {
+      tmcCfg[idx].holdEn = false;
+      stopChannel(idx);
+    } else {
+      Serial.println("ERR invalid hold");
+      return;
+    }
+    Serial.print("TMC_OK ");
+    printTmcJson(idx);
+    Serial.println();
+    return;
+  }
+
+  // TMC_TENSION <1|2> <signedRate> <sgThresh:0..510> <maxMs:500..30000>
+  if (!strcmp(command, "TMC_TENSION")) {
+    long m, signedRate, thresh, maxMs;
+    if (!parseNumber(strtok_r(nullptr, " ", &state), m) ||
+        !parseNumber(strtok_r(nullptr, " ", &state), signedRate) ||
+        !parseNumber(strtok_r(nullptr, " ", &state), thresh) ||
+        !parseNumber(strtok_r(nullptr, " ", &state), maxMs) ||
+        m < 1 || m > 2 || !signedRate || labs(signedRate) > MAX_RATE ||
+        thresh < 0 || thresh > 510 || maxMs < 500 || maxMs > 30000) {
+      Serial.println("ERR invalid command");
+      return;
+    }
+    const int idx = static_cast<int>(m - 1);
+    // StallGuard4 requires StealthChop2 active
+    tmcCfg[idx].spreadCycle = false;
+    tmcApplyGconf(idx);
+    tmcWriteReg(TMC_ADDR[idx], 0x14, 0x000FFFFFUL);
+    tmcWriteReg(TMC_ADDR[idx], 0x40, static_cast<uint8_t>(min(255L, thresh / 2)));
+    setContinuous(idx, signedRate);
+    tensionGuard.active = true;
+    tensionGuard.chIdx = idx;
+    tensionGuard.threshold = static_cast<uint16_t>(thresh);
+    tensionGuard.startMs = millis();
+    tensionGuard.lastPollMs = 0;
+    tensionGuard.maxMs = static_cast<uint32_t>(maxMs);
+    tensionGuard.lowCount = 0;
+    Serial.println("TMC_TENSION_START");
+    return;
+  }
+#endif
 
   // JOG <motor:1|2> <signedRate> <durationMs>
   if (!strcmp(command, "JOG")) {
@@ -571,12 +934,19 @@ void setup() {
   pinMode(PIN_LED_G, OUTPUT);
   pinMode(PIN_LED_B, OUTPUT);
   updateStatusLed();
+  tmcUart.begin(115200);
+  delay(20);
+  tmcInitChannel(0);
+  tmcInitChannel(1);
 #endif
   Serial.begin(115200);
 }
 
 void loop() {
   if (!Serial.dtr()) {
+    tensionGuard.active = false;
+    tmcCfg[0].holdEn = false;
+    tmcCfg[1].holdEn = false;
     stopAll();
     lineLength = 0;
     overflow = false;
@@ -589,6 +959,45 @@ void loop() {
     Serial.println("LIVE TIMEOUT");
   }
   updateMotion();
+
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  if (tensionGuard.active) {
+    const uint32_t nowMs = millis();
+    if ((nowMs - tensionGuard.startMs) >= tensionGuard.maxMs) {
+      tensionGuard.active = false;
+      stopChannel(tensionGuard.chIdx);
+      Serial.println("TMC_TENSION_DONE timeout");
+    } else if ((nowMs - tensionGuard.lastPollMs) >= 45UL) {
+      tensionGuard.lastPollMs = nowMs;
+      uint32_t sg = 0;
+      if (tmcReadReg(TMC_ADDR[tensionGuard.chIdx], 0x41, sg)) {
+        const uint16_t sgVal = static_cast<uint16_t>(sg & 0x3FF);
+        Serial.print("SG ");
+        Serial.print(tensionGuard.chIdx + 1);
+        Serial.print(' ');
+        Serial.print(sgVal);
+        Serial.print(' ');
+        Serial.println(tensionGuard.threshold);
+        // Ignore first 350 ms spin-up transient before auto-stopping on tension
+        if ((nowMs - tensionGuard.startMs) > 350UL && tensionGuard.threshold > 0) {
+          if (sgVal <= tensionGuard.threshold) {
+            tensionGuard.lowCount++;
+            if (tensionGuard.lowCount >= 2) {
+              tensionGuard.active = false;
+              stopChannel(tensionGuard.chIdx);
+              Serial.print("TMC_TENSION_TRIP ");
+              Serial.print(tensionGuard.chIdx + 1);
+              Serial.print(' ');
+              Serial.println(sgVal);
+            }
+          } else {
+            tensionGuard.lowCount = 0;
+          }
+        }
+      }
+    }
+  }
+#endif
 
   for (int i = 0; i < 16 && Serial.available(); ++i) {
     const char value = Serial.read();
