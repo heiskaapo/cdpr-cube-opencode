@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CDPR PCB 3D Soldering View — XIAO RP2040 + 2× TMC2209</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <header class="hud-top">
+    <div class="title-pill">
+      <span class="dot" id="side-dot"></span>
+      <span class="title-text">XIAO RP2040 + 2× TMC2209</span>
+      <span class="sep">·</span>
+      <span class="dim-text">78 × 69 mm · 1-Sided FR-2</span>
+    </div>
+    <div class="inspect-pill" id="inspect-pill">
+      Hover any pad or component · Press <kbd>←</kbd> <kbd>→</kbd> to flip board
+    </div>
+  </header>
+
+  <nav class="hud-bottom" aria-label="Board controls">
+    <button id="btn-flip-left" class="pill-btn icon-btn" title="Flip Left (←)" aria-label="Flip Left">◀</button>
+    <button id="btn-flip-toggle" class="pill-btn side-btn" title="Flip Component / Solder Side (← / →)">
+      <span id="side-label">Component Side</span>
+    </button>
+    <button id="btn-flip-right" class="pill-btn icon-btn" title="Flip Right (→)" aria-label="Flip Right">▶</button>
+    <span class="divider"></span>
+    <button id="btn-xray" class="pill-btn" title="See through board while soldering (X)">X-Ray</button>
+    <button id="btn-labels" class="pill-btn active" title="Toggle pinout labels (L)">Pinouts</button>
+    <button id="btn-reset" class="pill-btn" title="Reset camera (R)">Reset</button>
+  </nav>
+
+  <script src="./vendor/three-bundle.js"></script>
+  <script src="./pcb-data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

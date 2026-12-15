@@ -26,7 +26,7 @@
 
 ## Web & UI Design Style (Minimalistic First)
 
-- **CDPR visualization:** `cdpr_sim/` is the standalone Three.js simulation. Keep its assets local and preserve the millimetre, Z-up CAD coordinates and the separate 4-wire and 8-wire pose constraints. Use the fabrication STLs/STEPs in `CDPR_FabLab_Ready/` for manufacturing.
+- **CDPR visualization:** `cdpr-sim/` is the standalone Three.js simulation. Keep its assets local and preserve the millimetre, Z-up CAD coordinates and the separate 4-wire and 8-wire pose constraints. Use the fabrication STLs/STEPs in `fablab-ready/` for manufacturing, and keep the interactive 3D populated PCB soldering viewer in `fablab-ready/pcb-visualization/`.
 
 - **Minimal UI, Fewer Buttons, Less Text:** For every website, interactive visualization, dashboard, or UI design you create or update, default to a **clean, minimalistic, full-bleed visual interface** rather than cluttered control panels or walls of prose.
   - **Direct Manipulation Over Button Clutter:** Prefer letting the user drag, hover, click, or scrub directly on the canvas/scene rather than adding rows of mode buttons, camera presets, checkboxes, and slider stacks. Keep visible controls to the bare essentials (at most a compact floating pill, single scrub bar, or collapsible drawer for secondary settings).
