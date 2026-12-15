@@ -348,7 +348,7 @@ static bool tmcWriteReg(uint8_t addr, uint8_t reg, uint32_t val) {
   };
   frame[7] = tmcCrc8(frame, 7);
   gpio_set_oeover(D6, GPIO_OVERRIDE_NORMAL);
-  delayMicroseconds(500); // Guarantee clean >12-bit HIGH idle before sync byte
+  delayMicroseconds(2000); // >63 bit times (~550 us) required for TMC2209 UART resync after any Hi-Z bus sag
   while (tmcUart.available()) tmcUart.read();
   tmcUart.write(frame, 8);
   tmcUart.flush();
@@ -367,7 +367,7 @@ static bool tmcReadReg(uint8_t addr, uint8_t reg, uint32_t& outVal) {
   for (int attempt = 0; attempt < 4; ++attempt) {
     gpio_pull_up(D10);
     gpio_set_oeover(D6, GPIO_OVERRIDE_NORMAL);
-    delayMicroseconds(100);
+    delayMicroseconds(1500); // Ensure TMC2209 UART resyncs cleanly (>63 bit times HIGH idle)
     while (tmcUart.available()) tmcUart.read();
 
     const uint32_t tStart = micros();
