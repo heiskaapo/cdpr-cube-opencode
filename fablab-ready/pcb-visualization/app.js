@@ -15,6 +15,15 @@
   const btnXray = document.getElementById('btn-xray');
   const btnLabels = document.getElementById('btn-labels');
   const btnReset = document.getElementById('btn-reset');
+  const compPopupEl = document.getElementById('comp-popup');
+  const popupRefEl = document.getElementById('popup-ref');
+  const popupCategoryEl = document.getElementById('popup-category');
+  const popupTitleEl = document.getElementById('popup-title');
+  const popupPurposeEl = document.getElementById('popup-purpose');
+  const popupOmitBoxEl = document.getElementById('popup-omit-box');
+  const popupOmitEl = document.getElementById('popup-omit');
+
+  const compByRef = new Map(DATA.components.map(c => [c.ref, c]));
 
   // KiCad (kx, ky) top-left Y-down -> Board-local (lx, ly) centered Y-up
   const toLocal = (kx, ky) => [kx - W / 2, H / 2 - ky];
@@ -498,6 +507,8 @@
 
   // Interactive arrays for raycasting & net highlighting
   const pickables = [];
+  const compPickables = [];
+  const padPickables = [];
   const padEntries = [];
   const traceEntries = [];
   const compMeshesByRef = new Map();
@@ -505,6 +516,8 @@
   function registerPickable(mesh, info) {
     mesh.userData = info;
     pickables.push(mesh);
+    if (info.type === 'component') compPickables.push(mesh);
+    else if (info.type === 'pad') padPickables.push(mesh);
   }
 
   // Build invisible-by-default highlightable trace overlays on B.Cu
@@ -901,16 +914,79 @@
   });
 
   // ---------------------------------------------------------------------------
-  // 6. Interactive Hover & Click Highlighting (Pads, Nets, Components)
+  // 6. Interactive Hover & Click Highlighting + Component-Side Right Pop-Up
   // ---------------------------------------------------------------------------
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
+  const _topNormal = new THREE.Vector3();
+  const _toCam = new THREE.Vector3();
   let lockedInfo = null;
   let activeInfo = null;
+  let hoveredCompRef = null;
   let pointerDownPos = { x: 0, y: 0 };
+
+  function isComponentSideFacing() {
+    _topNormal.set(0, 0, 1).applyQuaternion(boardGroup.quaternion);
+    _toCam.copy(camera.position).sub(controls.target).normalize();
+    return _topNormal.dot(_toCam) > 0.15;
+  }
+
+  function setComponentGlow(ref) {
+    if (hoveredCompRef === ref) return;
+    if (hoveredCompRef) {
+      const prevMeshes = compMeshesByRef.get(hoveredCompRef) || [];
+      for (const m of prevMeshes) {
+        if (m.material && m.material.emissive && m.material !== matGoldPin && m.material !== matSilverLead) {
+          m.material.emissive.setHex(0x000000);
+          m.material.emissiveIntensity = 0;
+        }
+      }
+    }
+    hoveredCompRef = ref;
+    if (ref) {
+      const nextMeshes = compMeshesByRef.get(ref) || [];
+      for (const m of nextMeshes) {
+        if (m.material && m.material.emissive && m.material !== matGoldPin && m.material !== matSilverLead) {
+          m.material.emissive.setHex(0xf59e0b);
+          m.material.emissiveIntensity = 0.28;
+        }
+      }
+    }
+  }
+
+  function showComponentPopup(ref) {
+    if (!ref || !isComponentSideFacing()) {
+      hideComponentPopup();
+      return;
+    }
+    const comp = compByRef.get(ref);
+    if (!comp) {
+      hideComponentPopup();
+      return;
+    }
+    popupRefEl.textContent = comp.badge || comp.ref;
+    popupCategoryEl.textContent = comp.category || '';
+    popupTitleEl.textContent = comp.title || comp.ref;
+    popupPurposeEl.textContent = comp.purpose || comp.note || '';
+    if (comp.ifOmitted) {
+      popupOmitEl.textContent = comp.ifOmitted;
+      popupOmitBoxEl.hidden = false;
+    } else {
+      popupOmitBoxEl.hidden = true;
+    }
+    compPopupEl.hidden = false;
+    requestAnimationFrame(() => compPopupEl.classList.add('visible'));
+    setComponentGlow(ref);
+  }
+
+  function hideComponentPopup() {
+    compPopupEl.classList.remove('visible');
+    setComponentGlow(null);
+  }
 
   function applyHighlight(info) {
     activeInfo = info;
+    const compFacing = isComponentSideFacing();
     const net = info && info.net ? info.net : '';
     const ref = info && info.ref ? info.ref : '';
 
@@ -923,9 +999,17 @@
       te.mesh.visible = Boolean(net && te.net === net);
     }
 
+    if (compFacing && info && info.ref) {
+      showComponentPopup(info.ref);
+    } else {
+      hideComponentPopup();
+    }
+
     if (!info) {
       inspectEl.classList.remove('highlight');
-      inspectEl.innerHTML = 'Hover any pad or component · Press <kbd>←</kbd> <kbd>→</kbd> to flip board';
+      inspectEl.innerHTML = compFacing
+        ? 'Hover any component for details · Press <kbd>←</kbd> <kbd>→</kbd> to flip board'
+        : 'Hover any solder pad to trace its net · Press <kbd>←</kbd> <kbd>→</kbd> to flip board';
       return;
     }
 
@@ -947,7 +1031,8 @@
     pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects(pickables, false);
+    const targets = isComponentSideFacing() ? compPickables : padPickables;
+    const hits = raycaster.intersectObjects(targets, false);
     return hits.length > 0 ? hits[0].object.userData : null;
   }
 
@@ -961,6 +1046,10 @@
     if (info !== activeInfo) {
       applyHighlight(info);
     }
+  });
+
+  renderer.domElement.addEventListener('pointerleave', () => {
+    if (!lockedInfo) applyHighlight(null);
   });
 
   renderer.domElement.addEventListener('pointerup', (e) => {
@@ -1005,6 +1094,7 @@
   });
 
   // Render Loop
+  let lastCompFacing = true;
   function animate() {
     requestAnimationFrame(animate);
     const diff = targetFlipY - currentFlipY;
@@ -1025,10 +1115,26 @@
     }
 
     controls.update();
+
+    // Enforce Component-Side-only pop-up whenever board flips or orbits to Copper Side
+    const facingNow = isComponentSideFacing();
+    if (facingNow !== lastCompFacing) {
+      lastCompFacing = facingNow;
+      if (!facingNow) {
+        hideComponentPopup();
+        if (lockedInfo && lockedInfo.type === 'component') {
+          lockedInfo = null;
+          applyHighlight(null);
+        }
+      } else if (!activeInfo) {
+        applyHighlight(null);
+      }
+    }
+
     renderer.render(scene, camera);
   }
 
-  // Support optional URL query or hash params (?side=bottom / #side=bottom&xray=1)
+  // Support optional URL query or hash params (?side=bottom / #side=bottom&xray=1&inspect=R1)
   const rawParams = window.location.search.slice(1) || window.location.hash.slice(1);
   const params = new URLSearchParams(rawParams);
   if (params.get('side') === 'bottom' || params.get('side') === 'solder') {
@@ -1044,6 +1150,11 @@
   }
   if (params.get('labels') === '0') {
     setLabels(false);
+  }
+  const inspectRef = params.get('inspect');
+  if (inspectRef && compByRef.has(inspectRef)) {
+    const c = compByRef.get(inspectRef);
+    applyHighlight({ type: 'component', ref: c.ref, title: c.title, note: c.note, net: '' });
   }
 
   updateSideBadge();

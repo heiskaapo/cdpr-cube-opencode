@@ -17,9 +17,25 @@
       <span class="dim-text">78 × 69 mm · 1-Sided FR-2</span>
     </div>
     <div class="inspect-pill" id="inspect-pill">
-      Hover any pad or component · Press <kbd>←</kbd> <kbd>→</kbd> to flip board
+      Hover any component · Press <kbd>←</kbd> <kbd>→</kbd> to flip board
     </div>
   </header>
+
+  <aside class="comp-popup" id="comp-popup" aria-live="polite" hidden>
+    <div class="comp-popup-head">
+      <span class="comp-ref-badge" id="popup-ref"></span>
+      <span class="comp-category" id="popup-category"></span>
+    </div>
+    <h2 class="comp-title" id="popup-title"></h2>
+    <div class="comp-section">
+      <div class="comp-section-label">Purpose &amp; Why It’s Needed</div>
+      <p class="comp-desc" id="popup-purpose"></p>
+    </div>
+    <div class="comp-section comp-omit" id="popup-omit-box">
+      <div class="comp-section-label omit-label">If Not Soldered / Omitted</div>
+      <p class="comp-desc" id="popup-omit"></p>
+    </div>
+  </aside>
 
   <nav class="hud-bottom" aria-label="Board controls">
     <button id="btn-flip-left" class="pill-btn icon-btn" title="Flip Left (←)" aria-label="Flip Left">◀</button>
