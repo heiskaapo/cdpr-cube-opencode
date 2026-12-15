@@ -528,6 +528,31 @@ void handleCommand(char* input) {
     Serial.println(']');
     return;
   }
+  if (!strcmp(input, "TMC_DEBUG")) {
+    // Raw diagnostic: probe D10 idle level, send IOIN read to addrs 0..3, print exact RX hex bytes
+    Serial.print("TMC_DEBUG d10_idle=");
+    Serial.print(digitalRead(D10));
+    for (uint8_t a = 0; a < 4; ++a) {
+      uint8_t req[4] = {0x05, a, 0x06, 0};
+      req[3] = tmcCrc8(req, 3);
+      while (tmcUart.available()) tmcUart.read();
+      tmcUart.write(req, 4);
+      tmcUart.flush();
+      uint8_t buf[24];
+      uint8_t n = 0;
+      const uint32_t t0 = micros();
+      while ((micros() - t0) < 12000UL && n < sizeof(buf)) {
+        if (tmcUart.available()) buf[n++] = static_cast<uint8_t>(tmcUart.read());
+      }
+      Serial.print(" a"); Serial.print(a); Serial.print("("); Serial.print(n); Serial.print(")=");
+      for (uint8_t i = 0; i < n; ++i) {
+        if (buf[i] < 16) Serial.print('0');
+        Serial.print(buf[i], HEX);
+      }
+    }
+    Serial.println();
+    return;
+  }
 #endif
   if (!strcmp(input, "STOP")) {
     tensionGuard.active = false;
