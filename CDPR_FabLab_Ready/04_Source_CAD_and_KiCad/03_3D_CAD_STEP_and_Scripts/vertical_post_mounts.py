@@ -4,15 +4,16 @@ Designed specifically for frames whose horizontal 3030 rail T-slots are blocked
 by corner joints (no drop-in twist-nuts required — both parts use 2 standard
 slide-in M8 T-nuts inserted from the open top end of the vertical 3030 posts):
 
-  1. vertical_post_motor_cradle_40mm (ambidextrous — flip 180 deg for L vs R!)
+  1. vertical_post_motor_cradle_40mm & vertical_post_motor_cradle_48mm (ambidextrous — flip 180 deg for L vs R!)
      - Bolts vertically onto the outer ±Y (or ±X) face of a vertical 3030 post
        with 2x M8 x 16 mm SHCS + slide-in M8 T-nuts (80.0 mm vertical pitch).
      - Holds a NEMA 17 stepper horizontally (shaft perpendicular to vertical post)
        with 0.25 mm slip clearance (42.8 mm inner pocket), open rear (-X) and
-       open outer face (+Y) for effortless cable/JST access and compatibility
-       with both 40 mm Anycubic (flush) and 48 mm Shenli motors.
-     - 8.0 mm front M3 faceplate with Ø22.5 mm pilot bore + 4x recessed M3 SHCS
-       counterbores (45-deg teardrop crowns pointing print-UP for zero supports).
+       open outer face (+Y) for effortless cable/JST access:
+         * 40 mm version (Anycubic 42HD4027-01): 8.0 mm M3 faceplate
+         * 48 mm version (Shenli SL42S247A)   : 7.0 mm M3 faceplate, full 48 mm cradle support
+     - Ø22.5 mm pilot bore + 4x recessed M3 SHCS counterbores (45-deg teardrop
+       crowns pointing print-UP for zero supports).
      - Prints dead flat on its rail-mounting back face (Z_print = 0), 0 supports.
 
   2. vertical_post_pcb_bracket_78x69 (ambidextrous — rotate 180 deg for L vs R!)
@@ -65,7 +66,8 @@ MOTOR_HOLE_PITCH = 31.0
 
 CAGE_INNER = MOTOR_W + 2.0 * FIT_SLIP  # 42.8 mm
 WALL_T = 5.0
-FACEPLATE_T = 8.0          # 3.6 mm M3 SHCS counterbore + 4.4 mm solid bolt web
+FACEPLATE_T_40MM = 8.0     # 3.6 mm M3 SHCS counterbore + 4.4 mm solid bolt web (40 mm Anycubic)
+FACEPLATE_T_48MM = 7.0     # 3.6 mm M3 SHCS counterbore + 3.4 mm solid bolt web (48 mm Shenli)
 M3_THRU_D = 3.4
 M3_CBORE_D = 6.5
 M3_CBORE_DEPTH = 3.6
@@ -73,8 +75,6 @@ M3_CBORE_DEPTH = 3.6
 CRADLE_SPINE_H = 108.0     # Z in [-54, +54]
 CRADLE_M8_Z = 40.0         # 2x M8 bolts at Z = ±40.0 (80.0 mm pitch; washer r=8 clears ±26.4 wall by 5.6 mm!)
 CRADLE_X_REAR = -14.0      # 1.0 mm inside corner post edge (-15.0 mm) -> zero corner overhang!
-CRADLE_X_FACE_IN = CRADLE_X_REAR + MOTOR_LEN       # +26.0 mm
-CRADLE_X_FACE_OUT = CRADLE_X_FACE_IN + FACEPLATE_T # +34.0 mm
 CRADLE_Y_MOTOR_IN = M8_FLANGE_T                    # +8.0 mm
 CRADLE_Y_MOTOR_CTR = CRADLE_Y_MOTOR_IN + CAGE_INNER / 2.0  # +29.4 mm
 CRADLE_Y_OUT = CRADLE_Y_MOTOR_IN + CAGE_INNER      # +50.8 mm
@@ -124,12 +124,21 @@ def _teardrop_yz_plus_y_sketch(cy: float, cz: float, radius: float) -> bd.Sketch
     return sk.sketch
 
 
-def build_vertical_motor_cradle() -> bd.Part:
+def build_vertical_motor_cradle(
+    motor_len: float = 40.0,
+    faceplate_t: float | None = None,
+    label: str | None = None,
+) -> bd.Part:
     """Build 100% support-free, ambidextrous vertical-post NEMA 17 motor cradle.
 
     Oriented for printing: flat rail-mounting back face on Z = 0, +Z print UP.
     """
-    cage_len_x = CRADLE_X_FACE_OUT - CRADLE_X_REAR  # 48.0 mm
+    if faceplate_t is None:
+        faceplate_t = FACEPLATE_T_40MM if motor_len <= 40.0 else FACEPLATE_T_48MM
+
+    x_face_in = CRADLE_X_REAR + motor_len
+    x_face_out = x_face_in + faceplate_t
+    cage_len_x = x_face_out - CRADLE_X_REAR
 
     # 1. Vertical 3030 mounting spine (X in [-14, +14], Y in [0, 8], Z in [-54, +54])
     spine = bd.Box(
@@ -137,7 +146,7 @@ def build_vertical_motor_cradle() -> bd.Part:
         align=(bd.Align.CENTER, bd.Align.MIN, bd.Align.CENTER),
     )
 
-    # 2. Solid backing bridge behind motor (X in [-14, +34], Y in [0, 8], Z in [-26.4, +26.4])
+    # 2. Solid backing bridge behind motor (X in [-14, x_face_out], Y in [0, 8], Z in [-26.4, +26.4])
     back_wall = bd.Box(
         cage_len_x, M8_FLANGE_T, 2.0 * CRADLE_Z_HALF_OUT,
         align=(bd.Align.MIN, bd.Align.MIN, bd.Align.CENTER),
@@ -154,11 +163,11 @@ def build_vertical_motor_cradle() -> bd.Part:
         align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN),
     ).moved(bd.Pos(CRADLE_X_REAR, 0.0, CRADLE_Z_HALF_IN))
 
-    # 4. Front M3 faceplate (X = +26..+34, Y = 0..50.8, Z = -26.4..+26.4)
+    # 4. Front M3 faceplate (X = x_face_in..x_face_out, Y = 0..50.8, Z = -26.4..+26.4)
     front_plate = bd.Box(
-        FACEPLATE_T, CRADLE_Y_OUT, 2.0 * CRADLE_Z_HALF_OUT,
+        faceplate_t, CRADLE_Y_OUT, 2.0 * CRADLE_Z_HALF_OUT,
         align=(bd.Align.MIN, bd.Align.MIN, bd.Align.CENTER),
-    ).moved(bd.Pos(CRADLE_X_FACE_IN, 0.0, 0.0))
+    ).moved(bd.Pos(x_face_in, 0.0, 0.0))
 
     cradle = spine + back_wall + bot_wall + top_wall + front_plate
 
@@ -170,7 +179,7 @@ def build_vertical_motor_cradle() -> bd.Part:
                 (CRADLE_Y_MOTOR_IN + 3.4, z_corner),
                 (CRADLE_Y_MOTOR_IN, z_corner + z_sign * 3.4),
             ])
-        rib = bd.extrude(ch_sk.sketch, amount=MOTOR_LEN).moved(bd.Pos(CRADLE_X_REAR, 0.0, 0.0))
+        rib = bd.extrude(ch_sk.sketch, amount=motor_len).moved(bd.Pos(CRADLE_X_REAR, 0.0, 0.0))
         cradle = cradle + rib
 
     # 6. Symmetric top & bottom stiffening gusset ribs beside the M8 ears (clear of Ø16 mm M8 washer!)
@@ -192,8 +201,8 @@ def build_vertical_motor_cradle() -> bd.Part:
     half_p = MOTOR_HOLE_PITCH / 2.0
     boss_bore = bd.extrude(
         _teardrop_yz_plus_y_sketch(CRADLE_Y_MOTOR_CTR, 0.0, r_boss),
-        amount=FACEPLATE_T + 4.0,
-    ).moved(bd.Pos(CRADLE_X_FACE_IN - 2.0, 0.0, 0.0))
+        amount=faceplate_t + 4.0,
+    ).moved(bd.Pos(x_face_in - 2.0, 0.0, 0.0))
     cradle = cradle - boss_bore
 
     for sy in (-1.0, 1.0):
@@ -202,12 +211,12 @@ def build_vertical_motor_cradle() -> bd.Part:
             cz = sz * half_p
             m3_thru = bd.extrude(
                 _teardrop_yz_plus_y_sketch(cy, cz, M3_THRU_D / 2.0),
-                amount=FACEPLATE_T + 4.0,
-            ).moved(bd.Pos(CRADLE_X_FACE_IN - 2.0, 0.0, 0.0))
+                amount=faceplate_t + 4.0,
+            ).moved(bd.Pos(x_face_in - 2.0, 0.0, 0.0))
             m3_cbore = bd.extrude(
                 _teardrop_yz_plus_y_sketch(cy, cz, M3_CBORE_D / 2.0),
                 amount=M3_CBORE_DEPTH + 2.0,
-            ).moved(bd.Pos(CRADLE_X_FACE_OUT - M3_CBORE_DEPTH, 0.0, 0.0))
+            ).moved(bd.Pos(x_face_out - M3_CBORE_DEPTH, 0.0, 0.0))
             cradle = cradle - m3_thru - m3_cbore
 
     # 8. Twin vertical M8 bolt bores at X=0, Z=±40.0 mm (axis along +Y -> vertical when flat on print bed!)
@@ -225,6 +234,7 @@ def build_vertical_motor_cradle() -> bd.Part:
     assert cradle.is_valid, "Vertical motor cradle geometry invalid"
     bb = cradle.bounding_box()
     assert abs(bb.min.Y - 0.0) < 1e-4, f"Back rail face must be flat on Y=0, got {bb.min.Y}"
+    assert abs(bb.size.X - cage_len_x) < 1e-4, f"Expected X={cage_len_x:.2f}, got {bb.size.X:.2f}"
     assert CRADLE_Y_MOTOR_CTR - 16.0 >= 12.0, "Spool Ø32 flange clearance to 3030 post too small"
     assert CRADLE_M8_Z - 8.0 > CRADLE_Z_HALF_OUT + 4.0, "M8 washer interferes with motor wall"
 
@@ -234,7 +244,7 @@ def build_vertical_motor_cradle() -> bd.Part:
     printed = printed.moved(bd.Pos(-(pbb.min.X + pbb.max.X) / 2.0, -(pbb.min.Y + pbb.max.Y) / 2.0, -pbb.min.Z))
     assert abs(printed.bounding_box().min.Z - 0.0) < 1e-4
 
-    printed.label = "vertical_post_motor_cradle_40mm"
+    printed.label = label or f"vertical_post_motor_cradle_{int(round(motor_len))}mm"
     printed.color = bd.Color(0.20, 0.23, 0.28, 1.0)
     return printed
 
@@ -379,7 +389,8 @@ def export_all() -> None:
     print_dir.mkdir(parents=True, exist_ok=True)
 
     parts = [
-        ("vertical_post_motor_cradle_40mm", build_vertical_motor_cradle()),
+        ("vertical_post_motor_cradle_40mm", build_vertical_motor_cradle(40.0, FACEPLATE_T_40MM)),
+        ("vertical_post_motor_cradle_48mm", build_vertical_motor_cradle(48.0, FACEPLATE_T_48MM)),
         ("vertical_post_pcb_bracket_78x69", build_vertical_pcb_bracket()),
     ]
     for name, part in parts:
