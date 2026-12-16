@@ -249,20 +249,20 @@
     ctx.closePath();
   }
 
-  function drawBadge(ctx, cx, cy, text, bg = 'rgba(11,15,23,0.86)', fg = '#f8fafc', fontSize = 26, border = 'rgba(255,255,255,0.28)') {
+  function drawBadge(ctx, cx, cy, text, bg = 'rgba(11,15,23,0.88)', fg = '#f8fafc', fontSize = 32, border = 'rgba(255,255,255,0.32)') {
     ctx.save();
-    ctx.font = `700 ${fontSize}px "Segoe UI", Inter, sans-serif`;
+    ctx.font = `800 ${fontSize}px "Segoe UI", Inter, sans-serif`;
     const m = ctx.measureText(text);
-    const padX = fontSize * 0.36;
-    const padY = fontSize * 0.22;
+    const padX = fontSize * 0.28;
+    const padY = fontSize * 0.16;
     const bw = m.width + padX * 2;
     const bh = fontSize + padY * 2;
-    drawRoundedRect(ctx, cx - bw / 2, cy - bh / 2, bw, bh, bh * 0.28);
+    drawRoundedRect(ctx, cx - bw / 2, cy - bh / 2, bw, bh, bh * 0.26);
     ctx.fillStyle = bg;
     ctx.fill();
     if (border) {
       ctx.strokeStyle = border;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
     }
     ctx.fillStyle = fg;
@@ -338,13 +338,13 @@
       }
       const lx = isBottom ? cx : mx(j.x + j.topOx);
       const ly = isBottom ? cy : my(j.y + j.topOy);
-      drawBadge(ctx, lx, ly, j.txt, 'rgba(15,23,42,0.9)', '#fff', 21, j.col);
+      drawBadge(ctx, lx, ly, j.txt, 'rgba(15,23,42,0.92)', '#fff', 29, j.col);
     }
 
     // Resistor & Capacitor badges (explicitly distinguishing R1/R2 10k vs R3 1k & electrolytic +/-!)
-    drawBadge(ctx, mx(13.5), my(isBottom ? 62.5 : 59.8), 'R2 · 10kΩ', 'rgba(29,78,216,0.92)', '#fff', 23, '#93c5fd');
-    drawBadge(ctx, mx(44.42), my(isBottom ? 40.9 : 38.2), 'R1 · 10kΩ', 'rgba(29,78,216,0.92)', '#fff', 23, '#93c5fd');
-    drawBadge(ctx, mx(56.0), my(isBottom ? 48.1 : 50.8), 'R3 · 1kΩ', 'rgba(161,98,7,0.95)', '#fef9c3', 23, '#fde047');
+    drawBadge(ctx, mx(13.5), my(isBottom ? 62.5 : 59.8), 'R2 · 10kΩ', 'rgba(29,78,216,0.94)', '#fff', 32, '#93c5fd');
+    drawBadge(ctx, mx(44.42), my(isBottom ? 40.9 : 38.2), 'R1 · 10kΩ', 'rgba(29,78,216,0.94)', '#fff', 32, '#93c5fd');
+    drawBadge(ctx, mx(56.0), my(isBottom ? 48.1 : 50.8), 'R3 · 1kΩ', 'rgba(161,98,7,0.96)', '#fef9c3', 32, '#fde047');
 
     // Electrolytic polarity markers (+ and -)
     for (const [ref, cxk, cyk] of [['C2', 9.25, 14.5], ['C1', 52.25, 14.5]]) {
@@ -356,77 +356,82 @@
       ctx.arc(cx, cy, 4.1 * TEX_SCALE, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
-      drawBadge(ctx, cx, cy - (isBottom ? 3.6 : 5.4) * TEX_SCALE, `${ref} 100µF`, 'rgba(15,23,42,0.9)', '#e2e8f0', 21, '#64748b');
+      drawBadge(ctx, cx, cy - (isBottom ? 3.8 : 5.4) * TEX_SCALE, `${ref} 100µF`, 'rgba(15,23,42,0.92)', '#e2e8f0', 28, '#64748b');
       // Pad 1 (+) is at kx - 1.75; Pad 2 (-) is at kx + 1.75
-      drawBadge(ctx, mx(cxk - 1.75), my(cyk + (isBottom ? 3.1 : 5.1)), '+', 'rgba(220,38,38,0.92)', '#fff', 25, '#fca5a5');
-      drawBadge(ctx, mx(cxk + 1.75), my(cyk + (isBottom ? 3.1 : 5.1)), '−', 'rgba(15,23,42,0.92)', '#cbd5e1', 25, '#94a3b8');
+      drawBadge(ctx, mx(cxk - 1.75), my(cyk + (isBottom ? 3.2 : 5.1)), '+', 'rgba(220,38,38,0.94)', '#fff', 34, '#fca5a5');
+      drawBadge(ctx, mx(cxk + 1.75), my(cyk + (isBottom ? 3.2 : 5.1)), '−', 'rgba(15,23,42,0.94)', '#cbd5e1', 34, '#94a3b8');
     }
 
     // Ceramic decoupling caps
-    drawBadge(ctx, mx(isBottom ? 26.4 : 30.8), my(14.0), 'C4 100n', 'rgba(146,64,14,0.9)', '#fef3c7', 19, '#fbbf24');
-    drawBadge(ctx, mx(isBottom ? 69.4 : 73.6), my(14.0), 'C3 100n', 'rgba(146,64,14,0.9)', '#fef3c7', 19, '#fbbf24');
-    drawBadge(ctx, mx(isBottom ? 24.0 : 21.6), my(isBottom ? 61.5 : 66.8), 'C5 100n', 'rgba(146,64,14,0.9)', '#fef3c7', 19, '#fbbf24');
+    drawBadge(ctx, mx(isBottom ? 26.4 : 30.8), my(14.0), 'C4 100n', 'rgba(146,64,14,0.92)', '#fef3c7', 27, '#fbbf24');
+    drawBadge(ctx, mx(isBottom ? 69.4 : 73.6), my(14.0), 'C3 100n', 'rgba(146,64,14,0.92)', '#fef3c7', 27, '#fbbf24');
+    drawBadge(ctx, mx(isBottom ? 24.0 : 21.6), my(isBottom ? 61.5 : 66.8), 'C5 100n', 'rgba(146,64,14,0.92)', '#fef3c7', 27, '#fbbf24');
 
     // Module center titles (especially clear on the solder side!)
     if (isBottom) {
-      drawBadge(ctx, mx(17.5), my(28.5), 'A2 · M2 (ADR 1)', 'rgba(15,23,42,0.92)', '#38bdf8', 27, '#38bdf8');
-      drawBadge(ctx, mx(60.5), my(28.5), 'A1 · M1 (ADR 0)', 'rgba(15,23,42,0.92)', '#38bdf8', 27, '#38bdf8');
-      drawBadge(ctx, mx(38.0), my(57.2), 'U1 · XIAO', 'rgba(15,23,42,0.92)', '#c4b5fd', 27, '#a78bfa');
-      drawBadge(ctx, mx(38.0), my(66.0), 'USB-C ▼', 'rgba(15,23,42,0.88)', '#cbd5e1', 21, '#64748b');
-      drawBadge(ctx, mx(39.0), my(2.6), 'J3 · +12V / GND', 'rgba(20,83,45,0.92)', '#bbf7d0', 22, '#4ade80');
-      drawBadge(ctx, mx(17.5), my(2.6), 'J2 · M2 MOTOR', 'rgba(15,23,42,0.9)', '#f8fafc', 22, '#94a3b8');
-      drawBadge(ctx, mx(60.5), my(2.6), 'J1 · M1 MOTOR', 'rgba(15,23,42,0.9)', '#f8fafc', 22, '#94a3b8');
-      drawBadge(ctx, mx(18.77), my(38.6), 'J4 AUX', 'rgba(30,58,95,0.92)', '#bfdbfe', 19, '#60a5fa');
-      drawBadge(ctx, mx(61.77), my(38.6), 'J5 AUX', 'rgba(30,58,95,0.92)', '#bfdbfe', 19, '#60a5fa');
-      drawBadge(ctx, mx(52.5), my(62.2), 'J6 I2C', 'rgba(76,29,149,0.92)', '#e9d5ff', 19, '#c084fc');
+      drawBadge(ctx, mx(17.5), my(28.5), 'A2 · M2 (ADR 1)', 'rgba(15,23,42,0.94)', '#38bdf8', 35, '#38bdf8');
+      drawBadge(ctx, mx(60.5), my(28.5), 'A1 · M1 (ADR 0)', 'rgba(15,23,42,0.94)', '#38bdf8', 35, '#38bdf8');
+      drawBadge(ctx, mx(38.0), my(57.2), 'U1 · XIAO', 'rgba(15,23,42,0.94)', '#c4b5fd', 34, '#a78bfa');
+      drawBadge(ctx, mx(38.0), my(66.2), 'USB-C ▼', 'rgba(15,23,42,0.92)', '#cbd5e1', 28, '#64748b');
+      drawBadge(ctx, mx(39.0), my(2.6), 'J3 · +12V / GND', 'rgba(20,83,45,0.94)', '#bbf7d0', 30, '#4ade80');
+      drawBadge(ctx, mx(17.5), my(2.6), 'J2 · M2 MOTOR', 'rgba(15,23,42,0.92)', '#f8fafc', 30, '#94a3b8');
+      drawBadge(ctx, mx(60.5), my(2.6), 'J1 · M1 MOTOR', 'rgba(15,23,42,0.92)', '#f8fafc', 30, '#94a3b8');
+      drawBadge(ctx, mx(18.77), my(38.5), 'J4 AUX', 'rgba(30,58,95,0.94)', '#bfdbfe', 27, '#60a5fa');
+      drawBadge(ctx, mx(61.77), my(38.5), 'J5 AUX', 'rgba(30,58,95,0.94)', '#bfdbfe', 27, '#60a5fa');
+      drawBadge(ctx, mx(52.5), my(62.4), 'J6 I2C', 'rgba(76,29,149,0.94)', '#e9d5ff', 28, '#c084fc');
     } else {
-      drawBadge(ctx, mx(39.0), my(2.3), 'J3 12V (+ L / − R)', 'rgba(20,83,45,0.88)', '#bbf7d0', 20, '#4ade80');
-      drawBadge(ctx, mx(17.5), my(2.3), 'J2 M2 MOTOR', 'rgba(15,23,42,0.85)', '#f8fafc', 20, '#94a3b8');
-      drawBadge(ctx, mx(60.5), my(2.3), 'J1 M1 MOTOR', 'rgba(15,23,42,0.85)', '#f8fafc', 20, '#94a3b8');
-      drawBadge(ctx, mx(18.77), my(38.6), 'J4 P4·UART·CLK', 'rgba(30,58,95,0.88)', '#bfdbfe', 17, '#60a5fa');
-      drawBadge(ctx, mx(61.77), my(38.6), 'J5 P4·UART·CLK', 'rgba(30,58,95,0.88)', '#bfdbfe', 17, '#60a5fa');
-      drawBadge(ctx, mx(52.5), my(61.8), 'J6 I2C', 'rgba(76,29,149,0.88)', '#e9d5ff', 18, '#c084fc');
+      drawBadge(ctx, mx(39.0), my(2.3), 'J3 12V (+ L / − R)', 'rgba(20,83,45,0.9)', '#bbf7d0', 28, '#4ade80');
+      drawBadge(ctx, mx(17.5), my(2.3), 'J2 M2 MOTOR', 'rgba(15,23,42,0.88)', '#f8fafc', 28, '#94a3b8');
+      drawBadge(ctx, mx(60.5), my(2.3), 'J1 M1 MOTOR', 'rgba(15,23,42,0.88)', '#f8fafc', 28, '#94a3b8');
+      drawBadge(ctx, mx(18.77), my(38.5), 'J4 P4·UART·CLK', 'rgba(30,58,95,0.92)', '#bfdbfe', 24, '#60a5fa');
+      drawBadge(ctx, mx(61.77), my(38.5), 'J5 P4·UART·CLK', 'rgba(30,58,95,0.92)', '#bfdbfe', 24, '#60a5fa');
+      drawBadge(ctx, mx(52.5), my(62.2), 'J6 I2C', 'rgba(76,29,149,0.92)', '#e9d5ff', 27, '#c084fc');
     }
 
     // 2. Per-pin callout labels right next to EVERY major module/header pad (super legible when soldering!)
     for (const p of DATA.pads) {
-      let ox = 0, oy = 0, fs = 19, rot = 0;
-      let bg = 'rgba(15,23,42,0.86)', fg = '#f8fafc';
+      let ox = 0, oy = 0, fs = 30, rot = 0;
+      let bg = 'rgba(15,23,42,0.9)', fg = '#f8fafc';
+      let displayLabel = p.pinLabel;
 
       if (p.ref === 'A1' || p.ref === 'A2') {
         const comp = DATA.components.find(c => c.ref === p.ref);
         const isTopRow = p.y < comp.y;
-        oy = isTopRow ? 3.2 : -3.2;
-        fs = 18;
+        oy = isTopRow ? 3.5 : -3.5;
+        fs = p.pinLabel.length > 4 ? 26 : 32;
         rot = -Math.PI / 2;
-        if (p.pinLabel === 'VM') { bg = 'rgba(185,28,28,0.92)'; }
-        else if (p.pinLabel === 'EN') { bg = 'rgba(217,119,6,0.92)'; }
-        else if (p.pinLabel === 'PDN' || p.pinLabel === 'P5/UART' || p.pinLabel === 'UART/P5') { bg = 'rgba(37,99,235,0.92)'; }
-        else if (p.pinLabel === 'VIO') { bg = 'rgba(220,38,38,0.88)'; }
-        else if (p.pinLabel === 'GND') { bg = 'rgba(30,41,59,0.88)'; fg = '#cbd5e1'; }
+        if (p.pinLabel === 'VM') { bg = 'rgba(185,28,28,0.94)'; }
+        else if (p.pinLabel === 'EN') { bg = 'rgba(217,119,6,0.94)'; }
+        else if (p.pinLabel === 'PDN' || p.pinLabel === 'P5/UART' || p.pinLabel === 'UART/P5') { bg = 'rgba(37,99,235,0.94)'; }
+        else if (p.pinLabel === 'VIO') { bg = 'rgba(220,38,38,0.92)'; }
+        else if (p.pinLabel === 'GND') { bg = 'rgba(30,41,59,0.92)'; fg = '#e2e8f0'; }
       } else if (p.ref === 'U1') {
         const comp = DATA.components.find(c => c.ref === 'U1');
         const isLeftInKiCad = p.x < comp.x;
         // Place labels INSIDE the XIAO footprint corridor so they never collide with nearby components!
-        const dirInward = isLeftInKiCad ? +3.4 : -3.4;
+        const dirInward = isLeftInKiCad ? +3.6 : -3.6;
         ox = dirInward;
-        fs = 19;
-        if (p.pinLabel === '3V3') { bg = 'rgba(220,38,38,0.9)'; }
-        else if (p.pinLabel === 'GND') { bg = 'rgba(30,41,59,0.9)'; fg = '#cbd5e1'; }
-        else if (p.pinLabel === 'D6' || p.pinLabel === 'D10') { bg = 'rgba(37,99,235,0.9)'; }
+        fs = 32;
+        if (p.pinLabel === '3V3') { bg = 'rgba(220,38,38,0.94)'; }
+        else if (p.pinLabel === 'GND') { bg = 'rgba(30,41,59,0.94)'; fg = '#e2e8f0'; }
+        else if (p.pinLabel === 'D6' || p.pinLabel === 'D10') { bg = 'rgba(37,99,235,0.94)'; }
       } else if (p.ref === 'J1' || p.ref === 'J2') {
-        oy = 2.6;
-        fs = 18;
+        oy = 2.9;
+        fs = 30;
       } else if (p.ref === 'J3') {
-        oy = 3.2;
-        fs = 20;
-        bg = p.pinLabel === '+12V' ? 'rgba(185,28,28,0.92)' : 'rgba(15,23,42,0.92)';
+        oy = 3.5;
+        fs = 32;
+        bg = p.pinLabel === '+12V' ? 'rgba(185,28,28,0.94)' : 'rgba(15,23,42,0.94)';
       } else if (p.ref === 'J4' || p.ref === 'J5') {
-        oy = 2.4;
-        fs = 16;
+        oy = 2.6;
+        fs = 26;
+        if (p.pinLabel === 'UART/P5') {
+          displayLabel = 'P5';
+          bg = 'rgba(37,99,235,0.94)';
+        }
       } else if (p.ref === 'J6') {
-        ox = 3.2;
-        fs = 17;
+        ox = 3.7;
+        fs = 29;
       } else {
         continue;
       }
@@ -441,7 +446,7 @@
       ctx.save();
       ctx.translate(px, py);
       if (rot) ctx.rotate(rot);
-      drawBadge(ctx, 0, 0, p.pinLabel, bg, fg, fs, 'rgba(255,255,255,0.22)');
+      drawBadge(ctx, 0, 0, displayLabel, bg, fg, fs, 'rgba(255,255,255,0.28)');
       ctx.restore();
     }
 
@@ -706,7 +711,7 @@
     lbl.position.set(0, -1.6, 10.35);
     g.add(lbl);
     // Component-side 16-pin pinout overlay along top & bottom pin rows
-    const pinOverlay = makeModulePinoutOverlay(comp, 22.8, 22.8, (ctx, compPads, scale, pw, ph) => {
+    const pinOverlay = makeModulePinoutOverlay(comp, 24.4, 26.8, (ctx, compPads, scale, pw, ph) => {
       const cx0 = (pw / 2) * scale;
       const cy0 = (ph / 2) * scale;
       for (const p of compPads) {
@@ -715,18 +720,19 @@
         const isTop = dy < 0;
         const px = cx0 + dx * scale;
         const pinY = cy0 + dy * scale;
-        const lblY = cy0 + (isTop ? -9.25 : 9.25) * scale;
+        const lblY = cy0 + (isTop ? -9.7 : 9.7) * scale;
         const [bg, fg, border] = pinBadgeColors(p.pinLabel);
+        const fs = p.pinLabel.length > 4 ? 36 : 44;
         ctx.save();
-        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.moveTo(px, pinY + (isTop ? -0.9 : 0.9) * scale);
-        ctx.lineTo(px, lblY + (isTop ? 1.55 : -1.55) * scale);
+        ctx.lineTo(px, lblY + (isTop ? 1.7 : -1.7) * scale);
         ctx.stroke();
         ctx.translate(px, lblY);
         ctx.rotate(-Math.PI / 2);
-        drawBadge(ctx, 0, 0, p.pinLabel, bg, fg, 26, border);
+        drawBadge(ctx, 0, 0, p.pinLabel, bg, fg, fs, border);
         ctx.restore();
       }
     });
@@ -759,7 +765,7 @@
     lbl.position.set(0, 7.6, 10.22);
     g.add(lbl);
     // Component-side 14-pin pinout overlay along left & right edges of XIAO
-    const pinOverlay = makeModulePinoutOverlay(comp, 26.8, 21.6, (ctx, compPads, scale, pw, ph) => {
+    const pinOverlay = makeModulePinoutOverlay(comp, 31.6, 23.0, (ctx, compPads, scale, pw, ph) => {
       const cx0 = (pw / 2) * scale;
       const cy0 = (ph / 2) * scale;
       for (const p of compPads) {
@@ -768,16 +774,16 @@
         const isLeft = dx < 0;
         const pinX = cx0 + dx * scale;
         const py = cy0 + dy * scale;
-        const lblX = cx0 + (isLeft ? -10.8 : 10.8) * scale;
+        const lblX = cx0 + (isLeft ? -11.7 : 11.7) * scale;
         const [bg, fg, border] = pinBadgeColors(p.pinLabel);
         ctx.save();
-        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.moveTo(pinX + (isLeft ? -0.9 : 0.9) * scale, py);
-        ctx.lineTo(lblX + (isLeft ? 1.6 : -1.6) * scale, py);
+        ctx.lineTo(lblX + (isLeft ? 2.1 : -2.1) * scale, py);
         ctx.stroke();
-        drawBadge(ctx, lblX, py, p.pinLabel, bg, fg, 26, border);
+        drawBadge(ctx, lblX, py, p.pinLabel, bg, fg, 44, border);
         ctx.restore();
       }
     });
