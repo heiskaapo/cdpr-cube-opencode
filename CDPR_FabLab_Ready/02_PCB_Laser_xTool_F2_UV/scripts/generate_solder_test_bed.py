@@ -25,7 +25,7 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import unary_union
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
-SVG_OUT = SCRIPT_DIR / "solder_gap_test_bed_10x3_f2_uv_vector.svg"
+SVG_OUT = SCRIPT_DIR.parent / "Test_and_Archive" / "solder_gap_test_bed_10x3_score_vector.svg"
 
 # Board & layout geometry (mm)
 BOARD_W = 50.0

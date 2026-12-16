@@ -25,8 +25,8 @@ from shapely.ops import unary_union
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 UV_DIR = SCRIPT_DIR.parent
-SRC_SVG = UV_DIR / "cdpr_xiao_tmc2209_2ch_1s_f2_uv.svg"
-OUT_SVG = SCRIPT_DIR / "cdpr_xiao_tmc2209_2ch_1s_f2_uv_vector_0.2mm.svg"
+SRC_SVG = UV_DIR / "1S_Robot_Board_0.35mm" / "cdpr_1s_0.35mm_engrave_scan.svg"
+OUT_SVG = UV_DIR / "Test_and_Archive" / "cdpr_1s_0.20mm_score_vector.svg"
 
 BOARD_W = 78.0
 SVG_PAD = 5.0

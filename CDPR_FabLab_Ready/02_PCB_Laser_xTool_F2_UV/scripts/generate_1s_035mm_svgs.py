@@ -3,10 +3,8 @@ and Concentric Vector-Score) for the 1-sided P5-UART CDPR-robot PCB directly
 from extracted KiCad 10 copper geometry, plus update the 3D soldering viewer.
 
 Outputs:
-    ../cdpr_xiao_tmc2209_2ch_1s_f2_uv_0.35mm_scan_engrave.svg  (#FE0002 filled -> Engrave)
-    ../cdpr_xiao_tmc2209_2ch_1s_f2_uv.svg                      (default 1S scan-engrave synced)
-    ./cdpr_xiao_tmc2209_2ch_1s_f2_uv_0.35mm_vector_score.svg   (#FE0002 concentric rings -> Score)
-    ./cdpr_xiao_tmc2209_2ch_1s_f2_uv_vector.svg                (default 1S vector-score synced)
+    ../1S_Robot_Board_0.35mm/cdpr_1s_0.35mm_engrave_scan.svg   (#FE0002 filled -> Engrave)
+    ../1S_Robot_Board_0.35mm/cdpr_1s_0.35mm_score_vector.svg   (#FE0002 concentric rings -> Score)
 """
 
 from __future__ import annotations
@@ -27,13 +25,12 @@ from shapely.ops import unary_union
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 UV_DIR = SCRIPT_DIR.parent
 FABLAB_DIR = UV_DIR.parent
-SRC_SVG_TEMPLATE = UV_DIR / "cdpr_xiao_tmc2209_2ch_1s_f2_uv.svg"
+OUT_DIR = UV_DIR / "1S_Robot_Board_0.35mm"
+SRC_SVG_TEMPLATE = OUT_DIR / "cdpr_1s_0.35mm_engrave_scan.svg"
 VIS_DATA = FABLAB_DIR / "05_PCB_3D_Soldering_Viewer" / "pcb-data.js"
 
-OUT_SCAN_NAMED = UV_DIR / "cdpr_xiao_tmc2209_2ch_1s_f2_uv_0.35mm_scan_engrave.svg"
-OUT_SCAN_DEFAULT = UV_DIR / "cdpr_xiao_tmc2209_2ch_1s_f2_uv.svg"
-OUT_VEC_NAMED = SCRIPT_DIR / "cdpr_xiao_tmc2209_2ch_1s_f2_uv_0.35mm_vector_score.svg"
-OUT_VEC_DEFAULT = SCRIPT_DIR / "cdpr_xiao_tmc2209_2ch_1s_f2_uv_vector.svg"
+OUT_SCAN = OUT_DIR / "cdpr_1s_0.35mm_engrave_scan.svg"
+OUT_VEC = OUT_DIR / "cdpr_1s_0.35mm_score_vector.svg"
 
 BOARD_W = 78.0
 SVG_PAD = 5.0
@@ -281,8 +278,8 @@ def main() -> None:
         "</svg>",
     ]
     scan_text = "\n".join(scan_lines) + "\n"
-    OUT_SCAN_NAMED.write_text(scan_text, encoding="utf-8")
-    OUT_SCAN_DEFAULT.write_text(scan_text, encoding="utf-8")
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    OUT_SCAN.write_text(scan_text, encoding="utf-8")
 
     # 2. Write Concentric Vector-Score SVG (#FE0002 unfilled concentric rings)
     vec_lines = [
@@ -299,8 +296,7 @@ def main() -> None:
         "</svg>",
     ]
     vec_text = "\n".join(vec_lines) + "\n"
-    OUT_VEC_NAMED.write_text(vec_text, encoding="utf-8")
-    OUT_VEC_DEFAULT.write_text(vec_text, encoding="utf-8")
+    OUT_VEC.write_text(vec_text, encoding="utf-8")
 
     # 3. Sync 3D soldering viewer isoPaths
     if VIS_DATA.exists():
@@ -319,8 +315,8 @@ def main() -> None:
     est_scan_len_200lpc = iso_board.area / 0.05  # firing-only length at 200 lines/cm
     print(
         f"SUCCESS: generated paired 0.35 mm 1-sided SVGs\n"
-        f"  Scan-Engrave : {OUT_SCAN_NAMED.name} ({OUT_SCAN_NAMED.stat().st_size:,} bytes, {len(iso_fill_paths)} filled paths, moat area={iso_board.area:.1f} mm^2, firing len @200 lpc~{est_scan_len_200lpc:.0f} mm + full-bbox air scans)\n"
-        f"  Vector-Score : {OUT_VEC_NAMED.name} ({OUT_VEC_NAMED.stat().st_size:,} bytes, {len(rings_svg)} nearest-neighbor rings, total len={total_vec_len:.1f} mm, @100mm/s x4={total_vec_len/100*4/60:.1f} min | x5={total_vec_len/100*5/60:.1f} min)\n"
+        f"  Scan-Engrave : {OUT_SCAN.name} ({OUT_SCAN.stat().st_size:,} bytes, {len(iso_fill_paths)} filled paths, moat area={iso_board.area:.1f} mm^2, firing len @200 lpc~{est_scan_len_200lpc:.0f} mm + full-bbox air scans)\n"
+        f"  Vector-Score : {OUT_VEC.name} ({OUT_VEC.stat().st_size:,} bytes, {len(rings_svg)} nearest-neighbor rings, total len={total_vec_len:.1f} mm, @100mm/s x4={total_vec_len/100*4/60:.1f} min | x5={total_vec_len/100*5/60:.1f} min)\n"
         f"  Verified ({VERIFY_KERF:.3f} mm kerf): undercut={undercut:.5f} mm^2, 0 shorts across all {len(orig_islands)} copper islands"
     )
 
