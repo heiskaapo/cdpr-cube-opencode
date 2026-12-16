@@ -2727,7 +2727,7 @@
 		)
 		(uuid "0f1e5d3e-86b8-5229-aecd-595a01ae260c")
 	)
-	(label "TMC_UART"
+	(label "A2_P4"
 		(at 193.04 88.9 180)
 		(effects
 			(font
@@ -2817,7 +2817,7 @@
 		)
 		(uuid "20e6d1c0-3122-5d90-b33f-4c866d264322")
 	)
-	(label "A1_P5"
+	(label "TMC_UART"
 		(at 243.84 64.77 180)
 		(effects
 			(font
@@ -2947,7 +2947,7 @@
 		)
 		(uuid "5e918419-ccbd-59b8-9595-79eae4e3ff28")
 	)
-	(label "TMC_UART"
+	(label "A2_P4"
 		(at 144.78 62.23 180)
 		(effects
 			(font
@@ -2987,7 +2987,7 @@
 		)
 		(uuid "6b1fa4b1-be10-54c0-955e-84703ad8e057")
 	)
-	(label "TMC_UART"
+	(label "A1_P4"
 		(at 243.84 62.23 180)
 		(effects
 			(font
@@ -3057,7 +3057,7 @@
 		)
 		(uuid "97c3d441-4f21-5b29-a1f8-1cb1d3d2447c")
 	)
-	(label "A1_P5"
+	(label "TMC_UART"
 		(at 292.1 91.44 180)
 		(effects
 			(font
@@ -3127,7 +3127,7 @@
 		)
 		(uuid "aa73a6b0-749d-5f6f-957f-8f2386465ac5")
 	)
-	(label "A2_P5"
+	(label "TMC_UART"
 		(at 144.78 64.77 180)
 		(effects
 			(font
@@ -3147,7 +3147,7 @@
 		)
 		(uuid "af21483c-a2e0-5b1a-8606-1559d95a3092")
 	)
-	(label "TMC_UART"
+	(label "A1_P4"
 		(at 292.1 88.9 180)
 		(effects
 			(font
@@ -3247,7 +3247,7 @@
 		)
 		(uuid "c40e9092-607f-53f4-8688-b77254a43f59")
 	)
-	(label "A2_P5"
+	(label "TMC_UART"
 		(at 193.04 91.44 180)
 		(effects
 			(font
