@@ -53,8 +53,8 @@ const WIRE_GUIDE = {
 };
 
 const MOTOR = {
-  railX: 192.0,                                  // upper X-rail winch center (front tab 247 < 250 post!)
-  lowerRailY: 148.0,                             // lower Y-rail winch center (spool at Y=192.4 clears box!)
+  railX: 192.0,                                  // legacy horizontal X reference
+  lowerRailY: 148.0,                             // legacy horizontal Y reference
   bodyW: 42.3,
   bodyLen: 40.0,
   chamfer: 4.5,
@@ -62,22 +62,22 @@ const MOTOR = {
   bossH: 2.0,
   shaftD: 5.0,
   shaftLen: 22.0,
-  // Horizontal-rail parallel M8 T-nut holder (cad/stepper_holder_parallel.py, full top+bottom box)
-  flangeT: 8.0,                                  // rear M8 mounting tab thickness
-  boltRearX: -43.5,                              // symmetric rear M8 bolt X offset (pitch = 87.0 mm)
-  boltFrontX: 43.5,                              // front M8 bolt X offset (right beside spool drum!)
-  boltZ: 15.0,                                   // dead center of bottom 3030 horizontal T-slot
-  frontFaceInX: 24.0,                            // motor front faceplate inside cradle
-  spoolRearX: 31.8,                              // outer faceplate (31.0) + 0.8 mm clearance
-  motorCtrY: 35.4,                               // 35.4 mm outward from rail face (half vertical leverage!)
-  motorCtrZ: 26.4,                               // 5.0 mm floor + 21.4 mm half-cage
+  // Vertical-post M8 slide-in T-nut cradle (mounts to open vertical 3030 corner posts — zero drop-in twist-nuts needed!)
+  flangeT: 8.0,                                  // vertical spine plate thickness
+  boltOffsetZ: 40.0,                             // 2x vertical M8 bolts (80 mm pitch along open vertical post T-slot)
+  upperWinchZ: 95.0,                             // low CG on vertical post (~368 mm straight vertical run to top clip)
+  lowerWinchZ: 75.0,                             // lower 8W winch Z on ±X face of vertical corner posts
+  frontFaceInX: 26.0,                            // motor faceplate (+26 mm inward -> rear at -14 mm, flush inside post corner!)
+  spoolRearX: 30.0,                              // outer faceplate + clearance
+  motorCtrY: 30.0,                               // compact 30 mm outward cantilever from vertical post face
+  motorCtrZ: 0.0,                                // centered on vertical cradle origin
   spoolDrumR: 10.0,                              // Ø20 mm drum root
   spoolFlangeR: 16.0,                            // Ø32 mm flanges
   spoolDrumW: 8.0,
   spoolFlangeT: 2.4,
   spoolFlareH: 6.0 * Math.tan((46 * Math.PI) / 180), // 6.213 mm
 };
-const SPOOL_DRUM_CTR_X = MOTOR.spoolRearX + MOTOR.spoolFlangeT + MOTOR.spoolFlareH + MOTOR.spoolDrumW / 2.0; // 44.41 mm
+const SPOOL_DRUM_CTR_X = MOTOR.spoolRearX + MOTOR.spoolFlangeT + MOTOR.spoolFlareH + MOTOR.spoolDrumW / 2.0; // 42.61 mm
 const OUTER_FACE_X = HALF_W + FRAME.rail;        // 280.0 mm (outer X face of bottom horizontal Y-rails)
 const OUTER_FACE_Y = HALF_D + FRAME.rail;        // 280.0 mm (outer Y face of bottom horizontal X-rails)
 
@@ -434,38 +434,362 @@ function cord(points, radius, material, segments = 16) {
   return wire;
 }
 
-// Mirrored with the motor cradle. The four leads converge into a jacket
-// behind the M8 tab, then enter the lower rail's outward-facing channel.
-function buildHarness(mats) {
+// ---------------------------------------------------------------------------
+// Vertical-Post NEMA 17 Motor Cradle (2x slide-in M8 T-nuts on vertical 3030 post)
+// Local origin: vertical post outer face (Y=0), post T-slot center (X=0), motor Z=0.
+// +Y = outward away from cube, +Z = up along vertical post, dirSign = inward X.
+// ---------------------------------------------------------------------------
+function buildVerticalPostCradle(mats, dirSign) {
   const g = new THREE.Group();
-  const plugX = MOTOR.frontFaceInX - MOTOR.bodyLen + 5.5; // -10.5 mm for 40 mm Anycubic body
-  const plug = new THREE.Mesh(new THREE.BoxGeometry(6.9, 3.3, 13.2), mats.jstWhite);
-  plug.position.set(plugX, 63.8, MOTOR.motorCtrZ);
-  g.add(plug);
-  // Blue, green, red, black ribbon colors matching the Anycubic 42HD4027-01 lead
-  const insulation = [0x1c55b5, 0x20854e, 0xc2272d, 0x1a1d24];
-  for (const [i, offset] of [-5, -1, 1, 5].entries()) {
-    const jacket = new THREE.MeshStandardMaterial({ color: insulation[i], roughness: .53 });
-    const pin = new THREE.Mesh(new THREE.BoxGeometry(2.3, .22, 1.9), mats.motorStator);
-    pin.position.set(plugX, 65.45, MOTOR.motorCtrZ + offset);
-    g.add(pin);
-    g.add(cord([
-      [plugX, 65, MOTOR.motorCtrZ + offset], [plugX - 0.1, 71, MOTOR.motorCtrZ + offset],
-      [plugX - 4.5, 74 + i * .85, 24 + offset * .66], [-30, 74 + i * .82, 18 + offset * .31],
-      [-34, 73.3 + (i % 2 ? .75 : -.75), 16 + (i < 2 ? -.8 : .8)], [-37, 72, 14.5],
-    ], .76, jacket));
+  const s = dirSign;
+  const mat = mats.petgDark;
+
+  const addBox = (w, d, h, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, d, h), mat);
+    m.position.set(x, y, z);
+    m.castShadow = m.receiveShadow = true;
+    g.add(m);
+  };
+
+  // Vertical 3030 mounting spine (28 x 8 x 108 mm) + Slot-8 alignment tongue
+  addBox(28.0, MOTOR.flangeT, 108.0, 0, MOTOR.flangeT / 2, 0);
+  addBox(7.6, 3.6, 94.0, 0, -1.8, 0);
+
+  // Rigid top & bottom motor cradle shelves (clamping NEMA 17 from rear -14 to faceplate +26)
+  const shelfLen = 44.0; // X_loc from -s*14 to +s*30
+  const shelfCtrX = s * 8.0;
+  const shelfD = 45.0;
+  const shelfCtrY = MOTOR.flangeT + shelfD / 2 - 0.5;
+  addBox(shelfLen, shelfD, 5.0, shelfCtrX, shelfCtrY, -23.7);
+  addBox(shelfLen, shelfD, 5.0, shelfCtrX, shelfCtrY, +23.7);
+
+  // Back backing wall directly behind NEMA 17 body (Y = 8..10 mm)
+  addBox(shelfLen, 5.0, 44.0, shelfCtrX, MOTOR.flangeT + 1.0, 0);
+
+  // Front motor faceplate at X_loc = s * 28.0 (thickness 4.5 mm) with Ø24 mm pilot bore
+  const fpShape = createRoundedRectShape(46.0, 52.0, 3.5);
+  const bore = new THREE.Path();
+  bore.absarc(0, 0, 12.2, 0, Math.PI * 2, true);
+  fpShape.holes.push(bore);
+  const fpGeom = new THREE.ExtrudeGeometry(fpShape, { depth: 4.5, bevelEnabled: false, curveSegments: 24 });
+  fpGeom.translate(0, 0, -2.25);
+  fpGeom.rotateY(Math.PI / 2);
+  const fpMesh = new THREE.Mesh(fpGeom, mat);
+  fpMesh.position.set(s * 28.2, MOTOR.motorCtrY, 0);
+  fpMesh.castShadow = fpMesh.receiveShadow = true;
+  g.add(fpMesh);
+
+  // Top & bottom triangular stiffening gussets joining vertical spine to shelves
+  const gusShape = new THREE.Shape();
+  gusShape.moveTo(0, 0);
+  gusShape.lineTo(34, 0);
+  gusShape.lineTo(0, 26);
+  gusShape.closePath();
+  const gusGeom = new THREE.ExtrudeGeometry(gusShape, { depth: 5.5, bevelEnabled: false });
+  gusGeom.translate(0, 0, -2.75);
+  gusGeom.rotateY(-Math.PI / 2);
+  for (const sz of [-1, 1]) {
+    const gus = new THREE.Mesh(gusGeom, mat);
+    gus.position.set(s * 10.5, MOTOR.flangeT, sz * 26.0);
+    gus.scale.y = sz;
+    gus.castShadow = gus.receiveShadow = true;
+    g.add(gus);
   }
-  g.add(cord([
-    [-34, 73.3, 16], [-45, 67, 11], [-58, 49, 8.8],
-    [-62, 29, 10], [-68, 10, 13.8], [-76, .3, 15], [-90, -5, 15],
-  ], 2.15, mats.rubberFoot, 30));
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.6, 7.4, 24), mats.motorStator);
-  sleeve.position.set(-37, 71.8, 14.5);
-  sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-3, -1.6, -1.5).normalize());
-  g.add(sleeve);
-  const clip = new THREE.Mesh(new THREE.BoxGeometry(12, 4.5, 10.4), mats.motorStator);
-  clip.position.set(-82, 1, 15);
-  g.add(clip);
+
+  return g;
+}
+
+// ---------------------------------------------------------------------------
+// Photo-Faithful Soldered 2-Channel Driver PCB (78 x 69 mm FR-2, IMG_20261216_192057.jpg)
+// Local origin: center of board at vertical post outer face (Z_pcb = 0).
+// +X_pcb = right across 78 mm width, +Y_pcb = up across 69 mm height, +Z_pcb = outward!
+// ---------------------------------------------------------------------------
+function buildDriverPCB(mats, boardTitle, leftMotorId, rightMotorId, postSide = -1) {
+  const g = new THREE.Group();
+  const W = 78.0, H = 69.0, T = 1.6;
+  const STANDOFF = 7.0; // holds soldered bottom copper cleanly off the aluminum 3030 rail
+
+  // 1. Vertical-post dark PETG mounting plate + 4x M3 standoffs + 2x vertical slide-in M8 bolts
+  // Post T-slot center sits at local X = postSide * 24 mm (flush with corner edge at postSide * 39)
+  const postX = postSide * 24.0;
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(28.0, 106.0, 6.0), mats.petgDark);
+  spine.position.set(postX, 0, 3.0);
+  spine.castShadow = spine.receiveShadow = true;
+  g.add(spine);
+
+  const tongue = new THREE.Mesh(new THREE.BoxGeometry(7.6, 94.0, 3.4), mats.petgDark);
+  tongue.position.set(postX, 0, -1.7);
+  g.add(tongue);
+
+  // Cross-brace arms to support the far two PCB corners cleanly
+  const backFrame = new THREE.Mesh(new THREE.BoxGeometry(74.0, 64.0, 3.2), mats.petgDark);
+  backFrame.position.set(0, 0, 2.6);
+  backFrame.castShadow = backFrame.receiveShadow = true;
+  g.add(backFrame);
+
+  // 2x vertical slide-in M8 SHCS + T-nuts along the open vertical post T-slot (clear above & below 69 mm PCB!)
+  const m8Proto = buildM8Fastener(mats);
+  for (const by of [-44.5, 44.5]) {
+    const m8 = m8Proto.clone();
+    m8.rotation.x = Math.PI / 2; // fastener +Y -> PCB +Z outward
+    m8.position.set(postX, by, 0);
+    g.add(m8);
+  }
+
+  // 4x corner M3 standoffs + M3 mounting screws
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      const cx = sx * (W / 2 - 4.5), cy = sy * (H / 2 - 4.5);
+      const so = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, STANDOFF, 16), mats.petgDark);
+      so.rotation.x = Math.PI / 2;
+      so.position.set(cx, cy, STANDOFF / 2);
+      g.add(so);
+      const scr = socketHead(mats, 2.7, 2.2);
+      scr.rotation.x = Math.PI / 2;
+      scr.position.set(cx, cy, STANDOFF + T);
+      g.add(scr);
+    }
+  }
+
+  // 2. Tan phenolic FR-2 PCB substrate (78 x 69 x 1.6 mm with chamfered corners)
+  const pcbShape = createChamferedRectShape(W, H, 3.0);
+  const pcbGeom = new THREE.ExtrudeGeometry(pcbShape, { depth: T, bevelEnabled: false });
+  const pcbMesh = new THREE.Mesh(pcbGeom, mats.fr2Board);
+  pcbMesh.position.z = STANDOFF;
+  pcbMesh.castShadow = pcbMesh.receiveShadow = true;
+  g.add(pcbMesh);
+
+  const zTop = STANDOFF + T;
+
+  // Crisp silkscreen & wire-color legend printed onto the board face
+  const silkTex = canvasMap(780, 690, ctx => {
+    ctx.clearRect(0, 0, 780, 690);
+    // Board title pill near center-top
+    ctx.fillStyle = 'rgba(18,22,28,0.88)';
+    ctx.fillRect(245, 175, 290, 34);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 21px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(boardTitle, 390, 200);
+
+    // Header labels right under J2 (left) and J1 (right)
+    ctx.fillStyle = 'rgba(18,22,28,0.9)';
+    ctx.fillRect(88, 92, 172, 30);
+    ctx.fillRect(520, 92, 172, 30);
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = 'bold 18px monospace';
+    ctx.fillText(`${leftMotorId} · 1B 1A 2A 2B`, 174, 114);
+    ctx.fillText(`${rightMotorId} · 1B 1A 2A 2B`, 606, 114);
+
+    // Subtle 4-wire color code key at bottom-left
+    ctx.fillStyle = 'rgba(18,22,28,0.84)';
+    ctx.fillRect(36, 560, 215, 86);
+    const key = [
+      ['1B', '#3b82f6', 'Blue'],
+      ['1A', '#22c55e', 'Green'],
+      ['2A', '#ef4444', 'Red'],
+      ['2B', '#94a3b8', 'Black'],
+    ];
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 16px monospace';
+    key.forEach(([pin, col, name], idx) => {
+      const y = 582 + idx * 19;
+      ctx.fillStyle = col;
+      ctx.fillRect(48, y - 12, 18, 12);
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillText(`${pin} = ${name}`, 76, y - 1);
+    });
+  });
+  const silkPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(W, H),
+    new THREE.MeshBasicMaterial({ map: silkTex, transparent: true, depthWrite: false })
+  );
+  silkPlane.position.set(0, 0, zTop + 0.08);
+  g.add(silkPlane);
+
+  // 3. Green 2-pin 5.0 mm screw terminal J3 (+12V / GND) at top center
+  const term = new THREE.Mesh(new THREE.BoxGeometry(10.2, 7.8, 10.2), mats.termGreen);
+  term.position.set(0, 27.2, zTop + 5.1);
+  term.castShadow = term.receiveShadow = true;
+  g.add(term);
+  for (const tx of [-2.5, 2.5]) {
+    const scr = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 0.5, 16), mats.stainless);
+    scr.rotation.x = Math.PI / 2;
+    scr.position.set(tx, 27.2, zTop + 10.25);
+    g.add(scr);
+  }
+
+  // 4. Two BLUE 4-pin 2.54 mm male motor headers (J2 left, J1 right) — exact match to photo!
+  const headerLeftPins = [];
+  const headerRightPins = [];
+  for (const [hx, pinArr] of [[-21.5, headerLeftPins], [21.5, headerRightPins]]) {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(10.6, 2.8, 2.8), mats.headerBlue);
+    base.position.set(hx, 27.5, zTop + 1.4);
+    base.castShadow = true;
+    g.add(base);
+    for (let i = 0; i < 4; i++) {
+      const px = hx - 3.81 + i * 2.54;
+      const pin = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.64, 9.2), mats.goldPin);
+      pin.position.set(px, 27.5, zTop + 4.6);
+      g.add(pin);
+      pinArr.push(new THREE.Vector3(px, 27.5, zTop + 8.2));
+    }
+  }
+
+  // 5. Two TMC2209 StepStick modules with tall anodized BLUE finned aluminum heatsinks!
+  for (const mx of [-21.5, 21.5]) {
+    const my = 7.5;
+    // Black female sockets (2x 8-pin)
+    for (const sy of [-6.35, 6.35]) {
+      const sock = new THREE.Mesh(new THREE.BoxGeometry(20.4, 2.6, 8.2), mats.petgDark);
+      sock.position.set(mx, my + sy, zTop + 4.1);
+      sock.castShadow = true;
+      g.add(sock);
+      // Yellow pin-header strip visible right under StepStick PCB in photo
+      const yel = new THREE.Mesh(new THREE.BoxGeometry(20.2, 2.4, 1.6), mats.pinYellow);
+      yel.position.set(mx, my + sy, zTop + 8.9);
+      g.add(yel);
+    }
+    // Black StepStick PCB
+    const sPcb = new THREE.Mesh(new THREE.BoxGeometry(20.4, 15.2, 1.6), mats.motorStator);
+    sPcb.position.set(mx, my, zTop + 10.5);
+    sPcb.castShadow = true;
+    g.add(sPcb);
+    // Silver Vref trimpot on left side
+    const pot = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.2, 1.6), mats.stainless);
+    pot.position.set(mx - 6.8, my + 2.4, zTop + 12.1);
+    g.add(pot);
+    // Tall anodized BLUE 8-fin aluminum heatsink (matching IMG_20261216_192057.jpg!)
+    const hsX = mx + 2.2, hsY = my;
+    const hsBase = new THREE.Mesh(new THREE.BoxGeometry(14.0, 14.0, 2.2), mats.heatsinkBlue);
+    hsBase.position.set(hsX, hsY, zTop + 12.4);
+    hsBase.castShadow = true;
+    g.add(hsBase);
+    for (let f = 0; f < 8; f++) {
+      const fy = hsY - 6.2 + f * (12.4 / 7);
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(14.0, 0.72, 10.8), mats.heatsinkBlue);
+      fin.position.set(hsX, fy, zTop + 18.8);
+      fin.castShadow = true;
+      g.add(fin);
+    }
+  }
+
+  // 6. Seeed XIAO RP2040 at bottom center (USB-C pointing downward for clean cable exit)
+  const xiaoY = -21.5;
+  const xPcb = new THREE.Mesh(new THREE.BoxGeometry(17.8, 21.0, 1.6), mats.motorStator);
+  xPcb.position.set(0, xiaoY, zTop + 1.4);
+  xPcb.castShadow = true;
+  g.add(xPcb);
+
+  // White "seeed studio FC CE" EMI shield
+  const xiaoTex = canvasMap(240, 220, ctx => {
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(0, 0, 240, 220);
+    ctx.fillStyle = '#1e293b';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('seeed studio', 120, 72);
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText('FC  CE', 120, 134);
+    ctx.font = '18px monospace';
+    ctx.fillText('XIAO RP2040', 120, 178);
+  });
+  const shield = new THREE.Mesh(
+    new THREE.BoxGeometry(12.2, 11.4, 1.4),
+    [mats.stainless, mats.stainless, mats.stainless, mats.stainless,
+     new THREE.MeshStandardMaterial({ map: xiaoTex, roughness: 0.45, metalness: 0.15 }), mats.stainless]
+  );
+  shield.position.set(0, xiaoY + 1.2, zTop + 2.9);
+  g.add(shield);
+
+  // Silver USB-C receptacle at bottom edge
+  const usbc = new THREE.Mesh(new THREE.BoxGeometry(9.0, 7.4, 3.2), mats.stainless);
+  usbc.position.set(0, xiaoY - 8.6, zTop + 3.8);
+  usbc.castShadow = true;
+  g.add(usbc);
+
+  // Castellation solder beads along XIAO edges
+  for (const sx of [-8.2, 8.2]) {
+    for (let i = 0; i < 7; i++) {
+      const py = xiaoY - 7.62 + i * 2.54;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 8), mats.stainless);
+      dome.position.set(sx, py, zTop + 2.2);
+      g.add(dome);
+    }
+  }
+
+  // 7. White arched wire jumpers (faithful to IMG_20261216_192057.jpg!)
+  const jumpers = [
+    [[-4.5, 11.0, zTop], [-1.0, 6.0, zTop + 8.5], [-4.5, -1.5, zTop]],       // JP1 center-left arch
+    [[34.0, 12.0, zTop], [36.5, 4.5, zTop + 7.2], [34.0, -3.5, zTop]],      // JP2 right edge arch
+    [[-24.0, -9.5, zTop], [-16.0, -10.5, zTop + 5.8], [-9.5, -11.5, zTop]], // JP3 UART arch
+    [[-22.0, -14.5, zTop], [-23.5, -20.0, zTop + 6.5], [-21.0, -25.5, zTop]], // JP6 MS1 arch
+    [[2.5, -10.0, zTop], [11.0, -11.0, zTop + 6.2], [19.5, -12.5, zTop]],   // JP5 UART arch
+    [[27.0, -17.5, zTop], [29.5, -24.0, zTop + 6.8], [27.0, -29.5, zTop]],  // JP4 STEP arch
+  ];
+  for (const pts of jumpers) {
+    g.add(cord(pts, 0.92, mats.jumperWhite, 16));
+  }
+
+  // 8. Blue metal-film axial resistor R3 right beside the XIAO (matching photo!)
+  const rBody = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 6.2, 14), mats.resistorBlue);
+  rBody.rotation.z = Math.PI / 2;
+  rBody.position.set(17.5, -17.8, zTop + 1.6);
+  rBody.castShadow = true;
+  g.add(rBody);
+  g.add(cord([[12.2, -17.8, zTop], [13.4, -17.8, zTop + 1.6], [21.6, -17.8, zTop + 1.6], [22.8, -17.8, zTop]], 0.35, mats.stainless, 10));
+
+  return {
+    group: g,
+    headerLeftPins,
+    headerRightPins,
+    powerPos: new THREE.Vector3(-2.5, 31.1, zTop + 5.2),
+    powerGnd: new THREE.Vector3(2.5, 31.1, zTop + 5.2),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Explicit 4-Wire Colored Motor Harness (1B=Blue, 1A=Green, 2A=Red, 2B=Black)
+// Connects a PCB's blue 4-pin header directly to its NEMA 17 JST-PH socket!
+// ---------------------------------------------------------------------------
+function addFourWireMotorHarness(parent, pcbPins, motorPins, midWaypoints, wireSpreadAxis, mats) {
+  const g = new THREE.Group();
+  const colors = mats.motorWires; // [Blue, Green, Red, Black]
+
+  // 4-pin black DuPont plug seated cleanly over the PCB blue 4-pin header
+  const pcbMid = pcbPins[1].clone().add(pcbPins[2]).multiplyScalar(0.5);
+  const pcbDir = pcbPins[3].clone().sub(pcbPins[0]).normalize();
+  const dupont = new THREE.Mesh(new THREE.BoxGeometry(10.8, 3.0, 9.6), mats.petgDark);
+  dupont.position.copy(pcbMid);
+  const dupBasis = new THREE.Matrix4().makeBasis(
+    pcbDir,
+    new THREE.Vector3(0, 0, 1),
+    new THREE.Vector3().crossVectors(pcbDir, new THREE.Vector3(0, 0, 1)).normalize()
+  );
+  dupont.quaternion.setFromRotationMatrix(dupBasis);
+  dupont.castShadow = true;
+  g.add(dupont);
+
+  // 4-pin white JST-PH plug seated into motor socket
+  const motMid = motorPins[1].clone().add(motorPins[2]).multiplyScalar(0.5);
+  const jstPlug = new THREE.Mesh(new THREE.BoxGeometry(5.6, 5.6, 13.0), mats.jstWhite);
+  jstPlug.position.copy(motMid);
+  jstPlug.castShadow = true;
+  g.add(jstPlug);
+
+  // Route 4 individually colored parallel wires so each coil lead is 100% traceable
+  for (let i = 0; i < 4; i++) {
+    const spread = (i - 1.5) * 1.55;
+    const pts = [pcbPins[i].clone()];
+    for (const wp of midWaypoints) {
+      pts.push(wp.clone().addScaledVector(wireSpreadAxis, spread));
+    }
+    pts.push(motorPins[i].clone());
+    const wire = cord(pts.map(v => [v.x, v.y, v.z]), 0.72, colors[i], 36);
+    g.add(wire);
+  }
+
+  parent.add(g);
   return g;
 }
 
@@ -1171,6 +1495,64 @@ async function init() {
       metalness: 0.04,
       roughness: 0.88,
     }),
+    // Photo-faithful soldered FR-2 driver PCB materials (IMG_20261216_192057.jpg)
+    fr2Board: new THREE.MeshStandardMaterial({
+      color: 0xd6b07c,
+      metalness: 0.04,
+      roughness: 0.56,
+    }),
+    heatsinkBlue: new THREE.MeshStandardMaterial({
+      color: 0x1552d6,
+      metalness: 0.86,
+      roughness: 0.24,
+    }),
+    headerBlue: new THREE.MeshStandardMaterial({
+      color: 0x2266e8,
+      metalness: 0.06,
+      roughness: 0.42,
+    }),
+    termGreen: new THREE.MeshStandardMaterial({
+      color: 0x2c9c4b,
+      metalness: 0.04,
+      roughness: 0.48,
+    }),
+    pinYellow: new THREE.MeshStandardMaterial({
+      color: 0xe6c832,
+      metalness: 0.05,
+      roughness: 0.45,
+    }),
+    goldPin: new THREE.MeshStandardMaterial({
+      color: 0xd9a844,
+      metalness: 0.92,
+      roughness: 0.22,
+    }),
+    jumperWhite: new THREE.MeshStandardMaterial({
+      color: 0xf0f2f5,
+      metalness: 0.02,
+      roughness: 0.46,
+    }),
+    resistorBlue: new THREE.MeshStandardMaterial({
+      color: 0x2674b8,
+      metalness: 0.08,
+      roughness: 0.36,
+    }),
+    powerWhite: new THREE.MeshStandardMaterial({
+      color: 0xeff2f6,
+      metalness: 0.02,
+      roughness: 0.50,
+    }),
+    powerBlue: new THREE.MeshStandardMaterial({
+      color: 0x1e2c6b,
+      metalness: 0.04,
+      roughness: 0.52,
+    }),
+    // 4-wire motor cable colors (1B=Blue, 1A=Green, 2A=Red, 2B=Black)
+    motorWires: [
+      new THREE.MeshStandardMaterial({ color: 0x1f6feb, roughness: 0.46, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({ color: 0x23a054, roughness: 0.46, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({ color: 0xd93025, roughness: 0.46, metalness: 0.04 }),
+      new THREE.MeshStandardMaterial({ color: 0x1c2026, roughness: 0.52, metalness: 0.04 }),
+    ],
     // Taut dark braided fishing wire
     cable: new THREE.MeshStandardMaterial({
       color: 0x262b33,
@@ -1386,7 +1768,7 @@ async function init() {
   ]);
 
   // -------------------------------------------------------------------------
-  // 3. Build 4x Upper + 4x Lower Parallel T-Nut Winches, Rail Clips & Cables
+  // 3. Build 4x Upper + 4x Lower Vertical-Post T-Nut Winches, PCBs & 4-Wire Cables
   // -------------------------------------------------------------------------
   const winches = [];
   const lowerWinches = [];
@@ -1395,46 +1777,45 @@ async function init() {
   const CABLE_PTS_COUNT = 5; // spoolTangent -> guideOuter -> guideMid -> guideInner -> eyelet
   const fastener = buildM8Fastener(mats);
   const drive = buildNema17Motor(mats);
-  const harness = buildHarness(mats);
   const label = motorLabel();
   const spool = buildMotorSpoolV2(mats, spoolGeom);
 
-  // Shared helper to populate one parallel M8 T-nut NEMA 17 winch inside its positioned group
-  function populateParallelWinch(parentGroup, dirSign, id) {
-    const mCradle = new THREE.Mesh(
-      dirSign > 0 ? parallelRightGeom : parallelLeftGeom,
-      mats.petgDark
-    );
-    mCradle.castShadow = true;
-    mCradle.receiveShadow = true;
-    parentGroup.add(mCradle);
+  // Shared helper to populate one vertical-post slide-in M8 T-nut NEMA 17 winch.
+  // Returns { spoolGroup, jstPinsLocal } so explicit 4-wire harnesses connect with 0 mm gap!
+  function populateVerticalWinch(parentGroup, dirSign, id) {
+    parentGroup.add(buildVerticalPostCradle(mats, dirSign));
 
-    for (const bx of [MOTOR.boltRearX, MOTOR.boltFrontX]) {
+    // 2x vertical slide-in M8 bolts + T-nuts along open vertical 3030 T-slot (no drop-in twist-nuts!)
+    for (const bz of [-MOTOR.boltOffsetZ, MOTOR.boltOffsetZ]) {
       const m8 = fastener.clone();
-      m8.position.set(dirSign * bx, 0, MOTOR.boltZ);
+      m8.position.set(0, 0, bz);
       parentGroup.add(m8);
     }
 
     const motor = drive.clone();
     motor.position.set(dirSign * MOTOR.frontFaceInX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
     const motorBasis = new THREE.Matrix4().makeBasis(
-      new THREE.Vector3(0, 0, dirSign), // motor +X
-      new THREE.Vector3(dirSign, 0, 0), // motor +Y (shaft) -> parallel to rail toward corner
+      new THREE.Vector3(0, 0, dirSign), // motor +X -> vertical Z
+      new THREE.Vector3(dirSign, 0, 0), // motor +Y (shaft) -> horizontal inward along frame side
       new THREE.Vector3(0, 1, 0)        // motor +Z (JST connector) -> outward (+Y)!
     );
     motor.quaternion.setFromRotationMatrix(motorBasis);
-    const leads = harness.clone();
-    leads.scale.x = dirSign;
+
     const channel = marking(26, 11, ctx => {
       ctx.fillStyle = '#f25d18';
       ctx.fillRect(0, 2, 2, 7);
-      ctx.fillStyle = '#ccccca';
+      ctx.fillStyle = '#f1f5f9';
       ctx.font = 'bold 8px monospace';
       ctx.fillText(id, 5, 8.6);
     });
     channel.rotation.z = Math.PI;
-    channel.position.set(11, 44, MOTOR.motorCtrZ * 2 + .08);
-    parentGroup.add(motor, leads, label.clone(), channel);
+    channel.position.set(dirSign * 8, MOTOR.motorCtrY + 6, 26.3);
+    parentGroup.add(motor, channel);
+
+    const lbl = label.clone();
+    lbl.position.set(dirSign * 6, MOTOR.motorCtrY + 21.3, 0);
+    lbl.rotation.x = Math.PI / 2;
+    parentGroup.add(lbl);
 
     const spoolMount = new THREE.Group();
     spoolMount.position.set(dirSign * MOTOR.spoolRearX, MOTOR.motorCtrY, MOTOR.motorCtrZ);
@@ -1443,11 +1824,20 @@ async function init() {
 
     const spoolGroup = spool.clone();
     spoolMount.add(spoolGroup);
-    return spoolGroup;
+
+    // Exact 4-pin JST-PH contact points in winchGroup local coords (1B, 1A, 2A, 2B along Z)
+    const plugX = dirSign * (MOTOR.frontFaceInX - MOTOR.bodyLen + 5.5);
+    const plugY = MOTOR.motorCtrY + MOTOR.bodyW / 2 + 5.2;
+    const jstPinsLocal = [-4.5, -1.5, 1.5, 4.5].map(oz => new THREE.Vector3(plugX, plugY, oz));
+
+    return { spoolGroup, jstPinsLocal };
   }
 
+  const upperJstWorldById = {};
+  const lowerJstWorldById = {};
+
   for (const c of CORNERS) {
-    // === A. UPPER 4-WIRE SYSTEM (Bottom X-rail outer winches -> Top Y-rail clips -> Upper eyelets) ===
+    // === A. UPPER 4-WIRE SYSTEM (Vertical corner post outer ±Y face -> Top Y-rail clips -> Upper eyelets) ===
     const clipMesh = new THREE.Mesh(wireGuideGeom, mats.petgOrange);
     clipMesh.position.set(c.sx * HALF_W, c.sy * WIRE_GUIDE.railY, WIRE_GUIDE.railZ);
     const clipBasis = new THREE.Matrix4().makeBasis(
@@ -1478,18 +1868,20 @@ async function init() {
       eyeZ - 0.6
     );
 
-    const dirSign = c.sx * c.sy;
+    const dirSign = -(c.sx * c.sy); // always points INWARD toward X=0!
     const winchGroup = new THREE.Group();
-    winchGroup.position.set(c.sx * MOTOR.railX, c.sy * OUTER_FACE_Y, 0);
+    winchGroup.position.set(c.sx * RAIL_CTR_X, c.sy * OUTER_FACE_Y, MOTOR.upperWinchZ);
     winchGroup.rotation.z = c.sy > 0 ? 0 : Math.PI;
     robotRoot.add(winchGroup);
 
-    const spoolGroup = populateParallelWinch(winchGroup, dirSign, c.id);
+    const { spoolGroup, jstPinsLocal } = populateVerticalWinch(winchGroup, dirSign, c.id);
+    winchGroup.updateMatrix();
+    upperJstWorldById[c.id] = jstPinsLocal.map(v => v.clone().applyMatrix4(winchGroup.matrix));
 
     const spoolTangent = new THREE.Vector3(
-      c.sx * (MOTOR.railX + SPOOL_DRUM_CTR_X),
+      c.sx * (RAIL_CTR_X - SPOOL_DRUM_CTR_X),
       c.sy * (OUTER_FACE_Y + MOTOR.motorCtrY - MOTOR.spoolDrumR),
-      MOTOR.motorCtrZ
+      MOTOR.upperWinchZ
     );
 
     const cable = new DynamicCableMesh(c, .58, mats);
@@ -1507,9 +1899,7 @@ async function init() {
       homeLength: null,
     });
 
-    // === B. LOWER 4-WIRE SYSTEM (Bottom Y-rail outer winches -> Bottom Y-rail clips -> Lower eyelets) ===
-    // Toggleable via the minimal "8W" pill / B hotkey (no passive J-hook system yet).
-    // Lower wire threads cleanly from spool (Y=±192.4) into the standing elliptical ring (Y=±208)
+    // === B. LOWER 4-WIRE SYSTEM (Vertical corner post outer ±X face -> Bottom Y-rail clips -> Lower eyelets) ===
     const lowerClipY = 208.0;
     const lowerClipMesh = new THREE.Mesh(wireGuideGeom, mats.petgOrange);
     lowerClipMesh.position.set(c.sx * RAIL_CTR_X, c.sy * lowerClipY, FRAME.botRailTopZ);
@@ -1523,7 +1913,6 @@ async function init() {
     lowerClipMesh.receiveShadow = true;
     lowerSystemGroup.add(lowerClipMesh);
 
-    // Smooth hook-through points hugging the rounded inner lip of the standing elliptical ring
     const lGuideOuter = new THREE.Vector3(
       c.sx * (RAIL_CTR_X + 0.5),
       c.sy * (lowerClipY - WIRE_GUIDE.eyeHalfThick),
@@ -1540,19 +1929,21 @@ async function init() {
       43.2
     );
 
-    const lowerDirSign = -c.sx * c.sy;
+    const lowerDirSign = c.sx * c.sy; // always points INWARD toward Y=0 on ±X face!
+    const lowerId = `M${5 + lowerWinches.length}`;
     const lowerWinchGroup = new THREE.Group();
-    lowerWinchGroup.position.set(c.sx * OUTER_FACE_X, c.sy * MOTOR.lowerRailY, 0);
+    lowerWinchGroup.position.set(c.sx * OUTER_FACE_X, c.sy * RAIL_CTR_Y, MOTOR.lowerWinchZ);
     lowerWinchGroup.rotation.z = c.sx > 0 ? -Math.PI / 2 : Math.PI / 2;
     lowerSystemGroup.add(lowerWinchGroup);
 
-    const lowerSpoolGroup = populateParallelWinch(lowerWinchGroup, lowerDirSign, `M${5 + lowerWinches.length}`);
+    const { spoolGroup: lowerSpoolGroup, jstPinsLocal: loJstLocal } = populateVerticalWinch(lowerWinchGroup, lowerDirSign, lowerId);
+    lowerWinchGroup.updateMatrix();
+    lowerJstWorldById[lowerId] = loJstLocal.map(v => v.clone().applyMatrix4(lowerWinchGroup.matrix));
 
-    // Cable leaves top drum tangent (+6.4 mm above bottom Y-rail top, +13.4 mm clear of motor box!)
     const lowerSpoolTangent = new THREE.Vector3(
-      c.sx * (OUTER_FACE_X + MOTOR.motorCtrY),
-      c.sy * (MOTOR.lowerRailY + SPOOL_DRUM_CTR_X),
-      MOTOR.motorCtrZ + MOTOR.spoolDrumR
+      c.sx * (OUTER_FACE_X + MOTOR.motorCtrY - MOTOR.spoolDrumR),
+      c.sy * (RAIL_CTR_Y - SPOOL_DRUM_CTR_X),
+      MOTOR.lowerWinchZ - MOTOR.spoolDrumR
     );
 
     const lowerCable = new DynamicCableMesh(c, .56, mats);
@@ -1570,6 +1961,96 @@ async function init() {
       homeLength: null,
     });
   }
+
+  // -------------------------------------------------------------------------
+  // 3B. Mounted 2-Channel Driver PCBs (IMG_20261216_192057.jpg) & 4-Wire Harnesses
+  //     Bolted onto the open vertical 3030 corner posts above the motor zone!
+  // -------------------------------------------------------------------------
+  function mountDriverBoardAndWiring(parent, sx, syAnchor, boardZ, title, nearId, farId, nearPins, farPins) {
+    const isRight = sx > 0;
+    const isFront = syAnchor < 0;
+    // On +X face, +X_pcb points along +Y (so front post is at -24); on -X face, +X_pcb points along -Y (front post is at +24)
+    const postSide = (isRight ? 1 : -1) * (isFront ? -1 : 1);
+    const leftId = postSide < 0 ? nearId : farId;
+    const rightId = postSide < 0 ? farId : nearId;
+    const pcb = buildDriverPCB(mats, title, leftId, rightId, postSide);
+
+    const basis = isRight
+      ? new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0))
+      : new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0));
+    pcb.group.quaternion.setFromRotationMatrix(basis);
+    pcb.group.position.set(sx * OUTER_FACE_X, syAnchor * (RAIL_CTR_Y - 24.0), boardZ);
+    parent.add(pcb.group);
+    pcb.group.updateMatrix();
+
+    const toWorld = (v) => v.clone().applyMatrix4(pcb.group.matrix);
+    const leftW = pcb.headerLeftPins.map(toWorld);
+    const rightW = pcb.headerRightPins.map(toWorld);
+    const nearHeader = postSide < 0 ? leftW : rightW;
+    const farHeader = postSide < 0 ? rightW : leftW;
+
+    // 12V power leads (white +12V & dark-blue GND matching IMG_20261216_192057.jpg) tucked behind the corner post
+    const pPos = toWorld(pcb.powerPos);
+    const pGnd = toWorld(pcb.powerGnd);
+    const pxPost = sx * (OUTER_FACE_X + 3.0);
+    const pyEdge = syAnchor * (OUTER_FACE_Y + 4.0);
+    parent.add(cord([
+      [pPos.x, pPos.y, pPos.z],
+      [pPos.x + sx * 3, pPos.y, pPos.z + 16],
+      [pxPost, pyEdge, boardZ + 48],
+      [pxPost - sx * 2, pyEdge + syAnchor * 2, boardZ],
+      [pxPost - sx * 2, pyEdge + syAnchor * 2, 160],
+      [pxPost - sx * 2, pyEdge + syAnchor * 2, 14],
+    ], 1.05, mats.powerWhite, 26));
+    parent.add(cord([
+      [pGnd.x, pGnd.y, pGnd.z],
+      [pGnd.x + sx * 3, pGnd.y, pGnd.z + 16],
+      [pxPost + sx * 2.4, pyEdge + syAnchor * 1.5, boardZ + 46],
+      [pxPost + sx * 0.6, pyEdge + syAnchor * 3.5, boardZ],
+      [pxPost + sx * 0.6, pyEdge + syAnchor * 3.5, 160],
+      [pxPost + sx * 0.6, pyEdge + syAnchor * 3.5, 14],
+    ], 1.05, mats.powerBlue, 26));
+
+    // Near 4-wire motor harness (drops neatly down the outer vertical post corner into near motor JST!)
+    const nearMid = [
+      new THREE.Vector3(nearHeader[1].x + sx * 6, nearHeader[1].y, nearHeader[1].z + 14),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 12), syAnchor * (OUTER_FACE_Y + 10), boardZ + 12),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 10), syAnchor * (OUTER_FACE_Y + 14), 178),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 8), syAnchor * (OUTER_FACE_Y + 44), 124),
+    ];
+    addFourWireMotorHarness(parent, nearHeader, nearPins, nearMid, new THREE.Vector3(sx * 0.4, 0, 0.9), mats);
+
+    // Far 4-wire motor harness (drops cleanly down to bottom ±X 3030 rail T-slot, runs along the bottom rail, then up into far motor JST!)
+    const yFarSign = -syAnchor;
+    const farMid = [
+      new THREE.Vector3(farHeader[1].x + sx * 6, farHeader[1].y, farHeader[1].z + 14),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 10), syAnchor * 195, boardZ - 4),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 6), syAnchor * 192, 130),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 5), syAnchor * 185, 28),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 4), syAnchor * 60, 18),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 4), yFarSign * 100, 18),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 5), yFarSign * 235, 24),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 8), yFarSign * (OUTER_FACE_Y + 14), 66),
+      new THREE.Vector3(sx * (OUTER_FACE_X + 6), yFarSign * (OUTER_FACE_Y + 46), 92),
+    ];
+    addFourWireMotorHarness(parent, farHeader, farPins, farMid, new THREE.Vector3(0, 0, 1), mats);
+
+    // Small 3030 cable-routing clips holding the 4-wire harness neatly against the bottom rail & corner posts
+    for (const [cy, cz] of [[syAnchor * 110, 18], [yFarSign * 110, 18], [syAnchor * 265, 178]]) {
+      const clip = new THREE.Mesh(new THREE.BoxGeometry(5.5, 12.0, 10.5), mats.petgDark);
+      clip.position.set(sx * (OUTER_FACE_X + 2.5), cy, cz);
+      clip.castShadow = true;
+      parent.add(clip);
+    }
+  }
+
+  // Primary 4-wire robot build: 2 soldered 2-channel PCBs mounted on the front ±X vertical posts
+  mountDriverBoardAndWiring(robotRoot,  1, -1, 248.0, 'PCB-R · M1 + M2', 'M1', 'M2', upperJstWorldById.M1, upperJstWorldById.M2);
+  mountDriverBoardAndWiring(robotRoot, -1, -1, 248.0, 'PCB-L · M3 + M4', 'M3', 'M4', upperJstWorldById.M3, upperJstWorldById.M4);
+
+  // Additional 2 PCBs on the rear ±X vertical posts when 8-wire mode is toggled ON
+  mountDriverBoardAndWiring(lowerSystemGroup,  1,  1, 248.0, 'PCB-R2 · M6 + M5', 'M6', 'M5', lowerJstWorldById.M6, lowerJstWorldById.M5);
+  mountDriverBoardAndWiring(lowerSystemGroup, -1,  1, 248.0, 'PCB-L2 · M8 + M7', 'M8', 'M7', lowerJstWorldById.M8, lowerJstWorldById.M7);
 
   // -------------------------------------------------------------------------
   // 4. End-Effector: Real CAD Phone Mount Cradle + Orange Gate + OnePlus 8
@@ -2199,6 +2680,23 @@ async function init() {
       studio.render(eeGroup, lowerEnabled, robotDirty);
       viewDirty = robotDirty = false;
     }
+  }
+
+  // Default to 4-wire mode (4 vertical-post motors + 2 soldered PCBs + 4-wire harnesses); toggle 8W with B or ?mode=8w
+  const urlParams = new URLSearchParams(window.location.search);
+  setLowerEnabled(urlParams.get('mode') === '8w');
+  if (urlParams.get('cam') === 'pcb') {
+    // Close-up on right-side mounted driver PCB + vertical-post M1 cradle + 4-wire harness
+    controls.target.set(0.285, 0.195, 0.240);
+    camera.position.set(0.560, 0.250, 0.365);
+    controls.update();
+    viewDirty = true;
+  } else if (urlParams.get('cam') === 'side') {
+    // Full right-side view showcasing PCB-R + both M1 & M2 4-wire harnesses along the frame
+    controls.target.set(0.260, 0.185, 0.010);
+    camera.position.set(0.920, 0.300, 0.210);
+    controls.update();
+    viewDirty = true;
   }
 
   requestAnimationFrame(animate);
