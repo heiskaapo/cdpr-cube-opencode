@@ -227,6 +227,36 @@ def build_vertical_motor_cradle(
         ).moved(bd.Pos(0.0, -2.0, zb) * bd.Rot(-90, 0, 0))
         cradle = cradle - m8_hole
 
+    # 9. Crisp recessed size markings ("40" / "48") so short & long cradles are unmistakable!
+    #    - Inside flat back floor (Y = 8.0 mm, prints straight UP -> razor-sharp when empty)
+    #    - Symmetrically on BOTH outer top & bottom walls (Z = ±26.4 mm, clear of gussets -> visible even with motor installed!)
+    size_tag = f"{int(round(motor_len))}"
+    pocket_ctr_x = (CRADLE_X_REAR + x_face_in) / 2.0
+
+    # 9a. Inner back floor marking: outward normal +Y so text is 100% right-reading (not mirrored!)
+    floor_plane = bd.Plane(origin=(0.0, CRADLE_Y_MOTOR_IN, 0.0), x_dir=(1, 0, 0), z_dir=(0, 1, 0))
+    with bd.BuildSketch(floor_plane) as floor_txt_sk:
+        with bd.Locations((pocket_ctr_x, 0.0)):
+            bd.Text(size_tag, font_size=15.0, font_style=bd.FontStyle.BOLD)
+    floor_cut = bd.extrude(floor_txt_sk.sketch, amount=-0.9)
+    cradle = cradle - floor_cut
+
+    # 9b. Outer top & bottom wall markings: placed cleanly in the open zone IN FRONT of the gusset (X > 15 mm!)
+    #     Outward normal on BOTH walls so digits are never mirrored, whichever way the cradle is flipped!
+    wall_txt_x = (gus_x_min + gus_thick + x_face_out) / 2.0  # centered in open front half (clear of gusset!)
+    wall_txt_y = CRADLE_Y_MOTOR_CTR + 3.0
+    for z_sign in (-1.0, 1.0):
+        wall_plane = bd.Plane(
+            origin=(0.0, 0.0, z_sign * CRADLE_Z_HALF_OUT),
+            x_dir=(1, 0, 0) if z_sign > 0 else (-1, 0, 0),
+            z_dir=(0, 0, z_sign),
+        )
+        with bd.BuildSketch(wall_plane) as wall_txt_sk:
+            with bd.Locations((z_sign * wall_txt_x, wall_txt_y)):
+                bd.Text(size_tag, font_size=11.5, font_style=bd.FontStyle.BOLD)
+        wall_cut = bd.extrude(wall_txt_sk.sketch, amount=-0.9)
+        cradle = cradle - wall_cut
+
     cradle = cradle.clean()
 
     # Exact geometric assertions before orienting for print
