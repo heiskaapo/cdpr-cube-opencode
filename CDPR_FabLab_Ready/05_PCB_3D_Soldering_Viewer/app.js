@@ -383,8 +383,8 @@
       drawBadge(ctx, mx(39.0), my(2.3), 'J3 12V (+ L / − R)', 'rgba(20,83,45,0.88)', '#bbf7d0', 20, '#4ade80');
       drawBadge(ctx, mx(17.5), my(2.3), 'J2 M2 MOTOR', 'rgba(15,23,42,0.85)', '#f8fafc', 20, '#94a3b8');
       drawBadge(ctx, mx(60.5), my(2.3), 'J1 M1 MOTOR', 'rgba(15,23,42,0.85)', '#f8fafc', 20, '#94a3b8');
-      drawBadge(ctx, mx(18.77), my(38.6), 'J4 UART·P5·CLK', 'rgba(30,58,95,0.88)', '#bfdbfe', 17, '#60a5fa');
-      drawBadge(ctx, mx(61.77), my(38.6), 'J5 UART·P5·CLK', 'rgba(30,58,95,0.88)', '#bfdbfe', 17, '#60a5fa');
+      drawBadge(ctx, mx(18.77), my(38.6), 'J4 P4·UART·CLK', 'rgba(30,58,95,0.88)', '#bfdbfe', 17, '#60a5fa');
+      drawBadge(ctx, mx(61.77), my(38.6), 'J5 P4·UART·CLK', 'rgba(30,58,95,0.88)', '#bfdbfe', 17, '#60a5fa');
       drawBadge(ctx, mx(52.5), my(61.8), 'J6 I2C', 'rgba(76,29,149,0.88)', '#e9d5ff', 18, '#c084fc');
     }
 
@@ -401,7 +401,7 @@
         rot = -Math.PI / 2;
         if (p.pinLabel === 'VM') { bg = 'rgba(185,28,28,0.92)'; }
         else if (p.pinLabel === 'EN') { bg = 'rgba(217,119,6,0.92)'; }
-        else if (p.pinLabel === 'PDN') { bg = 'rgba(37,99,235,0.92)'; }
+        else if (p.pinLabel === 'PDN' || p.pinLabel === 'P5/UART' || p.pinLabel === 'UART/P5') { bg = 'rgba(37,99,235,0.92)'; }
         else if (p.pinLabel === 'VIO') { bg = 'rgba(220,38,38,0.88)'; }
         else if (p.pinLabel === 'GND') { bg = 'rgba(30,41,59,0.88)'; fg = '#cbd5e1'; }
       } else if (p.ref === 'U1') {
@@ -668,7 +668,7 @@
     if (lbl === 'VM') return ['rgba(185,28,28,0.94)', '#fff', '#fca5a5'];
     if (lbl === 'VIO' || lbl === '3V3') return ['rgba(220,38,38,0.92)', '#fff', '#fca5a5'];
     if (lbl === 'EN') return ['rgba(217,119,6,0.94)', '#fff', '#fde68a'];
-    if (lbl === 'PDN' || lbl === 'D6' || lbl === 'D10') return ['rgba(37,99,235,0.94)', '#fff', '#93c5fd'];
+    if (lbl === 'PDN' || lbl === 'P5/UART' || lbl === 'UART/P5' || lbl === 'D6' || lbl === 'D10') return ['rgba(37,99,235,0.94)', '#fff', '#93c5fd'];
     if (lbl === 'GND') return ['rgba(30,41,59,0.94)', '#cbd5e1', '#64748b'];
     if (lbl === '5V') return ['rgba(146,64,14,0.92)', '#fde68a', '#fbbf24'];
     return ['rgba(15,23,42,0.92)', '#f8fafc', 'rgba(255,255,255,0.3)'];
