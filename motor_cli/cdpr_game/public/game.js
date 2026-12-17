@@ -324,7 +324,10 @@ btnConnect.addEventListener('click', () => {
   if (appState?.rig?.connected) post('/api/rig/hold', { on: true });
   else post('/api/rig/connect');
 });
-btnTension.addEventListener('click', () => post('/api/tension/auto'));
+btnTension.addEventListener('click', () => {
+  drawer.classList.remove('hidden');
+  post('/api/tension/auto');
+});
 btnAutoTension2.addEventListener('click', () => post('/api/tension/auto'));
 btnZeroOrigin.addEventListener('click', () => post('/api/zero'));
 btnLockAll.addEventListener('click', () => post('/api/rig/hold', { on: true }));
@@ -343,21 +346,32 @@ function renderMotorDrawer(st) {
     card.innerHTML = `
       <div class="m-top">
         <span class="m-title" data-swap="${m.id}" title="Click two motors to swap corners">M${m.id}</span>
-        <span class="m-corner">${m.corner.replace('_', ' ')}</span>
+        <span class="m-corner">${m.corner.replace('_', ' ')} (${m.reelDir > 0 ? '+IN' : '-IN'})</span>
         <span class="m-badge ${m.online ? 'uart' : ''}">${sgText}</span>
       </div>
       <div class="m-btns">
-        <button class="sm-btn" data-in="${m.id}">+IN</button>
-        <button class="sm-btn" data-out="${m.id}">-OUT</button>
+        <button class="sm-btn" data-reel-in="${m.id}" title="Hold to reel IN (others stay held)">Hold +IN</button>
+        <button class="sm-btn" data-reel-out="${m.id}" title="Hold to let OUT (others stay held)">Hold -OUT</button>
         ${m.online ? `<button class="sm-btn" data-ten="${m.id}">Auto</button>` : `<button class="sm-btn" data-pulse="${m.id}">Pulse</button>`}
+        <button class="sm-btn" data-flip="${m.id}" title="Flip reel-in direction & save">Flip</button>
       </div>
     `;
+    const stopReel = () => post('/api/tension/reel', { motorId: m.id, dir: 0 });
+    const btnIn = card.querySelector(`[data-reel-in="${m.id}"]`);
+    const btnOut = card.querySelector(`[data-reel-out="${m.id}"]`);
+    btnIn.addEventListener('pointerdown', (e) => { e.stopPropagation(); post('/api/tension/reel', { motorId: m.id, dir: 1 }); });
+    btnOut.addEventListener('pointerdown', (e) => { e.stopPropagation(); post('/api/tension/reel', { motorId: m.id, dir: -1 }); });
+    for (const b of [btnIn, btnOut]) {
+      b.addEventListener('pointerup', (e) => { e.stopPropagation(); stopReel(); });
+      b.addEventListener('pointerleave', (e) => { if (e.buttons) stopReel(); });
+      b.addEventListener('pointercancel', stopReel);
+    }
     card.addEventListener('click', (ev) => {
       const t = ev.target;
-      if (t.dataset.in) return post('/api/tension/nudge', { motorId: m.id, dir: 1, ms: 180 });
-      if (t.dataset.out) return post('/api/tension/nudge', { motorId: m.id, dir: -1, ms: 180 });
+      if (t.dataset.reelIn || t.dataset.reelOut) return;
       if (t.dataset.ten) return post('/api/tension/one', { motorId: m.id });
       if (t.dataset.pulse) return post('/api/motor/pulse', { motorId: m.id });
+      if (t.dataset.flip) return post('/api/motor/flip', { motorId: m.id });
       if (t.dataset.swap) {
         if (swapSource === null) { swapSource = m.id; renderMotorDrawer(st); }
         else if (swapSource === m.id) { swapSource = null; renderMotorDrawer(st); }
