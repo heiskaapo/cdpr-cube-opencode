@@ -199,11 +199,14 @@
       if (!running || inflight || queue.length === 0) return;
       inflight = true;
       const batch = queue.splice(0, queue.length);
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 2500);
       try {
         const res = await fetch('/api/imu', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ samples: batch }),
+          signal: ctrl.signal,
         });
         if (res.ok) {
           const j = await res.json();
@@ -222,9 +225,16 @@
         dot.classList.remove('live');
         connText.textContent = 'Reconnecting...';
       } finally {
+        clearTimeout(t);
         inflight = false;
       }
     }
+
+    document.addEventListener('visibilitychange', async () => {
+      if (running && document.visibilityState === 'visible' && 'wakeLock' in navigator) {
+        try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+      }
+    });
 
     async function start() {
       if (running) return;

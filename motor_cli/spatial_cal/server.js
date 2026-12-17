@@ -340,7 +340,7 @@ function broadcast(event, payload) {
 
 function publicState() {
   const now = Date.now();
-  const phoneOnline = phone.lastSeenMs > 0 && (now - phone.lastSeenMs) < 2500;
+  const phoneOnline = phone.lastSeenMs > 0 && (now - phone.lastSeenMs) < 4500;
   phone.connected = phoneOnline;
   const motorsSummary = {};
   for (const id of Object.keys(rig.motors).map(Number).sort((a, b) => a - b)) {
@@ -973,8 +973,10 @@ const server = http.createServer(async (req, res) => {
       phone.rateWindowStart = now;
       phone.rateWindowCount = 0;
     }
+    const wasConnected = phone.connected;
     phone.lastSeenMs = now;
     phone.connected = true;
+    if (!wasConnected) pushState();
     broadcast('imu', { latest: phone.latest, rateHz: phone.sampleRateHz });
     return sendJson(res, { ok: true, activeMotor: cal.activeMotor, phase: cal.phase });
   }
@@ -1082,7 +1084,7 @@ const server = http.createServer(async (req, res) => {
 // Heartbeat phone disconnect detection
 setInterval(() => {
   const was = phone.connected;
-  const nowOnline = phone.lastSeenMs > 0 && (Date.now() - phone.lastSeenMs) < 2500;
+  const nowOnline = phone.lastSeenMs > 0 && (Date.now() - phone.lastSeenMs) < 4500;
   if (was !== nowOnline) {
     phone.connected = nowOnline;
     pushState();
