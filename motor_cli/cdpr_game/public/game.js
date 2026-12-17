@@ -322,7 +322,7 @@ btnRingMode.addEventListener('click', () => {
 });
 
 btnConnect.addEventListener('click', () => {
-  if (appState?.rig?.connected) post('/api/rig/hold', { on: true });
+  if (appState?.rig?.connected && appState?.rig?.boardCount >= 4) post('/api/rig/hold', { on: true });
   else post('/api/rig/connect');
 });
 btnTension.addEventListener('click', () => {
@@ -389,11 +389,18 @@ function applyState(st) {
   if (Array.isArray(st.pilot?.pos)) livePosMm = st.pilot.pos.slice();
 
   if (st.rig.connected) {
-    dotRig.className = 'dot ok';
     const held = (st.motors || []).filter((m) => m.held).length;
-    txtRig.textContent = `LIVE · ${held}/${st.motors.length} HELD`;
-    btnConnect.textContent = 'Lock All 8';
-    btnConnect.classList.remove('primary');
+    if (st.rig.boardCount < 4) {
+      dotRig.className = 'dot';
+      txtRig.textContent = `⚠ ${st.rig.boardCount}/4 Boards (${held} HELD)`;
+      btnConnect.textContent = 'Reconnect All 4';
+      btnConnect.classList.add('primary');
+    } else {
+      dotRig.className = 'dot ok';
+      txtRig.textContent = `LIVE · ${held}/${st.motors.length} HELD`;
+      btnConnect.textContent = 'Lock All 8';
+      btnConnect.classList.remove('primary');
+    }
   } else if (st.rig.connecting) {
     dotRig.className = 'dot';
     txtRig.textContent = 'Connecting...';

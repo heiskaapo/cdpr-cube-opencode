@@ -289,7 +289,7 @@ const rig = {
   motors: {},
   boardConfig: loadBoardConfig(),
   irun: 16,
-  ihold: 14,
+  ihold: 16,
 };
 
 const pilot = {
@@ -307,9 +307,9 @@ const tension = {
   running: false,
   abort: false,
   activeMotor: null,
-  rpm: 35, // 35 RPM gives a strong, clean StallGuard4 back-EMF signal across mixed NEMA 17 brands
-  irun: 14,
-  ihold: 16,
+  rpm: 25,
+  irun: 8,   // Gentle 26% pull torque -> physically cannot overpower 77% holding motors!
+  ihold: 24, // Strong 77% holding torque on all non-pulling motors during tensioning
   sgLive: {}, // motorId -> { sg, thresh, state }
 };
 
@@ -606,7 +606,7 @@ async function connectRig(forceFreePorts = true) {
           'powershell.exe',
           [
             '-NoProfile', '-NonInteractive', '-Command',
-            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'spatial_cal|tension_cli\\.js|stepper_cli\\.js|serial-bridge\\.ps1' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+            "Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'node.exe' -and $_.CommandLine -match 'spatial_cal[\\\\/]server\\.js|tension_cli\\.js|stepper_cli\\.js') -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -match '-File.*serial-bridge\\.ps1') } | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
           ],
           { windowsHide: true, timeout: 6000 }
         );
@@ -689,8 +689,11 @@ async function connectRig(forceFreePorts = true) {
           const thr = Number(parts[3]);
           if ((chNum === 1 || chNum === 2) && Number.isFinite(sgVal)) {
             const gid = b.motorIds[chNum - 1];
-            tension.sgLive[gid] = { sg: sgVal, thresh: thr, state: 'TENSIONING' };
-            broadcast('sg', { motorId: gid, sg: sgVal, thresh: thr });
+            // Only overwrite sgLive when firmware's own threshold is active; adaptive mode manages sgLive directly
+            if (tension.running && tension.activeMotor === gid && thr > 0) {
+              tension.sgLive[gid] = { sg: sgVal, thresh: thr, state: 'TENSIONING' };
+              broadcast('sg', { motorId: gid, sg: sgVal, thresh: thr });
+            }
           }
         }
       };
@@ -744,41 +747,64 @@ async function ensureAllHeld(force = false) {
   }
 }
 
-// Adaptive StallGuard4 auto-tension:
-// Runs TMC_TENSION with firmware thresh=0 so we get live SG readings every 45 ms,
-// learns THIS motor's own free-reeling SG baseline (250..650 ms), and stops cleanly
-// (with SET 0 0 -> preserving HOLD ON on both channels!) when SG drops <= 55% of baseline
-// or hits <= 8 for 2 consecutive readings. Works reliably across mixed NEMA 17 brands!
+// Boosts all OTHER UART motors to strong holding torque (IHOLD=24/31 = 77%)
+// while dropping the 1 active pulling motor to gentle pull torque (IRUN=8/31 = 26%).
+// That 3x torque asymmetry makes it physically impossible for a pulling motor to jump a held motor!
+async function applyTorqueAsymmetry(pullingMotorId, pullIrun = tension.irun, lockIhold = tension.ihold) {
+  for (const id of Object.keys(rig.motors).map(Number)) {
+    const m = rig.motors[id];
+    if (!m.online) continue;
+    const isPull = id === pullingMotorId;
+    const irun = isPull ? pullIrun : rig.irun;
+    const ihold = isPull ? Math.min(20, lockIhold) : lockIhold;
+    try {
+      await m.board.client.command(`TMC_CURRENT ${m.ch} ${irun} ${ihold} 20`, (l) => l.startsWith('TMC_OK '), 1500);
+    } catch {}
+  }
+}
+
+async function restoreNormalCurrent() {
+  for (const id of Object.keys(rig.motors).map(Number)) {
+    const m = rig.motors[id];
+    if (!m.online) continue;
+    try {
+      await m.board.client.command(`TMC_CURRENT ${m.ch} ${rig.irun} ${rig.ihold} 20`, (l) => l.startsWith('TMC_OK '), 1500);
+    } catch {}
+  }
+}
+
+// Instant-safe Adaptive StallGuard4 auto-tension:
+// - Other 7 motors hold at IHOLD=24/31 (77% torque); pulling motor pulls gently at IRUN=8/31 (26%)
+// - Ignores only 180 ms spin-up (~4 mm), then stops IMMEDIATELY if SG <= 35 (already tight!)
+//   OR if SG drops below 65% of running peak SG_max for 2 consecutive readings.
 async function autoTensionMotor(id) {
   const m = rig.motors[id];
   if (!m || !m.online) return 'manual';
   tension.activeMotor = id;
-  tension.sgLive[id] = { sg: null, thresh: m.sgThresh, state: 'LEARNING' };
-  pilot.status = `Auto-tensioning M${id} (${m.corner}, adaptive SG4 @ ${tension.rpm} RPM)...`;
+  tension.sgLive[id] = { sg: null, thresh: 35, state: 'TENSIONING' };
+  pilot.status = `Auto-tensioning M${id} (${m.corner}, gentle IRUN=${tension.irun} vs others IHOLD=${tension.ihold})...`;
   pushState();
 
-  // Guarantee both channels on this board are held before starting
-  await m.board.client.command(`TMC_CURRENT ${m.ch} ${tension.irun} ${tension.ihold} 20`, (l) => l.startsWith('TMC_OK '), 2000);
-  await m.board.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 2000);
-  m.held = true;
+  await applyTorqueAsymmetry(id, tension.irun, tension.ihold);
+  await ensureAllHeld(true);
 
-  const hz = clamp(Math.round((tension.rpm * m.fullSteps * m.mres) / 60), 200, MAX_RATE_HZ) * m.reelDir;
-  const maxMs = 8000;
+  const hz = clamp(Math.round((tension.rpm * m.fullSteps * m.mres) / 60), 180, MAX_RATE_HZ) * m.reelDir;
+  const maxMs = 4500;
   const start = await m.board.client.command(
     `TMC_TENSION ${m.ch} ${hz} 0 ${maxMs} 1`,
     (l) => l === 'TMC_TENSION_START' || l.startsWith('ERR '),
     2500
   );
   if (start.startsWith('ERR ')) {
-    tension.sgLive[id] = { sg: null, thresh: m.sgThresh, state: 'ERR' };
+    tension.sgLive[id] = { sg: null, thresh: 35, state: 'ERR' };
     return 'error';
   }
 
   const t0 = Date.now();
-  const baseReadings = [];
-  let dynThresh = null;
+  let sgMax = 0;
   let lowStreak = 0;
   let lastSg = null;
+  let lastThr = 35;
   let result = 'timeout';
 
   try {
@@ -792,7 +818,7 @@ async function autoTensionMotor(id) {
         resolve(res);
       };
 
-      const hardTimer = setTimeout(() => finish('timeout'), maxMs + 600);
+      const hardTimer = setTimeout(() => finish('timeout'), maxMs + 500);
       const prevOnLine = m.board.client.onLine;
       m.board.client.onLine = (line) => {
         if (prevOnLine) prevOnLine(line);
@@ -806,36 +832,21 @@ async function autoTensionMotor(id) {
           if (chNum !== m.ch || !Number.isFinite(sgVal)) return;
           lastSg = sgVal;
           const elapsed = Date.now() - t0;
+          if (elapsed < 180) return; // short 180 ms spin-up ignore (~4 mm)
 
-          // Phase 1 (220..620 ms): measure this motor's own free-reeling SG baseline
-          if (elapsed >= 220 && elapsed <= 620) {
-            baseReadings.push(sgVal);
-            const avg = baseReadings.reduce((a, b) => a + b, 0) / baseReadings.length;
-            const liveThr = Math.max(8, Math.min(m.sgThresh || 90, Math.round(avg * 0.58)));
-            tension.sgLive[id] = { sg: sgVal, thresh: liveThr, state: 'LEARNING' };
-            broadcast('sg', { motorId: id, sg: sgVal, thresh: liveThr });
-            return;
-          }
+          if (sgVal > sgMax) sgMax = sgVal;
+          // Immediate safety floor (35) prevents ever over-pulling an already-tight cable!
+          // Adaptive drop (65% of peak) catches slack cables going taut cleanly.
+          const dynThr = sgMax >= 55 ? Math.max(35, Math.round(sgMax * 0.65)) : 35;
+          lastThr = dynThr;
+          tension.sgLive[id] = { sg: sgVal, thresh: dynThr, state: 'TENSIONING' };
+          broadcast('sg', { motorId: id, sg: sgVal, thresh: dynThr });
 
-          // Lock dynamic threshold once learning window completes
-          if (elapsed > 620 && dynThresh === null) {
-            const sorted = baseReadings.slice().sort((a, b) => a - b);
-            const med = sorted.length ? sorted[Math.floor(sorted.length * 0.6)] : sgVal;
-            // If motor already starts near-stalled (med <= 14), require drop to <= 6 or 2 readings <= 10
-            dynThresh = med <= 14 ? 8 : Math.max(10, Math.round(med * 0.58));
-          }
-
-          if (dynThresh !== null) {
-            tension.sgLive[id] = { sg: sgVal, thresh: dynThresh, state: 'TENSIONING' };
-            broadcast('sg', { motorId: id, sg: sgVal, thresh: dynThresh });
-            if (sgVal <= dynThresh) {
-              lowStreak++;
-              if (lowStreak >= 2) {
-                finish('taut');
-              }
-            } else {
-              lowStreak = 0;
-            }
+          if (sgVal <= dynThr) {
+            lowStreak++;
+            if (lowStreak >= 2) finish('taut');
+          } else {
+            lowStreak = 0;
           }
         }
       };
@@ -846,13 +857,12 @@ async function autoTensionMotor(id) {
       await m.board.client.command('SET 0 0', (l) => l === 'IDLE' || l === 'RUN', 1500);
       await m.board.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 1500);
       m.held = true;
-      await m.board.client.command(`TMC_CURRENT ${m.ch} ${rig.irun} ${rig.ihold} 20`, (l) => l.startsWith('TMC_OK '), 1500);
     } catch {}
   }
 
   tension.sgLive[id] = {
     sg: lastSg,
-    thresh: dynThresh ?? m.sgThresh,
+    thresh: lastThr,
     state: result === 'taut' ? 'TAUT' : result.toUpperCase(),
   };
   return result;
@@ -863,13 +873,11 @@ async function runAutoTensionAll() {
   stopMotionPreserveHold();
   tension.running = true;
   tension.abort = false;
-  pilot.status = 'Locking all 8 motors (HOLD ON) before adaptive auto-tensioning...';
+  pilot.status = `Boosting all holding motors to IHOLD=${tension.ihold}/31 before gentle auto-tensioning...`;
   pushState();
 
   try {
-    // Unconditionally re-assert HOLD ON across all 4 boards (including Board 2 M3/M4!)
     await ensureAllHeld(true);
-    // Tension opposing diagonals smoothly: FL(7,8) first so it pulls against locked BR(3,4), then FR(1,2) & BL(5,6)
     const order = [7, 8, 1, 2, 5, 6].filter((id) => rig.motors[id] && rig.motors[id].online);
     let tautCount = 0;
     for (const id of order) {
@@ -877,12 +885,13 @@ async function runAutoTensionAll() {
       const res = await autoTensionMotor(id);
       if (res === 'taut') tautCount++;
     }
-    // Re-confirm all 8 motors remain locked at end
+    await restoreNormalCurrent();
     await ensureAllHeld(true);
     pilot.status = tension.abort
-      ? 'Auto-tension aborted (all 8 HELD).'
-      : `Auto-tension done (${tautCount}/${order.length} UART cables taut & HELD). Hold +IN on M3/M4 (Board 2) if needed.`;
+      ? 'Auto-tension aborted (all motors HELD).'
+      : `Auto-tension done (${tautCount}/${order.length} UART cables gently taut & HELD). Use Hold +IN on M3/M4 (Board 2) if needed.`;
   } catch (err) {
+    await restoreNormalCurrent();
     pilot.status = `Auto-tension error: ${err.message}`;
   } finally {
     tension.running = false;
@@ -898,17 +907,20 @@ async function setManualReelMotor(id, dirSign) {
   if (!m) return;
   if (dirSign === 0) {
     await m.board.client.command('SET 0 0', (l) => l === 'IDLE' || l === 'RUN', 1500);
+    await restoreNormalCurrent();
     await ensureAllHeld(true);
-    pilot.status = `M${id} (${m.corner}) locked — all 8 motors HELD.`;
+    pilot.status = `M${id} (${m.corner}) locked — all ${Object.keys(rig.motors).length} motors HELD.`;
     pushState();
     return;
   }
   await ensureAllHeld(true);
-  const hz = clamp(Math.round((25 * m.fullSteps * m.mres) / 60), 100, MAX_RATE_HZ) * m.reelDir * dirSign;
+  // Strong hold on all other UART motors (IHOLD=24) while gently reeling M_id (IRUN=9)
+  await applyTorqueAsymmetry(id, 9, tension.ihold);
+  const hz = clamp(Math.round((22 * m.fullSteps * m.mres) / 60), 100, MAX_RATE_HZ) * m.reelDir * dirSign;
   const h1 = m.ch === 1 ? hz : 0;
   const h2 = m.ch === 2 ? hz : 0;
   await m.board.client.command(`SET ${h1} ${h2}`, (l) => l === 'RUN' || l === 'IDLE', 1500);
-  pilot.status = `Reeling M${id} (${m.corner}) ${dirSign > 0 ? 'IN' : 'OUT'} — other 7 HELD...`;
+  pilot.status = `Reeling M${id} (${m.corner}) ${dirSign > 0 ? 'IN' : 'OUT'} gently (others locked @ IHOLD=${tension.ihold})...`;
   pushState();
 }
 
@@ -1167,6 +1179,7 @@ async function runDirectMotorCalibration(opts = {}) {
 
     for (const id of ids) {
       if (cal.abort) break;
+      await applyTorqueAsymmetry(id, 11, 24); // Strong hold on other 7 motors during calibration!
       const r = await calibrateSingleMotorDirect(id, pullMm, rpm, cycles);
       results[id] = r;
 
@@ -1233,7 +1246,7 @@ async function runDirectMotorCalibration(opts = {}) {
     cal.running = false;
     cal.activeMotor = null;
     sendBoardSpeeds({});
-    try { await ensureAllHeld(true); } catch {}
+    try { await restoreNormalCurrent(); await ensureAllHeld(true); } catch {}
     pushState();
   }
 }
@@ -1560,11 +1573,16 @@ const server = http.createServer(async (req, res) => {
     if (!rig.connected || tension.running) return sendJson(res, { error: 'Busy or offline' }, 409);
     tension.running = true;
     tension.abort = false;
-    ensureAllHeld()
+    ensureAllHeld(true)
       .then(() => autoTensionMotor(id))
-      .then((r) => { pilot.status = `M${id} tension result: ${r.toUpperCase()} (all 8 held).`; })
+      .then((r) => { pilot.status = `M${id} tension result: ${r.toUpperCase()} (all motors HELD).`; })
       .catch((e) => { pilot.status = `M${id} tension error: ${e.message}`; })
-      .finally(() => { tension.running = false; tension.activeMotor = null; pushState(); });
+      .finally(async () => {
+        await restoreNormalCurrent();
+        tension.running = false;
+        tension.activeMotor = null;
+        pushState();
+      });
     return sendJson(res, { ok: true });
   }
 

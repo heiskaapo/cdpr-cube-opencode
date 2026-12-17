@@ -14,8 +14,8 @@ function parseArgs(argv) {
     ports: 'auto',
     check: false,
     rpm: 25,
-    irun: 14,
-    ihold: 14,
+    irun: 9,
+    ihold: 22,
     maxMs: 12000,
     help: false,
   };
