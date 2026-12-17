@@ -488,6 +488,21 @@ static void tmcInitChannel(int idx) {
   }
 }
 
+static void printTmcShadowJson(int idx) {
+  Serial.print("{\"motor\":"); Serial.print(idx + 1);
+  Serial.print(",\"addr\":"); Serial.print(TMC_ADDR[idx]);
+  Serial.print(",\"connected\":"); Serial.print(tmcCfg[idx].uartReady ? "true" : "false");
+  Serial.print(",\"mres\":"); Serial.print(tmcCfg[idx].mres);
+  Serial.print(",\"intpol\":"); Serial.print(tmcCfg[idx].intpol ? "true" : "false");
+  Serial.print(",\"irun\":"); Serial.print(tmcCfg[idx].irun);
+  Serial.print(",\"ihold\":"); Serial.print(tmcCfg[idx].ihold);
+  Serial.print(",\"spread\":"); Serial.print(tmcCfg[idx].spreadCycle ? "true" : "false");
+  Serial.print(",\"hold\":"); Serial.print(tmcCfg[idx].holdEn ? "true" : "false");
+  Serial.print(",\"running\":"); Serial.print(ch[idx].mode != MODE_IDLE ? "true" : "false");
+  Serial.print(",\"rate\":"); Serial.print(ch[idx].mode != MODE_IDLE ? ch[idx].currentRate : 0);
+  Serial.print('}');
+}
+
 static void printTmcJson(int idx) {
   const uint8_t addr = TMC_ADDR[idx];
   uint32_t ioin = 0, ifcnt = 0, gconf = 0, chop = 0, drv = 0, sg = 0, tstep = 0;
@@ -701,10 +716,21 @@ void handleCommand(char* input) {
     tmcCfg[idx].irun = static_cast<uint8_t>(irun);
     tmcCfg[idx].ihold = static_cast<uint8_t>(ihold);
     tmcCfg[idx].tpowerdown = static_cast<uint8_t>(tp);
-    tmcApplyCurrent(idx);
-    Serial.print("TMC_OK ");
-    printTmcJson(idx);
-    Serial.println();
+    if (anyActive()) {
+      // Fast live update while stepping: single IHOLD_IRUN write (~3 ms), zero blocking reads!
+      uint32_t iholdIrun = (static_cast<uint32_t>(tmcCfg[idx].ihold & 0x1F)) |
+                           (static_cast<uint32_t>(tmcCfg[idx].irun & 0x1F) << 8) |
+                           (static_cast<uint32_t>(tmcCfg[idx].iholddelay & 0x0F) << 16);
+      tmcWriteReg(TMC_ADDR[idx], 0x10, iholdIrun);
+      Serial.print("TMC_OK ");
+      printTmcShadowJson(idx);
+      Serial.println();
+    } else {
+      tmcApplyCurrent(idx);
+      Serial.print("TMC_OK ");
+      printTmcJson(idx);
+      Serial.println();
+    }
     return;
   }
 
