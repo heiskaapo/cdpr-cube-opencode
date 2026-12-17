@@ -1,9 +1,11 @@
 ﻿'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
+const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
 const MAX_RATE_HZ = 40000; // Firmware SET supports up to 50,000 p/s (no 500 ms watchdog drop!)
 const FULL_STEPS = 200;    // NEMA 17 = 200 full steps / rev
 const MRES_LEVELS = [1, 2, 4, 8, 16, 32, 64, 128, 256];
@@ -25,7 +27,16 @@ function parseArgs(argv) {
   return opts;
 }
 
-function detectXiaoPorts() {
+function loadBoardMap() {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(BOARDS_CONFIG, 'utf8'));
+    return Array.isArray(cfg?.boards) ? cfg.boards : [];
+  } catch {
+    return [];
+  }
+}
+
+function detectXiaoDevices() {
   const ps =
     '$p = Get-CimInstance Win32_PnPEntity -Filter "PNPClass=\'Ports\' AND Present=True" | ' +
     'Select-Object @{N=\'Name\';E={$_.Name}},@{N=\'Id\';E={$_.DeviceID}}; ' +
@@ -37,18 +48,35 @@ function detectXiaoPorts() {
   });
   const parsed = JSON.parse(raw.trim() || '[]');
   const list = Array.isArray(parsed) ? parsed : [parsed];
+  const boardMap = loadBoardMap();
+  const seen = new Set();
   const found = [];
   for (const d of list) {
     const m = /\b(COM[1-9]\d*)\b/i.exec(d?.Name || '');
     const id = String(d?.Id || '');
     if (m && /VID_2E8A&PID_(000A|8042|010A|800A|810A)/i.test(id)) {
       const port = m[1].toUpperCase();
-      if (!found.includes(port)) found.push(port);
+      if (seen.has(port)) continue;
+      seen.add(port);
+      const serial = id.split('\\').pop().toUpperCase();
+      const entry =
+        boardMap.find((e) => e.serial && e.serial.toUpperCase() === serial) ||
+        boardMap.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port);
+      found.push({
+        port,
+        serial,
+        boardNum: entry ? Number(entry.board) : null,
+      });
     }
   }
-  found.sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)));
+  found.sort((a, b) => {
+    const ao = a.boardNum ?? 999;
+    const bo = b.boardNum ?? 999;
+    if (ao !== bo) return ao - bo;
+    return Number(a.port.slice(3)) - Number(b.port.slice(3));
+  });
   if (found.length === 0) {
-    throw new Error('No Seeed XIAO RP2040 found on USB. Check cables or pass --ports=COM7,COM11.');
+    throw new Error('No Seeed XIAO RP2040 found on USB. Check cables or pass --ports=COM7,COM13,COM11,COM14.');
   }
   return found;
 }
@@ -168,24 +196,31 @@ async function main() {
     return;
   }
 
-  const ports =
+  const devices =
     opts.ports === 'auto'
-      ? detectXiaoPorts()
-      : opts.ports.split(',').map((s) => s.trim()).filter(Boolean);
+      ? detectXiaoDevices()
+      : opts.ports.split(',').map((s) => s.trim()).filter(Boolean).map((port, i) => ({
+          port,
+          serial: '',
+          boardNum: i + 1,
+        }));
+  const ports = devices.map((d) => d.port);
 
-  // Build board + global motor table: Board 1 -> M1, M2; Board 2 -> M3, M4; etc.
-  const boards = ports.map((port, bi) => ({
-    index: bi + 1,
-    port,
-    client: new XiaoClient(port),
+  // Build board + global motor table using boards.json order (Board 1 -> M1,M2; Board 2 -> M3,M4; etc.)
+  const boards = devices.map((d, bi) => ({
+    index: d.boardNum ?? (bi + 1),
+    port: d.port,
+    serial: d.serial,
+    client: new XiaoClient(d.port),
     motorIds: [bi * 2 + 1, bi * 2 + 2],
   }));
 
   const totalMotors = boards.length * 2;
   const motors = {};
-  for (const b of boards) {
+  for (let bi = 0; bi < boards.length; bi++) {
+    const b = boards[bi];
     for (let ch = 1; ch <= 2; ch++) {
-      const id = (b.index - 1) * 2 + ch;
+      const id = bi * 2 + ch;
       motors[id] = {
         id,
         board: b,
