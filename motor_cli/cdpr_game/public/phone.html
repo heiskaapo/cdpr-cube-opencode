@@ -111,6 +111,8 @@
 
     let running = false;
     let facingMode = 'environment';
+    let videoDevices = [];
+    let activeDeviceIdx = -1;
     let mediaStream = null;
     let wakeLock = null;
     let imuQueue = [];
@@ -146,10 +148,13 @@
     }
 
     function updateBadge() {
+      const camName = (activeDeviceIdx >= 0 && videoDevices[activeDeviceIdx])
+        ? (videoDevices[activeDeviceIdx].label || `Cam ${activeDeviceIdx + 1}`).replace(/camera2\s*/i, '')
+        : (facingMode === 'environment' ? 'Rear' : 'Front');
       hudTag.textContent = `CAM ${camFps} FPS · IMU ${imuHz} Hz`;
       if (camFps > 0 || imuHz > 0) {
         dot.classList.add('live');
-        statusEl.textContent = `Streaming live (${facingMode === 'environment' ? 'Rear' : 'Front'})`;
+        statusEl.textContent = `Live · ${camName}`;
       }
     }
 
@@ -222,21 +227,97 @@
       }
     }
 
-    async function openCamera() {
+    async function stopCamera() {
       if (mediaStream) {
         mediaStream.getTracks().forEach((tr) => tr.stop());
         mediaStream = null;
       }
+      vid.srcObject = null;
+      // Android Camera2 HAL needs a brief release window when switching cameras
+      await new Promise((r) => setTimeout(r, 180));
+    }
+
+    async function refreshVideoDevices() {
       try {
-        mediaStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 360 } },
-          audio: false,
+        const all = await navigator.mediaDevices.enumerateDevices();
+        videoDevices = all.filter((d) => d.kind === 'videoinput');
+        // Sort so primary back/rear camera comes first, other rear cameras next, front last
+        videoDevices.sort((a, b) => {
+          const score = (lbl) => {
+            const l = (lbl || '').toLowerCase();
+            if (/front|user|selfie/.test(l)) return 50;
+            if (/back|rear|environment/.test(l)) {
+              if (/macro|depth|ir|tof/.test(l)) return 30;
+              if (/wide|ultra/.test(l)) return 20;
+              if (/\b0\b/.test(l)) return 0;
+              return 10;
+            }
+            return 25;
+          };
+          return score(a.label) - score(b.label);
         });
-        vid.srcObject = mediaStream;
-        await vid.play().catch(() => {});
-      } catch (err) {
-        hint.textContent = 'Camera unavailable (' + err.message + ') — IMU still streaming.';
+      } catch {}
+    }
+
+    async function tryOpenConstraints(videoConstraint) {
+      const s = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
+      vid.srcObject = s;
+      await vid.play().catch(() => {});
+      // Wait up to 1.5s for actual non-zero video frames (catches broken aux/depth sensors on Android)
+      const t0 = performance.now();
+      while ((vid.readyState < 2 || vid.videoWidth === 0) && performance.now() - t0 < 1500) {
+        await new Promise((r) => setTimeout(r, 60));
       }
+      if (vid.videoWidth === 0) {
+        s.getTracks().forEach((tr) => tr.stop());
+        throw new Error('Zero-frame video track');
+      }
+      return s;
+    }
+
+    async function openCamera(deviceId = null) {
+      await stopCamera();
+      const attempts = [];
+      if (deviceId) {
+        attempts.push({ deviceId: { exact: deviceId } });
+      } else {
+        attempts.push({ facingMode: { exact: facingMode } });
+        attempts.push({ facingMode: { ideal: facingMode } });
+        attempts.push(true);
+      }
+
+      let lastErr = null;
+      for (const vc of attempts) {
+        try {
+          mediaStream = await tryOpenConstraints(vc);
+          const track = mediaStream.getVideoTracks()[0];
+          const settings = track?.getSettings ? track.getSettings() : {};
+          await refreshVideoDevices();
+          if (settings.deviceId) {
+            const idx = videoDevices.findIndex((d) => d.deviceId === settings.deviceId);
+            if (idx >= 0) activeDeviceIdx = idx;
+          }
+          // If we wanted rear ('environment') and Android silently gave us the front camera, force the first back deviceId!
+          if (!deviceId && facingMode === 'environment' && activeDeviceIdx >= 0 && videoDevices.length > 1) {
+            const lbl = (videoDevices[activeDeviceIdx].label || '').toLowerCase();
+            if (/front|user|selfie/.test(lbl)) {
+              const rearIdx = videoDevices.findIndex((d) => !/front|user|selfie/.test((d.label || '').toLowerCase()));
+              if (rearIdx >= 0) {
+                activeDeviceIdx = rearIdx;
+                return openCamera(videoDevices[rearIdx].deviceId);
+              }
+            }
+          }
+          const activeLabel = (activeDeviceIdx >= 0 && videoDevices[activeDeviceIdx]?.label) || facingMode;
+          hint.textContent = `Active: ${activeLabel} (${videoDevices.length} cam${videoDevices.length === 1 ? '' : 's'} — tap Flip Cam to cycle).`;
+          btnFlip.textContent = videoDevices.length > 1 ? `Cam ${(activeDeviceIdx >= 0 ? activeDeviceIdx : 0) + 1}/${videoDevices.length}` : 'Flip Cam';
+          return;
+        } catch (err) {
+          lastErr = err;
+          await stopCamera();
+        }
+      }
+      hint.textContent = 'Camera error (' + (lastErr ? lastErr.message : 'unavailable') + ') — tap Flip Cam to try next lens. IMU still streaming.';
     }
 
     async function start() {
@@ -266,8 +347,24 @@
 
     btnStart.addEventListener('click', start);
     btnFlip.addEventListener('click', async () => {
-      facingMode = facingMode === 'environment' ? 'user' : 'environment';
-      if (running) await openCamera();
+      if (!running) {
+        facingMode = facingMode === 'environment' ? 'user' : 'environment';
+        btnFlip.textContent = facingMode === 'environment' ? 'Rear Cam' : 'Front Cam';
+        return;
+      }
+      await refreshVideoDevices();
+      if (videoDevices.length > 1) {
+        // Cycle through every detected rear/front lens (handles multi-lens OnePlus/Android phones cleanly!)
+        for (let tries = 0; tries < videoDevices.length; tries++) {
+          activeDeviceIdx = (activeDeviceIdx + 1) % videoDevices.length;
+          const dev = videoDevices[activeDeviceIdx];
+          await openCamera(dev.deviceId);
+          if (mediaStream) break;
+        }
+      } else {
+        facingMode = facingMode === 'environment' ? 'user' : 'environment';
+        await openCamera();
+      }
     });
     document.addEventListener('visibilitychange', async () => {
       if (running && document.visibilityState === 'visible' && 'wakeLock' in navigator) {
