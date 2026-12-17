@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CDPR 3D Pilot Arena</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three.module.min.js"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --glass: rgba(11, 16, 26, 0.74);
+      --border: rgba(255, 255, 255, 0.11);
+      --accent: #38bdf8;
+      --gold: #facc15;
+      --ok: #34d399;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #070b12; color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    #canvasWrap { position: fixed; inset: 0; }
+    #labels { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+
+    .glass {
+      background: var(--glass);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-radius: 16px;
+    }
+
+    /* Top-left telemetry */
+    .top-left {
+      position: fixed; top: 16px; left: 16px; z-index: 10;
+      display: flex; flex-direction: column; gap: 8px; max-width: 380px;
+      pointer-events: none;
+    }
+    .tele-pill {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 14px;
+      padding: 9px 15px; border-radius: 999px; font-size: 13px;
+    }
+    .badge { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .dot.err { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+    .coords { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 500; font-size: 12.5px; }
+    .status-line {
+      padding: 7px 13px; border-radius: 12px; font-size: 12px; color: #cbd5e1;
+      line-height: 1.35;
+    }
+
+    /* Top-center arcade score pill */
+    .top-center {
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 10;
+      display: flex; align-items: center; gap: 16px;
+      padding: 8px 16px; border-radius: 999px; font-size: 13px;
+    }
+    .score-val { color: var(--gold); font-weight: 700; font-variant-numeric: tabular-nums; font-size: 15px; }
+    .streak-val { color: var(--ok); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .dist-val { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+    .mini-toggle {
+      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+      border: 1px solid rgba(250,204,21,0.38); background: rgba(250,204,21,0.12); color: var(--gold);
+      cursor: pointer;
+    }
+    .mini-toggle.off { border-color: var(--border); background: transparent; color: var(--muted); }
+
+    /* Top-right drawer trigger & panel */
+    .top-right {
+      position: fixed; top: 16px; right: 16px; z-index: 10;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+    }
+    .drawer {
+      width: 316px; max-height: calc(100vh - 150px); overflow-y: auto;
+      padding: 12px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .drawer.hidden { display: none; }
+    .drawer-head {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 4px;
+    }
+    .drawer-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .m-card {
+      padding: 8px 10px; border-radius: 11px;
+      background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.06);
+      display: flex; flex-direction: column; gap: 6px; font-size: 12px;
+    }
+    .m-card.active { border-color: var(--accent); background: rgba(56,189,248,0.12); }
+    .m-card.swap-src { border-color: var(--warn); background: rgba(245,158,11,0.15); }
+    .m-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .m-title { font-weight: 700; color: var(--accent); cursor: pointer; }
+    .m-corner { color: var(--text); font-weight: 500; }
+    .m-badge { font-size: 10.5px; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,0.07); color: var(--muted); }
+    .m-badge.uart { color: var(--ok); background: rgba(52,211,153,0.12); }
+    .m-btns { display: flex; gap: 5px; }
+    .sm-btn {
+      flex: 1; padding: 4px 6px; border-radius: 7px; font-size: 11px; font-weight: 500;
+      border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text);
+      cursor: pointer;
+    }
+    .sm-btn:hover { background: rgba(56,189,248,0.2); border-color: var(--accent); }
+
+    /* Bottom-left live keyboard keycap indicator */
+    .keys-hud {
+      position: fixed; bottom: 20px; left: 18px; z-index: 10;
+      padding: 10px 12px; display: flex; align-items: center; gap: 14px;
+      font-size: 11px; color: var(--muted);
+    }
+    .key-cluster { display: grid; grid-template-columns: repeat(3, 28px); gap: 4px; }
+    .k {
+      height: 26px; border-radius: 7px;
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.05);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 11px; color: #cbd5e1;
+      transition: background 0.06s, color 0.06s, transform 0.06s, border-color 0.06s;
+    }
+    .k.empty { border: none; background: transparent; }
+    .k.down {
+      background: var(--accent); color: #05111d; border-color: #7dd3fc;
+      transform: translateY(1px); box-shadow: 0 0 12px rgba(56,189,248,0.55);
+    }
+    .key-legend { display: flex; flex-direction: column; gap: 3px; line-height: 1.3; }
+
+    /* Bottom-center primary controls */
+    .bottom-bar {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 10;
+      display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 999px;
+    }
+    button.btn {
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.06);
+      color: var(--text);
+      padding: 9px 14px; border-radius: 999px;
+      font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+      transition: background 0.12s, transform 0.08s;
+    }
+    button.btn:hover:not(:disabled) { background: rgba(255,255,255,0.14); }
+    button.btn:active:not(:disabled) { transform: scale(0.97); }
+    button.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    button.btn.primary {
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+      border-color: transparent; color: #fff; font-weight: 600;
+    }
+    button.btn.ok {
+      background: rgba(52,211,153,0.16); border-color: rgba(52,211,153,0.45); color: var(--ok);
+    }
+    button.btn.danger {
+      background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.52); color: #fca5a5; font-weight: 600;
+    }
+
+    .tag3d {
+      position: absolute; transform: translate(-50%, -50%);
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(7, 11, 18, 0.78); border: 1px solid rgba(255,255,255,0.12);
+      font-size: 10.5px; font-weight: 600; color: #94a3b8; white-space: nowrap;
+    }
+    .tag3d.hot { border-color: var(--accent); color: #e0f2fe; }
+  </style>
+</head>
+<body>
+  <div id="canvasWrap"></div>
+  <div id="labels"></div>
+
+  <div class="top-left">
+    <div class="glass tele-pill">
+      <span class="badge"><span id="dotRig" class="dot"></span><span id="txtRig">Preview Mode</span></span>
+      <span id="coords" class="coords">X 0 · Y 0 · Z 270</span>
+    </div>
+    <div id="statusLine" class="glass status-line">WASD moves X/Y · E/Q moves Up/Down · Click Connect &amp; Lock 8 to fly live.</div>
+  </div>
+
+  <div class="glass top-center">
+    <span>SCORE <span id="scoreVal" class="score-val">0</span></span>
+    <span>STREAK <span id="streakVal" class="streak-val">0</span></span>
+    <span id="distVal" class="dist-val">Target -- mm</span>
+    <button id="btnRingMode" class="mini-toggle">Rings ON</button>
+  </div>
+
+  <div class="top-right">
+    <button id="btnToggleDrawer" class="btn glass">Tension &amp; Setup</button>
+    <div id="drawer" class="glass drawer hidden">
+      <div class="drawer-head">
+        <span>8-CABLE TENSION &amp; MAP</span>
+        <span id="speedBadge">40 mm/s</span>
+      </div>
+      <div class="drawer-actions">
+        <button id="btnAutoTension2" class="sm-btn">Auto-Tension 6 UART</button>
+        <button id="btnZeroOrigin" class="sm-btn">Zero Center</button>
+        <button id="btnLockAll" class="sm-btn">Lock All 8</button>
+        <button id="btnFreeAll" class="sm-btn">Release Free</button>
+      </div>
+      <div id="motorList"></div>
+    </div>
+  </div>
+
+  <div class="glass keys-hud">
+    <div class="key-cluster">
+      <div id="kQ" class="k">Q</div>
+      <div id="kW" class="k">W</div>
+      <div id="kE" class="k">E</div>
+      <div id="kA" class="k">A</div>
+      <div id="kS" class="k">S</div>
+      <div id="kD" class="k">D</div>
+    </div>
+    <div class="key-legend">
+      <div><strong>W/A/S/D</strong> Horizontal X/Y</div>
+      <div><strong>E / Q</strong> Up / Down Z</div>
+      <div><strong>1 / 2 / 3</strong> Speed · <strong>H</strong> Center</div>
+    </div>
+  </div>
+
+  <div class="glass bottom-bar">
+    <button id="btnConnect" class="btn primary">Connect &amp; Lock 8</button>
+    <button id="btnTension" class="btn ok">Auto-Tension</button>
+    <button id="btnHome" class="btn">Center (H)</button>
+    <button id="btnFreeze" class="btn danger">FREEZE (Space)</button>
+  </div>
+
+  <script type="module" src="/game.js"></script>
+</body>
+</html>

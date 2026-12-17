@@ -11,7 +11,25 @@
           "reelDir": 1,
           "dirVerified": true,
           "fixedMres": null,
-          "sgThresh": 80
+          "sgThresh": 80,
+          "corner": "TOP_FR",
+          "anchorMm": [
+            250,
+            -206,
+            465
+          ],
+          "measuredVec": [
+            -0.3849,
+            0.7473,
+            0.5416
+          ],
+          "measuredWorldVec": [
+            0.3849,
+            -0.7473,
+            0.5416
+          ],
+          "peakAccel": 0.72,
+          "confidence": 100
         },
         {
           "ch": 2,
@@ -19,7 +37,25 @@
           "reelDir": -1,
           "dirVerified": true,
           "fixedMres": null,
-          "sgThresh": 80
+          "sgThresh": 80,
+          "corner": "BOT_FR",
+          "anchorMm": [
+            250,
+            -206,
+            75
+          ],
+          "measuredVec": [
+            0.5778,
+            0.7917,
+            0.1984
+          ],
+          "measuredWorldVec": [
+            -0.5778,
+            -0.7917,
+            0.1984
+          ],
+          "peakAccel": 0.25,
+          "confidence": 27
         }
       ]
     },
@@ -34,7 +70,25 @@
           "reelDir": 1,
           "dirVerified": true,
           "fixedMres": 8,
-          "sgThresh": null
+          "sgThresh": null,
+          "corner": "TOP_BR",
+          "anchorMm": [
+            250,
+            206,
+            465
+          ],
+          "measuredVec": [
+            -0.728,
+            0.4495,
+            0.5177
+          ],
+          "measuredWorldVec": [
+            0.728,
+            -0.4495,
+            0.5177
+          ],
+          "peakAccel": 0.29,
+          "confidence": 38
         },
         {
           "ch": 2,
@@ -42,7 +96,25 @@
           "reelDir": 1,
           "dirVerified": true,
           "fixedMres": 32,
-          "sgThresh": null
+          "sgThresh": null,
+          "corner": "BOT_BR",
+          "anchorMm": [
+            250,
+            206,
+            75
+          ],
+          "measuredVec": [
+            -0.2703,
+            -0.3804,
+            -0.8845
+          ],
+          "measuredWorldVec": [
+            0.2703,
+            0.3804,
+            -0.8845
+          ],
+          "peakAccel": 0.2,
+          "confidence": 39
         }
       ]
     },
@@ -57,7 +129,25 @@
           "reelDir": -1,
           "dirVerified": true,
           "fixedMres": null,
-          "sgThresh": 80
+          "sgThresh": 70,
+          "corner": "TOP_BL",
+          "anchorMm": [
+            -250,
+            206,
+            465
+          ],
+          "measuredVec": [
+            0.8323,
+            0.5416,
+            0.1183
+          ],
+          "measuredWorldVec": [
+            -0.8323,
+            -0.5416,
+            0.1183
+          ],
+          "peakAccel": 0.14,
+          "confidence": 33
         },
         {
           "ch": 2,
@@ -65,7 +155,25 @@
           "reelDir": 1,
           "dirVerified": true,
           "fixedMres": null,
-          "sgThresh": 80
+          "sgThresh": 80,
+          "corner": "BOT_BL",
+          "anchorMm": [
+            -250,
+            206,
+            75
+          ],
+          "measuredVec": [
+            0.4356,
+            -0.5798,
+            -0.6885
+          ],
+          "measuredWorldVec": [
+            -0.4356,
+            0.5798,
+            -0.6885
+          ],
+          "peakAccel": 0.34,
+          "confidence": 61
         }
       ]
     },
@@ -80,7 +188,25 @@
           "reelDir": 1,
           "dirVerified": true,
           "fixedMres": null,
-          "sgThresh": 80
+          "sgThresh": 80,
+          "corner": "TOP_FL",
+          "anchorMm": [
+            -250,
+            -206,
+            465
+          ],
+          "measuredVec": [
+            0.5118,
+            0.859,
+            -0.014
+          ],
+          "measuredWorldVec": [
+            -0.5118,
+            -0.859,
+            -0.014
+          ],
+          "peakAccel": 0.17,
+          "confidence": 40
         },
         {
           "ch": 2,
@@ -88,9 +214,37 @@
           "reelDir": 1,
           "dirVerified": true,
           "fixedMres": null,
-          "sgThresh": 80
+          "sgThresh": 80,
+          "corner": "BOT_FL",
+          "anchorMm": [
+            -250,
+            -206,
+            75
+          ],
+          "measuredVec": [
+            0.3347,
+            0.7804,
+            -0.5282
+          ],
+          "measuredWorldVec": [
+            -0.3347,
+            -0.7804,
+            -0.5282
+          ],
+          "peakAccel": 0.54,
+          "confidence": 100
         }
       ]
     }
-  ]
+  ],
+  "spatialCalibration": {
+    "updatedAt": "2026-12-17T22:35:59.954Z",
+    "phoneYawOffsetDeg": 180,
+    "alignmentPct": 72,
+    "cubeCenterMm": [
+      0,
+      0,
+      270
+    ]
+  }
 }
