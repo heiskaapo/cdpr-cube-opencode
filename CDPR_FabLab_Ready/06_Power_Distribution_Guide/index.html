@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CDPR Robot — 2-PSU → 4-Board Power Distribution Guide</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --card: #182234;
+    --border: #26344d;
+    --text: #e5edf7;
+    --muted: #93a4bd;
+    --v1: #ef4444;
+    --v2: #f97316;
+    --gnd: #3b82f6;
+    --usb: #06b6d4;
+    --ok: #22c55e;
+    --warn: #eab308;
+    --bad: #f43f5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 20% 0%, #152238 0%, var(--bg) 60%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 22px 24px 40px; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 14px; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 18px;
+  }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 13.5px; margin-top: 3px; }
+  .rule-banner {
+    background: linear-gradient(90deg, rgba(239,68,68,0.16), rgba(249,115,22,0.10));
+    border: 1px solid rgba(239,68,68,0.45);
+    border-radius: 10px; padding: 11px 16px; margin-bottom: 18px;
+    display: flex; align-items: center; gap: 12px; font-size: 13.5px;
+  }
+  .rule-pill {
+    background: var(--bad); color: #fff; font-weight: 800; font-size: 11px;
+    padding: 3px 8px; border-radius: 999px; white-space: nowrap; letter-spacing: 0.04em;
+  }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .tab {
+    background: var(--card); border: 1px solid var(--border); color: var(--text);
+    padding: 9px 14px; border-radius: 9px; cursor: pointer; font-weight: 600; font-size: 13px;
+    transition: all 0.15s ease; display: flex; align-items: center; gap: 7px;
+  }
+  .tab:hover { border-color: #4f6b96; background: #1e2b42; }
+  .tab.active { background: #1d4ed8; border-color: #60a5fa; color: #fff; box-shadow: 0 0 18px rgba(59,130,246,0.35); }
+  .tab.danger.active { background: #be123c; border-color: #fb7185; box-shadow: 0 0 18px rgba(244,63,94,0.35); }
+  .badge { font-size: 10.5px; padding: 2px 6px; border-radius: 999px; font-weight: 700; }
+  .b-rec { background: rgba(34,197,94,0.2); color: #4ade80; }
+  .b-pro { background: rgba(56,189,248,0.2); color: #38bdf8; }
+  .b-diy { background: rgba(234,179,8,0.2); color: #facc15; }
+  .b-bad { background: rgba(244,63,94,0.22); color: #fda4af; }
+
+  .main-grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 980px) { .main-grid { grid-template-columns: 1fr; } }
+
+  .stage {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 14px; position: relative; overflow: hidden;
+  }
+  .stage-bar {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    margin-bottom: 10px; flex-wrap: wrap;
+  }
+  .stage-title { font-weight: 700; font-size: 15px; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  .toggle-btn {
+    background: var(--card); border: 1px solid var(--border); color: var(--text);
+    padding: 5px 10px; border-radius: 7px; font-size: 12px; cursor: pointer; font-weight: 600;
+  }
+  .toggle-btn.on { background: rgba(34,197,94,0.18); border-color: #22c55e; color: #86efac; }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted);
+    margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
+  }
+  .leg-item { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 18px; height: 4px; border-radius: 2px; }
+
+  .side-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 18px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .side-card h2 { margin: 0; font-size: 17px; }
+  .side-card p { margin: 0; font-size: 13.5px; color: #cbd5e1; }
+  .pros-cons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .box {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    font-size: 12.5px;
+  }
+  .box h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .box ul { margin: 0; padding-left: 16px; }
+  .box li { margin-bottom: 4px; color: #cbd5e1; }
+  .fablab-box {
+    background: rgba(56,189,248,0.08); border: 1px solid rgba(56,189,248,0.35);
+    border-radius: 10px; padding: 11px 13px; font-size: 12.5px;
+  }
+  .fablab-box h3 { margin: 0 0 5px; font-size: 12px; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.05em; }
+  .steps-list { margin: 0; padding-left: 18px; font-size: 13px; color: #dbe7f5; }
+  .steps-list li { margin-bottom: 5px; }
+
+  .cmp-wrap { margin-top: 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+  .cmp-wrap h2 { margin: 0 0 10px; font-size: 15px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+  tr:last-child td { border-bottom: none; }
+
+  svg { width: 100%; height: auto; display: block; border-radius: 10px; background: #0e1626; }
+  .flow { stroke-dasharray: 10 8; animation: dash 1.1s linear infinite; }
+  .flow-fast { stroke-dasharray: 8 6; animation: dash 0.45s linear infinite; }
+  .flow-rev { stroke-dasharray: 9 7; animation: dashRev 0.9s linear infinite; }
+  @keyframes dash { to { stroke-dashoffset: -36; } }
+  @keyframes dashRev { to { stroke-dashoffset: 32; } }
+  .paused .flow, .paused .flow-fast, .paused .flow-rev { animation-play-state: paused; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>CDPR Cube — 2-PSU → 4-Board Power Distribution Guide (No Wago Needed)</h1>
+      <div class="sub">4× Vertical-Beam PCBs (8× NEMA 17 + TMC2209) · Safe Isolated +V Zones · Exact FabLab Bin Locations</div>
+    </div>
+  </header>
+
+  <div class="rule-banner">
+    <span class="rule-pill">GOLDEN RULE</span>
+    <div>
+      <strong>NEVER connect PSU #1 (+V) to PSU #2 (+V) together.</strong> Each PSU powers its own <strong>2 boards (4 motors)</strong> via a star split. You <em>can</em> link PSU #1 GND and PSU #2 GND at one central point (all 4 XIAOs already share USB hub GND).
+    </div>
+  </div>
+
+  <div class="tabs" id="tabs">
+    <button class="tab active" data-id="joiner">1. Screw Wire Joiners <span class="badge b-rec">IN FABLAB</span></button>
+    <button class="tab" data-id="minipcb">2. Mini FR-2 Distro PCB <span class="badge b-pro">CLEANEST</span></button>
+    <button class="tab" data-id="solder">3. Soldered Star Y-Splice <span class="badge b-diy">ZERO PARTS</span></button>
+    <button class="tab" data-id="direct">4. Dual PSU Terminals <span class="badge b-pro">ZERO SPLICE</span></button>
+    <button class="tab danger" data-id="avoid">5. What NEVER to Wire <span class="badge b-bad">DANGER</span></button>
+  </div>
+
+  <div class="main-grid">
+    <div class="stage" id="stage">
+      <div class="stage-bar">
+        <div class="stage-title" id="stageTitle"></div>
+        <div class="controls">
+          <button class="toggle-btn on" id="loadToggle">⚡ Load: 8 Motors Running (~4 A/PSU)</button>
+        </div>
+      </div>
+      <div id="svgHost"></div>
+      <div class="legend">
+        <div class="leg-item"><span class="swatch" style="background:var(--v1)"></span>PSU #1 +12V / +24V (Boards 1 &amp; 2 ONLY)</div>
+        <div class="leg-item"><span class="swatch" style="background:var(--v2)"></span>PSU #2 +12V / +24V (Boards 3 &amp; 4 ONLY)</div>
+        <div class="leg-item"><span class="swatch" style="background:var(--gnd)"></span>GND / V− (Common Star Reference)</div>
+        <div class="leg-item"><span class="swatch" style="background:var(--usb)"></span>USB-C Logic (5 V → 3.3 V XIAO)</div>
+      </div>
+    </div>
+
+    <div class="side-card" id="sideCard"></div>
+  </div>
+
+  <div class="cmp-wrap">
+    <h2>Quick Comparison — All No-Wago Options (16–18 AWG Wire Recommended)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Method</th>
+          <th>Parts Needed</th>
+          <th>Serviceability</th>
+          <th>Voltage Drop</th>
+          <th>Best For</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. Screw Wire Joiners</strong></td>
+          <td>Screw terminal strip (FabLab Side 3 Bottom R5C1)</td>
+          <td>High — unscrew any board in 10 s</td>
+          <td>Very low (true star)</td>
+          <td>Fastest reliable build without Wago blocks</td>
+        </tr>
+        <tr>
+          <td><strong>2. Mini FR-2 Distro PCB</strong></td>
+          <td>6× 5 mm screw terminals (FabLab Side 1 Top R12C3) + scrap FR-2</td>
+          <td>Highest — clean labeled screw hub + switch pads</td>
+          <td>Lowest (wide copper planes)</td>
+          <td>Permanent clean robot wiring on bottom rail</td>
+        </tr>
+        <tr>
+          <td><strong>3. Soldered Star Y-Splice</strong></td>
+          <td>Wire + solder + heatshrink (FabLab Side 1 Center R1C1)</td>
+          <td>Medium — must unscrew at board J3 to swap</td>
+          <td>Very low (true star)</td>
+          <td>Zero extra connectors, build right now</td>
+        </tr>
+        <tr>
+          <td><strong>4. Dual PSU Output Screws</strong></td>
+          <td>Only wire (if each PSU has 2× V+ &amp; 2× V− screws)</td>
+          <td>High — direct home-runs</td>
+          <td>Lowest (zero extra joints)</td>
+          <td>Frame/bench PSUs with dual output terminals</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+let heavyLoad = true;
+let activeId = 'joiner';
+
+function boardSvg(x, y, id, beam, vColor, amps) {
+  return `
+    <g transform="translate(${x},${y})">
+      <rect x="0" y="0" width="150" height="72" rx="9" fill="#17253b" stroke="${vColor}" stroke-width="2"/>
+      <rect x="0" y="0" width="150" height="22" rx="9" fill="${vColor}" fill-opacity="0.22"/>
+      <text x="10" y="15" fill="#f8fafc" font-size="11.5" font-weight="800">BOARD ${id} · ${beam}</text>
+      <text x="10" y="39" fill="#cbd5e1" font-size="10.5">2× TMC2209 + XIAO RP2040</text>
+      <text x="10" y="54" fill="#94a3b8" font-size="10">J3 (+V / GND) · ${amps}</text>
+      <rect x="116" y="47" width="26" height="16" rx="3" fill="#166534" stroke="#4ade80" stroke-width="1"/>
+      <text x="129" y="58.5" text-anchor="middle" fill="#dcfce7" font-size="9" font-weight="700">J3</text>
+    </g>`;
+}
+
+function psuSvg(x, y, num, vColor, amps, extra = '') {
+  return `
+    <g transform="translate(${x},${y})">
+      <rect x="0" y="0" width="166" height="82" rx="10" fill="#111c2e" stroke="${vColor}" stroke-width="2.2"/>
+      <text x="12" y="21" fill="#fff" font-size="13" font-weight="800">PSU #${num}</text>
+      <text x="12" y="38" fill="#cbd5e1" font-size="11">12–24 V DC · ≥ 5 A</text>
+      <text x="12" y="54" fill="${vColor}" font-size="11" font-weight="700">${amps}</text>
+      ${extra}
+      <circle cx="150" cy="24" r="6" fill="${vColor}" stroke="#fff" stroke-width="1.2"/>
+      <text x="135" y="28" text-anchor="end" fill="#fecaca" font-size="10" font-weight="700">+V${num}</text>
+      <circle cx="150" cy="58" r="6" fill="#3b82f6" stroke="#fff" stroke-width="1.2"/>
+      <text x="135" y="62" text-anchor="end" fill="#bfdbfe" font-size="10" font-weight="700">GND</text>
+    </g>`;
+}
+
+function wire(d, color, width = 3.2, cls = '') {
+  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" class="${cls}"/>`;
+}
+
+function buildDiagram(id) {
+  const fl = heavyLoad ? 'flow-fast' : 'flow';
+  const psuA = heavyLoad ? 'Load: ~3.5–5.0 A (4 motors)' : 'Idle: ~0.2 A';
+  const brdA = heavyLoad ? '~1.8–2.5 A' : '~0.1 A';
+
+  if (id === 'joiner') {
+    return `<svg viewBox="0 0 760 430">
+      <text x="20" y="24" fill="#94a3b8" font-size="11.5" font-weight="700">LEFT ZONE (PSU #1) — SEPARATE +V1</text>
+      <text x="20" y="240" fill="#94a3b8" font-size="11.5" font-weight="700">RIGHT ZONE (PSU #2) — SEPARATE +V2</text>
+
+      ${psuSvg(20, 42, 1, '#ef4444', psuA)}
+      ${psuSvg(20, 260, 2, '#f97316', psuA)}
+
+      <!-- Screw Wire Joiner Block 1 -->
+      <g transform="translate(275,38)">
+        <rect x="0" y="0" width="128" height="92" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.8"/>
+        <text x="64" y="17" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="800">SCREW JOINER #1</text>
+        <!-- +V1 brass channel -->
+        <rect x="14" y="26" width="100" height="22" rx="4" fill="#450a0a" stroke="#ef4444" stroke-width="1.5"/>
+        <circle cx="32" cy="37" r="5" fill="#d97706" stroke="#fef3c7"/><circle cx="96" cy="37" r="5" fill="#d97706" stroke="#fef3c7"/>
+        <text x="64" y="40.5" text-anchor="middle" fill="#fecaca" font-size="9.5" font-weight="700">+V1 BUS</text>
+        <!-- GND1 brass channel -->
+        <rect x="14" y="58" width="100" height="22" rx="4" fill="#172554" stroke="#3b82f6" stroke-width="1.5"/>
+        <circle cx="32" cy="69" r="5" fill="#d97706" stroke="#fef3c7"/><circle cx="96" cy="69" r="5" fill="#d97706" stroke="#fef3c7"/>
+        <text x="64" y="72.5" text-anchor="middle" fill="#bfdbfe" font-size="9.5" font-weight="700">GND #1</text>
+      </g>
+
+      <!-- Screw Wire Joiner Block 2 -->
+      <g transform="translate(275,256)">
+        <rect x="0" y="0" width="128" height="92" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.8"/>
+        <text x="64" y="17" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="800">SCREW JOINER #2</text>
+        <rect x="14" y="26" width="100" height="22" rx="4" fill="#431407" stroke="#f97316" stroke-width="1.5"/>
+        <circle cx="32" cy="37" r="5" fill="#d97706" stroke="#fef3c7"/><circle cx="96" cy="37" r="5" fill="#d97706" stroke="#fef3c7"/>
+        <text x="64" y="40.5" text-anchor="middle" fill="#fed7aa" font-size="9.5" font-weight="700">+V2 BUS</text>
+        <rect x="14" y="58" width="100" height="22" rx="4" fill="#172554" stroke="#3b82f6" stroke-width="1.5"/>
+        <circle cx="32" cy="69" r="5" fill="#d97706" stroke="#fef3c7"/><circle cx="96" cy="69" r="5" fill="#d97706" stroke="#fef3c7"/>
+        <text x="64" y="72.5" text-anchor="middle" fill="#bfdbfe" font-size="9.5" font-weight="700">GND #2</text>
+      </g>
+
+      <!-- Optional inline switches -->
+      <rect x="208" y="53" width="46" height="22" rx="5" fill="#14532d" stroke="#22c55e" stroke-width="1.4"/>
+      <text x="231" y="67.5" text-anchor="middle" fill="#dcfce7" font-size="9.5" font-weight="700">SW1</text>
+      <rect x="208" y="271" width="46" height="22" rx="5" fill="#14532d" stroke="#22c55e" stroke-width="1.4"/>
+      <text x="231" y="285.5" text-anchor="middle" fill="#dcfce7" font-size="9.5" font-weight="700">SW2</text>
+
+      <!-- Single clean GND tie link between blocks -->
+      ${wire('M 339 118 L 339 314', '#3b82f6', 2.4, 'flow')}
+      <rect x="275" y="180" width="128" height="24" rx="5" fill="#0f172a" stroke="#3b82f6" stroke-dasharray="4 3"/>
+      <text x="339" y="195.5" text-anchor="middle" fill="#93c5fd" font-size="9.5" font-weight="700">1× Common GND Link</text>
+
+      <!-- PSU #1 trunks -->
+      ${wire('M 176 66 L 208 66 M 254 66 L 289 75', '#ef4444', 4.2, fl)}
+      ${wire('M 176 100 L 289 107', '#3b82f6', 4.2, fl)}
+      <!-- PSU #2 trunks -->
+      ${wire('M 176 284 L 208 284 M 254 284 L 289 293', '#f97316', 4.2, fl)}
+      ${wire('M 176 318 L 289 325', '#3b82f6', 4.2, fl)}
+
+      <!-- Star branches to 4 Boards (2 wires pinched cleanly into output side of joiner) -->
+      ${wire('M 389 75 L 455 75 L 455 58 L 575 58', '#ef4444', 3.0, fl)}
+      ${wire('M 389 75 L 442 75 L 442 150 L 575 150', '#ef4444', 3.0, fl)}
+      ${wire('M 389 107 L 468 107 L 468 74 L 575 74', '#3b82f6', 3.0, fl)}
+      ${wire('M 389 107 L 428 107 L 428 166 L 575 166', '#3b82f6', 3.0, fl)}
+
+      ${wire('M 389 293 L 455 293 L 455 266 L 575 266', '#f97316', 3.0, fl)}
+      ${wire('M 389 293 L 442 293 L 442 358 L 575 358', '#f97316', 3.0, fl)}
+      ${wire('M 389 325 L 468 325 L 468 282 L 575 282', '#3b82f6', 3.0, fl)}
+      ${wire('M 389 325 L 428 325 L 428 374 L 575 374', '#3b82f6', 3.0, fl)}
+
+      ${boardSvg(575, 22, 1, 'Front-Left', '#ef4444', brdA)}
+      ${boardSvg(575, 114, 2, 'Back-Left', '#ef4444', brdA)}
+      ${boardSvg(575, 230, 3, 'Front-Right', '#f97316', brdA)}
+      ${boardSvg(575, 322, 4, 'Back-Right', '#f97316', brdA)}
+
+      <text x="455" y="213" text-anchor="middle" fill="#4ade80" font-size="11" font-weight="700">✓ 2 branch wires twist together into one screw clamp</text>
+    </svg>`;
+  }
+
+  if (id === 'minipcb') {
+    return `<svg viewBox="0 0 760 430">
+      ${psuSvg(20, 42, 1, '#ef4444', psuA)}
+      ${psuSvg(20, 260, 2, '#f97316', psuA)}
+
+      <!-- Mini 1-Sided FR-2 Power Distribution PCB -->
+      <g transform="translate(245,35)">
+        <rect x="0" y="0" width="185" height="335" rx="12" fill="#2a1d12" stroke="#d97706" stroke-width="2.5"/>
+        <text x="92" y="22" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="800">MINI FR-2 DISTRO PCB</text>
+        <text x="92" y="36" text-anchor="middle" fill="#fdba74" font-size="9.5">45 × 70 mm · F2 UV ~3 min</text>
+
+        <!-- Wide Copper Pour +V1 -->
+        <rect x="16" y="48" width="153" height="44" rx="6" fill="#991b1b" fill-opacity="0.65" stroke="#ef4444" stroke-width="1.6"/>
+        <text x="92" y="74" text-anchor="middle" fill="#fecaca" font-size="10.5" font-weight="800">6 mm COPPER POUR: +V1</text>
+
+        <!-- Shared Wide GND Copper Plane -->
+        <rect x="16" y="112" width="153" height="110" rx="6" fill="#1e3a8a" fill-opacity="0.65" stroke="#3b82f6" stroke-width="1.6"/>
+        <text x="92" y="162" text-anchor="middle" fill="#dbeafe" font-size="11" font-weight="800">SHARED STAR GND PLANE</text>
+        <text x="92" y="178" text-anchor="middle" fill="#93c5fd" font-size="9.5">(10 mm wide copper, 0.35 mm iso)</text>
+
+        <!-- Wide Copper Pour +V2 -->
+        <rect x="16" y="242" width="153" height="44" rx="6" fill="#9a3412" fill-opacity="0.65" stroke="#f97316" stroke-width="1.6"/>
+        <text x="92" y="268" text-anchor="middle" fill="#fed7aa" font-size="10.5" font-weight="800">6 mm COPPER POUR: +V2</text>
+
+        <!-- 6 green 2-pin 5mm screw terminals -->
+        <rect x="8" y="54" width="24" height="72" rx="4" fill="#166534" stroke="#4ade80"/>
+        <text x="20" y="94" text-anchor="middle" fill="#fff" font-size="8.5" font-weight="700" transform="rotate(-90 20 94)">IN 1</text>
+        <rect x="8" y="208" width="24" height="72" rx="4" fill="#166534" stroke="#4ade80"/>
+        <text x="20" y="248" text-anchor="middle" fill="#fff" font-size="8.5" font-weight="700" transform="rotate(-90 20 248)">IN 2</text>
+
+        <rect x="153" y="50" width="24" height="40" rx="4" fill="#166534" stroke="#4ade80"/>
+        <text x="165" y="73" text-anchor="middle" fill="#fff" font-size="8" font-weight="700">B1</text>
+        <rect x="153" y="102" width="24" height="40" rx="4" fill="#166534" stroke="#4ade80"/>
+        <text x="165" y="125" text-anchor="middle" fill="#fff" font-size="8" font-weight="700">B2</text>
+        <rect x="153" y="192" width="24" height="40" rx="4" fill="#166534" stroke="#4ade80"/>
+        <text x="165" y="215" text-anchor="middle" fill="#fff" font-size="8" font-weight="700">B3</text>
+        <rect x="153" y="244" width="24" height="40" rx="4" fill="#166534" stroke="#4ade80"/>
+        <text x="165" y="267" text-anchor="middle" fill="#fff" font-size="8" font-weight="700">B4</text>
+
+        <text x="92" y="314" text-anchor="middle" fill="#86efac" font-size="10" font-weight="700">6× P5mm 2-Pos Screw Terminals</text>
+      </g>
+
+      ${wire('M 176 66 L 210 66 L 210 104 L 253 104', '#ef4444', 4.2, fl)}
+      ${wire('M 176 100 L 200 100 L 200 144 L 253 144', '#3b82f6', 4.2, fl)}
+      ${wire('M 176 284 L 210 284 L 210 296 L 253 296', '#f97316', 4.2, fl)}
+      ${wire('M 176 318 L 200 318 L 200 256 L 253 256', '#3b82f6', 4.2, fl)}
+
+      ${wire('M 422 96 L 495 96 L 495 58 L 575 58', '#ef4444', 3.0, fl)}
+      ${wire('M 422 110 L 508 110 L 508 74 L 575 74', '#3b82f6', 3.0, fl)}
+      ${wire('M 422 150 L 575 150', '#ef4444', 3.0, fl)}
+      ${wire('M 422 164 L 575 164', '#3b82f6', 3.0, fl)}
+
+      ${wire('M 422 242 L 500 242 L 500 266 L 575 266', '#f97316', 3.0, fl)}
+      ${wire('M 422 256 L 486 256 L 486 282 L 575 282', '#3b82f6', 3.0, fl)}
+      ${wire('M 422 296 L 500 296 L 500 358 L 575 358', '#f97316', 3.0, fl)}
+      ${wire('M 422 310 L 486 310 L 486 374 L 575 374', '#3b82f6', 3.0, fl)}
+
+      ${boardSvg(575, 22, 1, 'Front-Left', '#ef4444', brdA)}
+      ${boardSvg(575, 114, 2, 'Back-Left', '#ef4444', brdA)}
+      ${boardSvg(575, 230, 3, 'Front-Right', '#f97316', brdA)}
+      ${boardSvg(575, 322, 4, 'Back-Right', '#f97316', brdA)}
+    </svg>`;
+  }
+
+  if (id === 'solder') {
+    return `<svg viewBox="0 0 760 430">
+      ${psuSvg(20, 42, 1, '#ef4444', psuA)}
+      ${psuSvg(20, 260, 2, '#f97316', psuA)}
+
+      <!-- Soldered + Heatshrink Y-Splice Callouts -->
+      <g>
+        ${wire('M 176 66 L 315 66', '#ef4444', 4.4, fl)}
+        ${wire('M 315 66 C 370 66, 385 58, 575 58', '#ef4444', 3.0, fl)}
+        ${wire('M 315 66 C 370 66, 385 150, 575 150', '#ef4444', 3.0, fl)}
+        <rect x="292" y="54" width="46" height="24" rx="10" fill="#7f1d1d" stroke="#fca5a5" stroke-width="2"/>
+        <text x="315" y="69.5" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">Y + HS</text>
+
+        ${wire('M 176 100 L 315 100', '#3b82f6', 4.4, fl)}
+        ${wire('M 315 100 C 375 100, 395 74, 575 74', '#3b82f6', 3.0, fl)}
+        ${wire('M 315 100 C 375 100, 395 166, 575 166', '#3b82f6', 3.0, fl)}
+        <rect x="292" y="88" width="46" height="24" rx="10" fill="#1e3a8a" stroke="#93c5fd" stroke-width="2"/>
+        <text x="315" y="103.5" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">Y + HS</text>
+      </g>
+
+      <g>
+        ${wire('M 176 284 L 315 284', '#f97316', 4.4, fl)}
+        ${wire('M 315 284 C 370 284, 385 266, 575 266', '#f97316', 3.0, fl)}
+        ${wire('M 315 284 C 370 284, 385 358, 575 358', '#f97316', 3.0, fl)}
+        <rect x="292" y="272" width="46" height="24" rx="10" fill="#7c2d12" stroke="#fdba74" stroke-width="2"/>
+        <text x="315" y="287.5" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">Y + HS</text>
+
+        ${wire('M 176 318 L 315 318', '#3b82f6', 4.4, fl)}
+        ${wire('M 315 318 C 375 318, 395 282, 575 282', '#3b82f6', 3.0, fl)}
+        ${wire('M 315 318 C 375 318, 395 374, 575 374', '#3b82f6', 3.0, fl)}
+        <rect x="292" y="306" width="46" height="24" rx="10" fill="#1e3a8a" stroke="#93c5fd" stroke-width="2"/>
+        <text x="315" y="321.5" text-anchor="middle" fill="#fff" font-size="9" font-weight="800">Y + HS</text>
+      </g>
+
+      <!-- Single GND bridge -->
+      ${wire('M 315 112 L 315 306', '#3b82f6', 2.4, 'flow')}
+
+      <!-- Inset detail: proper Y-splice + strain relief -->
+      <g transform="translate(20,162)">
+        <rect x="0" y="0" width="236" height="78" rx="9" fill="#132036" stroke="#eab308" stroke-width="1.5"/>
+        <text x="12" y="18" fill="#fde047" font-size="10.5" font-weight="800">HOW TO SOLDER A CLEAN Y-SPLICE</text>
+        <text x="12" y="35" fill="#cbd5e1" font-size="10">1. Strip 12 mm, twist 1 trunk + 2 branches inline</text>
+        <text x="12" y="50" fill="#cbd5e1" font-size="10">2. Wet thoroughly with solder (no cold blobs)</text>
+        <text x="12" y="65" fill="#cbd5e1" font-size="10">3. Double-layer heatshrink + zip-tie to 3030 rail</text>
+      </g>
+
+      ${boardSvg(575, 22, 1, 'Front-Left', '#ef4444', brdA)}
+      ${boardSvg(575, 114, 2, 'Back-Left', '#ef4444', brdA)}
+      ${boardSvg(575, 230, 3, 'Front-Right', '#f97316', brdA)}
+      ${boardSvg(575, 322, 4, 'Back-Right', '#f97316', brdA)}
+    </svg>`;
+  }
+
+  if (id === 'direct') {
+    return `<svg viewBox="0 0 760 430">
+      <!-- PSU 1 with dual V+ / V- screw terminals -->
+      <g transform="translate(20,30)">
+        <rect x="0" y="0" width="215" height="136" rx="10" fill="#111c2e" stroke="#ef4444" stroke-width="2.2"/>
+        <text x="14" y="24" fill="#fff" font-size="13" font-weight="800">PSU #1 (Dual Output Screws)</text>
+        <text x="14" y="42" fill="#cbd5e1" font-size="11">MeanWell / Bench / Brick</text>
+        <text x="14" y="59" fill="#ef4444" font-size="11" font-weight="700">${psuA}</text>
+        <text x="14" y="82" fill="#94a3b8" font-size="10">Or stack 2 fork/ring lugs</text>
+        <text x="14" y="96" fill="#94a3b8" font-size="10">under a single V+ / V− screw!</text>
+        <circle cx="196" cy="28" r="6" fill="#ef4444" stroke="#fff"/><text x="182" y="32" text-anchor="end" fill="#fecaca" font-size="9.5" font-weight="700">+V1a</text>
+        <circle cx="196" cy="54" r="6" fill="#ef4444" stroke="#fff"/><text x="182" y="58" text-anchor="end" fill="#fecaca" font-size="9.5" font-weight="700">+V1b</text>
+        <circle cx="196" cy="86" r="6" fill="#3b82f6" stroke="#fff"/><text x="182" y="90" text-anchor="end" fill="#bfdbfe" font-size="9.5" font-weight="700">COM1a</text>
+        <circle cx="196" cy="112" r="6" fill="#3b82f6" stroke="#fff"/><text x="182" y="116" text-anchor="end" fill="#bfdbfe" font-size="9.5" font-weight="700">COM1b</text>
+      </g>
+
+      <!-- PSU 2 with dual V+ / V- screw terminals -->
+      <g transform="translate(20,242)">
+        <rect x="0" y="0" width="215" height="136" rx="10" fill="#111c2e" stroke="#f97316" stroke-width="2.2"/>
+        <text x="14" y="24" fill="#fff" font-size="13" font-weight="800">PSU #2 (Dual Output Screws)</text>
+        <text x="14" y="42" fill="#cbd5e1" font-size="11">MeanWell / Bench / Brick</text>
+        <text x="14" y="59" fill="#f97316" font-size="11" font-weight="700">${psuA}</text>
+        <text x="14" y="82" fill="#94a3b8" font-size="10">Zero inline splices — direct</text>
+        <text x="14" y="96" fill="#94a3b8" font-size="10">dedicated cable to each board!</text>
+        <circle cx="196" cy="28" r="6" fill="#f97316" stroke="#fff"/><text x="182" y="32" text-anchor="end" fill="#fed7aa" font-size="9.5" font-weight="700">+V2a</text>
+        <circle cx="196" cy="54" r="6" fill="#f97316" stroke="#fff"/><text x="182" y="58" text-anchor="end" fill="#fed7aa" font-size="9.5" font-weight="700">+V2b</text>
+        <circle cx="196" cy="86" r="6" fill="#3b82f6" stroke="#fff"/><text x="182" y="90" text-anchor="end" fill="#bfdbfe" font-size="9.5" font-weight="700">COM2a</text>
+        <circle cx="196" cy="112" r="6" fill="#3b82f6" stroke="#fff"/><text x="182" y="116" text-anchor="end" fill="#bfdbfe" font-size="9.5" font-weight="700">COM2b</text>
+      </g>
+
+      <!-- Direct home-run wires -->
+      ${wire('M 222 58 L 575 58', '#ef4444', 3.2, fl)}
+      ${wire('M 222 84 L 440 84 L 440 150 L 575 150', '#ef4444', 3.2, fl)}
+      ${wire('M 222 116 L 465 116 L 465 74 L 575 74', '#3b82f6', 3.2, fl)}
+      ${wire('M 222 142 L 420 142 L 420 166 L 575 166', '#3b82f6', 3.2, fl)}
+
+      ${wire('M 222 270 L 575 270', '#f97316', 3.2, fl)}
+      ${wire('M 222 296 L 440 296 L 440 358 L 575 358', '#f97316', 3.2, fl)}
+      ${wire('M 222 328 L 465 328 L 465 282 L 575 282', '#3b82f6', 3.2, fl)}
+      ${wire('M 222 354 L 420 354 L 420 374 L 575 374', '#3b82f6', 3.2, fl)}
+
+      <!-- Single GND link -->
+      ${wire('M 260 142 L 260 328', '#3b82f6', 2.2, 'flow')}
+      <rect x="270" y="192" width="150" height="24" rx="5" fill="#0f172a" stroke="#3b82f6" stroke-dasharray="4 3"/>
+      <text x="345" y="207.5" text-anchor="middle" fill="#93c5fd" font-size="9.5" font-weight="700">1× Common COM/GND Link</text>
+
+      ${boardSvg(575, 22, 1, 'Front-Left', '#ef4444', brdA)}
+      ${boardSvg(575, 114, 2, 'Back-Left', '#ef4444', brdA)}
+      ${boardSvg(575, 230, 3, 'Front-Right', '#f97316', brdA)}
+      ${boardSvg(575, 322, 4, 'Back-Right', '#f97316', brdA)}
+    </svg>`;
+  }
+
+  // Danger / Anti-patterns diagram
+  return `<svg viewBox="0 0 760 430">
+    <!-- Top box: Paralleling two +V PSUs -->
+    <rect x="16" y="14" width="728" height="190" rx="12" fill="#2a0d16" stroke="#f43f5e" stroke-width="2"/>
+    <text x="32" y="38" fill="#fda4af" font-size="13" font-weight="800">✗ MISTAKE #1: Tying PSU #1 (+V) and PSU #2 (+V) Together</text>
+
+    <rect x="34" y="54" width="142" height="54" rx="8" fill="#18181b" stroke="#f43f5e"/>
+    <text x="105" y="76" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700">PSU #1: 12.08 V</text>
+    <text x="105" y="94" text-anchor="middle" fill="#fca5a5" font-size="10">Slightly higher</text>
+
+    <rect x="34" y="128" width="142" height="54" rx="8" fill="#18181b" stroke="#f43f5e"/>
+    <text x="105" y="150" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700">PSU #2: 11.94 V</text>
+    <text x="105" y="168" text-anchor="middle" fill="#fca5a5" font-size="10">Back-fed by PSU #1!</text>
+
+    ${wire('M 176 81 L 285 81 L 285 155 L 176 155', '#f43f5e', 4.5, 'flow-fast')}
+    ${wire('M 285 118 L 410 118', '#f43f5e', 4.5, 'flow-fast')}
+
+    <circle cx="285" cy="118" r="22" fill="#be123c" stroke="#fff" stroke-width="2"/>
+    <text x="285" y="124" text-anchor="middle" fill="#fff" font-size="18" font-weight="900">✕</text>
+
+    <rect x="420" y="64" width="304" height="114" rx="9" fill="#1c1017" stroke="#fb7185" stroke-dasharray="5 4"/>
+    <text x="436" y="88" fill="#fecdd3" font-size="11.5" font-weight="700">What happens when you tie +V1 to +V2:</text>
+    <text x="436" y="108" fill="#fda4af" font-size="10.5">• Higher-voltage PSU dumps huge current into the</text>
+    <text x="436" y="123" fill="#fda4af" font-size="10.5">  lower-voltage PSU output stage.</text>
+    <text x="436" y="143" fill="#fda4af" font-size="10.5">• Trips over-current / hiccup shutdown randomly,</text>
+    <text x="436" y="158" fill="#fda4af" font-size="10.5">  or permanently kills the weaker power supply.</text>
+
+    <!-- Bottom box: Daisy-chaining all 4 boards -->
+    <rect x="16" y="220" width="728" height="196" rx="12" fill="#29190d" stroke="#f59e0b" stroke-width="2"/>
+    <text x="32" y="244" fill="#fde68a" font-size="13" font-weight="800">✗ MISTAKE #2: Daisy-Chaining Board 1 → Board 2 → Board 3 → Board 4</text>
+
+    <rect x="34" y="274" width="90" height="58" rx="8" fill="#18181b" stroke="#f59e0b"/>
+    <text x="79" y="300" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700">12.00 V</text>
+    <text x="79" y="317" text-anchor="middle" fill="#fcd34d" font-size="10">PSU</text>
+
+    ${wire('M 124 303 L 176 303', '#ef4444', 4.5, 'flow-fast')}
+    ${wire('M 284 303 L 336 303', '#f97316', 3.8, 'flow')}
+    ${wire('M 444 303 L 496 303', '#f59e0b', 3.2, 'flow')}
+    ${wire('M 604 303 L 642 303', '#eab308', 2.6, 'flow')}
+
+    <g transform="translate(176,274)"><rect width="108" height="58" rx="8" fill="#1e293b" stroke="#ef4444"/><text x="54" y="24" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">Board 1</text><text x="54" y="42" text-anchor="middle" fill="#fca5a5" font-size="10">8 A through J3!</text></g>
+    <g transform="translate(336,274)"><rect width="108" height="58" rx="8" fill="#1e293b" stroke="#f97316"/><text x="54" y="24" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">Board 2</text><text x="54" y="42" text-anchor="middle" fill="#fdba74" font-size="10">11.4 V (sag)</text></g>
+    <g transform="translate(496,274)"><rect width="108" height="58" rx="8" fill="#1e293b" stroke="#eab308"/><text x="54" y="24" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">Board 3</text><text x="54" y="42" text-anchor="middle" fill="#fde047" font-size="10">10.7 V (buzz)</text></g>
+    <g transform="translate(642,274)"><rect width="88" height="58" rx="8" fill="#1e293b" stroke="#f43f5e"/><text x="44" y="24" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">Board 4</text><text x="44" y="42" text-anchor="middle" fill="#fda4af" font-size="10">STALLS!</text></g>
+
+    <text x="34" y="366" fill="#fde68a" font-size="11">• All downstream motor current + PWM noise flows through Board 1's tiny J3 screw terminal and copper pads.</text>
+    <text x="34" y="386" fill="#fde68a" font-size="11">• Far boards suffer voltage sag &amp; ground bounce → motors vibrate/stall whenever multiple axes move together.</text>
+  </svg>`;
+}
+
+const CONTENT = {
+  joiner: {
+    title: 'Method 1 — Screw Terminal Wire Joiners (Recommended · In FabLab!)',
+    heading: 'Screw Terminal Wire Joiner Star Hub',
+    desc: 'Screw terminal strips ("chocolate blocks") work just like Wago blocks—no soldering required, completely removable, and already stocked in FabLab.',
+    pros: ['Zero soldering on thick power wires', 'Easy to disconnect 1 board for debugging', 'True star split (equal voltage to both boards)', 'Parts already on hand in FabLab'],
+    cons: ['Takes a small flathead screwdriver', 'Keep screws snug so stranded wire doesn’t loosen'],
+    fablab: '<strong>TERMINAL CONN WIRE JOINERS</strong> → Rotating Electrical Components Tower, <strong>Side 3 Bottom Section, Row 5, Col 1</strong>.<br>Optional kill switches: <strong>SWITCH ROCKER</strong> → Active Components Cabinet, <strong>1.2 Upper Center, Row 8, Col 1–2</strong>.',
+    steps: [
+      'Cut two 2-channel segments from a screw joiner strip (one block per PSU: channel 1 = +V, channel 2 = GND).',
+      'Clamp PSU #1 +V and GND into the left side of Block #1; twist Board 1 & Board 2 branch wires cleanly together and clamp into the right side.',
+      'Repeat on Block #2 for PSU #2 → Board 3 & Board 4 (NEVER bridge +V1 to +V2!).',
+      'Add one short blue jumper from Block #1 GND to Block #2 GND so all 4 boards share one clean ground reference.'
+    ]
+  },
+  minipcb: {
+    title: 'Method 2 — Mini 1-Sided FR-2 Power Distribution PCB',
+    heading: 'Custom Mini FR-2 Busbar PCB (6× Green J3 Terminals)',
+    desc: 'Since you already have the xTool F2 UV dialed in at 145 mm/s × 4 passes, you can etch a tiny 45×70 mm distribution board in ~3 minutes using the exact same 5 mm screw terminals as J3.',
+    pros: ['Cleanest, most professional robot wiring', 'Every board gets its own labeled screw port', 'Ultra-low resistance wide copper pours', 'Easy to snap onto the bottom 3030 rail'],
+    cons: ['Takes ~15 min to laser-etch & solder 6 terminals'],
+    fablab: '<strong>WIRE TO BOARD TERM THT 2 POS P5mm</strong> → Rotating Tower, <strong>Side 1 Top Section, Row 12, Col 3</strong> (6 pieces total).',
+    steps: [
+      'Etch a simple 3-zone copper board: top pour = +V1, wide middle pour = shared GND, bottom pour = +V2 (keep +V1 and +V2 completely isolated!).',
+      'Solder 2 input terminals on the left (PSU #1, PSU #2) and 4 output terminals on the right (Boards 1–4).',
+      'Tin the heavy copper pours with a thin layer of solder for extra ampacity (>15 A capable).'
+    ]
+  },
+  solder: {
+    title: 'Method 3 — Direct Soldered Star Y-Splice + Heatshrink',
+    heading: 'Soldered Star Y-Splice (Zero Extra Connectors)',
+    desc: 'If you want to wire the robot right now using only wire, solder, and heatshrink, a properly strain-relieved Y-splice works great electrically—just keep PSU #1 and PSU #2 +V rails separate.',
+    pros: ['Zero extra parts to hunt down or buy', 'Very low electrical resistance when well-soldered', 'Compact—tucks straight inside the 3030 T-slot'],
+    cons: ['Permanent splice (disconnect boards at their J3 terminals instead)', 'Must strain-relieve with zip-ties so copper doesn’t fatigue'],
+    fablab: '<strong>HEATSHRINK 4.75 / 6.35 / 9.53 mm</strong> → Rotating Tower, <strong>Side 1 Center Row 7 Col 2 / Row 1 Col 1 / Bottom Row 1 Col 1</strong>.',
+    steps: [
+      'Slide heatshrink onto the PSU trunk wire BEFORE soldering!',
+      'Strip 12 mm from 1 PSU trunk wire and 2 equal-length board wires (16–18 AWG); twist all three inline in a neat Y-bundle.',
+      'Solder thoroughly until solder wicks cleanly through every strand, shrink two layers of heatshrink over the joint, and zip-tie both sides to the 3030 frame.',
+      'Build one Y-pair (+V1/GND) for PSU #1 → Boards 1 & 2, and a separate Y-pair (+V2/GND) for PSU #2 → Boards 3 & 4.'
+    ]
+  },
+  direct: {
+    title: 'Method 4 — Direct Dual-Terminal Home-Runs from Each PSU',
+    heading: 'Direct Home-Runs (If Your PSUs Have Dual Output Screws)',
+    desc: 'Many industrial 12 V / 24 V supplies (like MeanWell LRS-150/350) already have 2× +V screws and 2× COM/GND screws on the output block—meaning zero splices or joiners at all.',
+    pros: ['Zero extra joints or failure points', 'Lowest possible voltage drop to every board', 'Trivial to swap or probe any board individually'],
+    cons: ['Only works if your PSUs have screw-terminal outputs (not sealed barrel plugs)'],
+    fablab: 'Check your PSU output strip first—if it has only 1× +V screw per PSU, stack two crimped fork lugs or use Method 1 (Screw Joiners).',
+    steps: [
+      'Run two dedicated 16–18 AWG pairs straight from PSU #1 output screws to Board 1 (J3) and Board 2 (J3).',
+      'Run two dedicated 16–18 AWG pairs straight from PSU #2 output screws to Board 3 (J3) and Board 4 (J3).',
+      'Add a single wire linking PSU #1 COM (GND) to PSU #2 COM (GND); leave +V1 and +V2 strictly isolated.'
+    ]
+  },
+  avoid: {
+    title: '⚠️ Anti-Patterns — Two Wiring Mistakes to Avoid',
+    heading: 'Why Paralleling PSUs or Daisy-Chaining Fails',
+    desc: 'Both of these look tempting when wiring 4 boards, but both cause mysterious stalling, overheating, or dead power supplies.',
+    pros: ['DO: 1 PSU → 2 Boards (separate +V1 & +V2)', 'DO: True star split with 16–18 AWG wire', 'DO: Single common GND point', 'DO: Keep C1/C2 220 µF caps on every board'],
+    cons: ['DON’T tie PSU #1 +V to PSU #2 +V', 'DON’T daisy-chain Board 1 → 2 → 3 → 4', 'DON’T use thin 24–26 AWG Dupont jumpers for VMOT', 'DON’T hot-plug motors while 12 V is live'],
+    fablab: '<strong>Quick Sanity Test Before Power-On:</strong> With PSUs unplugged, check continuity across every board’s J3 (+V to GND should climb into kΩ, never 0 Ω) and confirm <strong>∞ Ω (open)</strong> between +V1 and +V2!',
+    steps: [
+      'Always power on one PSU zone (Boards 1 & 2) first and verify steady ~12 V at J3 before bringing up PSU #2 (Boards 3 & 4).',
+      'Keep USB cables connected via one hub so all 4 XIAOs share clean logic ground.'
+    ]
+  }
+};
+
+function render() {
+  const c = CONTENT[activeId];
+  document.getElementById('stageTitle').textContent = c.title;
+  document.getElementById('svgHost').innerHTML = buildDiagram(activeId);
+  document.getElementById('sideCard').innerHTML = `
+    <h2>${c.heading}</h2>
+    <p>${c.desc}</p>
+    <div class="pros-cons">
+      <div class="box">
+        <h3 style="color:#4ade80">${activeId === 'avoid' ? 'Do This Instead' : 'Pros'}</h3>
+        <ul>${c.pros.map(x => `<li>${x}</li>`).join('')}</ul>
+      </div>
+      <div class="box">
+        <h3 style="color:${activeId === 'avoid' ? '#fda4af' : '#facc15'}">${activeId === 'avoid' ? 'Never Do This' : 'Watch Out'}</h3>
+        <ul>${c.cons.map(x => `<li>${x}</li>`).join('')}</ul>
+      </div>
+    </div>
+    <div class="fablab-box">
+      <h3>FabLab Parts &amp; Tip</h3>
+      <div>${c.fablab}</div>
+    </div>
+    <div>
+      <strong style="font-size:12px;color:#93a4bd;text-transform:uppercase;letter-spacing:.05em">Wiring Steps</strong>
+      <ol class="steps-list" style="margin-top:6px">${c.steps.map(x => `<li>${x}</li>`).join('')}</ol>
+    </div>
+  `;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.id === activeId));
+}
+
+document.getElementById('tabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.tab');
+  if (!btn) return;
+  activeId = btn.dataset.id;
+  render();
+});
+
+document.getElementById('loadToggle').addEventListener('click', (e) => {
+  heavyLoad = !heavyLoad;
+  e.target.classList.toggle('on', heavyLoad);
+  e.target.textContent = heavyLoad ? '⚡ Load: 8 Motors Running (~4 A/PSU)' : '⏸ Load: Idle (~0.2 A/PSU)';
+  render();
+});
+
+render();
+</script>
+</body>
+</html>
