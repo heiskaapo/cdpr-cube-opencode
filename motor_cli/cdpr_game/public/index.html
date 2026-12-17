@@ -58,6 +58,8 @@
     .dot.ok { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
     .dot.err { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
     .coords { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 500; font-size: 12.5px; }
+    .horizon { font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; color: var(--warn); }
+    .horizon.ok { color: var(--ok); }
     .status-line {
       padding: 7px 13px; border-radius: 12px; font-size: 12px; color: #cbd5e1;
       line-height: 1.35;
@@ -222,9 +224,10 @@
   <div class="top-left">
     <div class="glass tele-pill">
       <span class="badge"><span id="dotRig" class="dot"></span><span id="txtRig">Preview Mode</span></span>
-      <span id="coords" class="coords">X 0 · Y 0 · Z 270</span>
+      <span id="coords" class="coords">X 0 · Y 0 · Z 240</span>
+      <span id="horizonBadge" class="horizon">Horizon --</span>
     </div>
-    <div id="statusLine" class="glass status-line">WASD moves X/Y · E/Q moves Up/Down · Click Connect &amp; Lock 8 to fly live.</div>
+    <div id="statusLine" class="glass status-line">WASD X/Y · E/Q Z · Z/C Yaw · H Home &amp; Level</div>
   </div>
 
   <div class="glass top-center">
@@ -237,7 +240,7 @@
   <div class="top-right">
     <div class="tr-btns">
       <button id="btnToggleQr" class="btn glass">Phone Cam</button>
-      <button id="btnToggleDrawer" class="btn glass">Tension &amp; Setup</button>
+      <button id="btnToggleDrawer" class="btn glass">Tension &amp; Homing</button>
     </div>
     <div id="qrCard" class="glass qr-card">
       <div class="qr-title">Scan for Cradle Cam + IMU</div>
@@ -246,13 +249,14 @@
     </div>
     <div id="drawer" class="glass drawer hidden">
       <div class="drawer-head">
-        <span>8-CABLE TENSION &amp; MAP</span>
+        <span>8-HOOK TENSION &amp; HOMING</span>
         <span id="speedBadge">40 mm/s</span>
       </div>
       <div class="drawer-actions">
-        <button id="btnCalibrate3D" class="sm-btn" style="grid-column:span 2;background:rgba(56,189,248,0.18);border-color:rgba(56,189,248,0.5);color:#e0f2fe;font-weight:600">Calibrate 3D Motor Positions (IMU)</button>
+        <button id="btnHomeLevel2" class="sm-btn" style="background:rgba(56,189,248,0.18);border-color:rgba(56,189,248,0.5);color:#e0f2fe;font-weight:600">Home &amp; Level</button>
+        <button id="btnLevelOnly" class="sm-btn">Level Horizon Only</button>
         <button id="btnAutoTension2" class="sm-btn">Auto-Tension 6 UART</button>
-        <button id="btnZeroOrigin" class="sm-btn">Zero Center</button>
+        <button id="btnZeroOrigin" class="sm-btn">Set Home Here</button>
         <button id="btnLockAll" class="sm-btn">Lock All 8</button>
         <button id="btnFreeAll" class="sm-btn">Release Free</button>
       </div>
@@ -270,16 +274,16 @@
       <div id="kD" class="k">D</div>
     </div>
     <div class="key-legend">
-      <div><strong>W/A/S/D</strong> Horizontal X/Y</div>
-      <div><strong>E / Q</strong> Up / Down Z</div>
-      <div><strong>1 / 2 / 3</strong> Speed · <strong>H</strong> Center</div>
+      <div><strong>W/A/S/D</strong> Move X/Y · <strong>E/Q</strong> Up/Down</div>
+      <div><strong>Z / C</strong> Square Yaw · <strong>H</strong> Home &amp; Level</div>
+      <div><strong>1 / 2 / 3</strong> Speed · <strong>Space</strong> Freeze</div>
     </div>
   </div>
 
   <div id="camPip" class="glass cam-pip">
     <div id="camView" class="cam-view" title="Click to expand/shrink FPV camera">
       <img id="camImg" alt="" style="display:none" />
-      <div id="camPlaceholder" class="cam-placeholder">Scan Phone Cam QR for live cradle FPV + accelerometer</div>
+      <div id="camPlaceholder" class="cam-placeholder">Scan Phone Cam QR for live cradle FPV + horizon leveling</div>
       <div class="cam-crosshair"></div>
       <div id="camTag" class="cam-tag">CAM OFF</div>
     </div>
@@ -292,7 +296,7 @@
   <div class="glass bottom-bar">
     <button id="btnConnect" class="btn primary">Connect &amp; Lock 8</button>
     <button id="btnTension" class="btn ok">Auto-Tension</button>
-    <button id="btnHome" class="btn">Center (H)</button>
+    <button id="btnHome" class="btn">Home &amp; Level (H)</button>
     <button id="btnFreeze" class="btn danger">FREEZE (Space)</button>
   </div>
 

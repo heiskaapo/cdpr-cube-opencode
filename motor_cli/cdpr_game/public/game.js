@@ -3,13 +3,27 @@ import { OrbitControls } from '/vendor/OrbitControls.js';
 import { renderQrSvg } from '/qr.js';
 
 const MM = 0.001;
+// Map CAD Z-up (x, y, z) mm -> Three.js Y-up (x, z - 240, -y) metres
 function cadToThree(p) {
   return new THREE.Vector3(p[0] * MM, (p[2] - 240) * MM, -p[1] * MM);
 }
 
-// ---------------------------------------------------------------------------
-// Subtle Web Audio Arcade Chime (zero external assets)
-// ---------------------------------------------------------------------------
+// Match server.js exact 6-DOF lug rotation
+function transformLugMm(pos, rotDeg, lug) {
+  const rx = (rotDeg[1] * Math.PI) / 180;
+  const ry = (rotDeg[0] * Math.PI) / 180;
+  const rz = (rotDeg[2] * Math.PI) / 180;
+  const cx = Math.cos(rx), sx = Math.sin(rx);
+  const cy = Math.cos(ry), sy = Math.sin(ry);
+  const cz = Math.cos(rz), sz = Math.sin(rz);
+  let [x, y, z] = lug;
+  const y1 = y * cx - z * sx, z1 = y * sx + z * cx, x1 = x;
+  const x2 = x1 * cy + z1 * sy, z2 = -x1 * sy + z1 * cy, y2 = y1;
+  const x3 = x2 * cz - y2 * sz, y3 = x2 * sz + y2 * cz, z3 = z2;
+  return [pos[0] + x3, pos[1] + y3, pos[2] + z3];
+}
+
+// Subtle Web Audio chime
 let audioCtx = null;
 function playChime(streak = 1) {
   try {
@@ -32,16 +46,16 @@ function playChime(streak = 1) {
 }
 
 // ---------------------------------------------------------------------------
-// Three.js 3D Arena
+// Three.js 3D Arena — Precise 3030 Cube, 8 Green Twist-In Hooks & Green Cradle
 // ---------------------------------------------------------------------------
 const wrap = document.getElementById('canvasWrap');
 const labelsEl = document.getElementById('labels');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x070b12);
-scene.fog = new THREE.FogExp2(0x070b12, 0.35);
+scene.fog = new THREE.FogExp2(0x070b12, 0.32);
 
 const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.02, 20);
-camera.position.set(0.68, 0.36, 0.78);
+camera.position.set(0.68, 0.34, 0.78);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -50,13 +64,13 @@ wrap.appendChild(renderer.domElement);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
-controls.target.set(0, 0.03, 0);
+controls.target.set(0, 0, 0);
 
-scene.add(new THREE.AmbientLight(0xdbeafe, 0.8));
-const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+scene.add(new THREE.AmbientLight(0xdbeafe, 0.85));
+const sun = new THREE.DirectionalLight(0xffffff, 1.25);
 sun.position.set(1.1, 1.8, 1.0);
 scene.add(sun);
-const cyanLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
+const cyanLight = new THREE.DirectionalLight(0x38bdf8, 0.5);
 cyanLight.position.set(-1.0, 0.4, -1.2);
 scene.add(cyanLight);
 
@@ -64,38 +78,57 @@ const grid = new THREE.GridHelper(1.4, 14, 0x1e293b, 0x0f172a);
 grid.position.y = -0.24;
 scene.add(grid);
 
-// 3030 aluminum extrusion cube (560x560x480 mm)
 function buildCubeFrame() {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.3 });
+  const alu = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.32 });
+  const gussetMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.55, roughness: 0.4 });
   const r = 0.030, cx = 0.265, cy = 0.265, h = 0.480;
+
+  // 4 vertical corner posts
   for (const sx of [-1, 1]) {
     for (const sy of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(r, h, r), mat);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(r, h, r), alu);
       post.position.set(sx * cx, 0, -sy * cy);
       g.add(post);
     }
   }
+  // 4 bottom + 4 top perimeter horizontal rails
   for (const zMm of [15, 465]) {
     const y = (zMm - 240) * MM;
     for (const sy of [-1, 1]) {
-      const rx = new THREE.Mesh(new THREE.BoxGeometry(0.500, r, r), mat);
+      const rx = new THREE.Mesh(new THREE.BoxGeometry(0.500, r, r), alu);
       rx.position.set(0, y, -sy * cy);
       g.add(rx);
     }
     for (const sx of [-1, 1]) {
-      const rz = new THREE.Mesh(new THREE.BoxGeometry(r, r, 0.500), mat);
+      const rz = new THREE.Mesh(new THREE.BoxGeometry(r, r, 0.500), alu);
       rz.position.set(sx * cx, y, 0);
       g.add(rz);
     }
   }
-  // Subtle glowing safe workspace volume wireframe
-  const safeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.250, 0.245, 0.220));
+  // 2 inner bottom cross-rails visible in the robot photos
+  for (const yMm of [-95, 95]) {
+    const cross = new THREE.Mesh(new THREE.BoxGeometry(0.500, r, r), alu);
+    cross.position.set(0, (15 - 240) * MM, -yMm * MM);
+    g.add(cross);
+  }
+  // Subtle corner gusset blocks beside the 8 hooks
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const zMm of [44, 436]) {
+        const gus = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, 0.026), gussetMat);
+        gus.position.set(sx * 0.237, (zMm - 240) * MM, -sy * 0.265);
+        g.add(gus);
+      }
+    }
+  }
+  // Safe workspace wireframe centered at (0, 0, 240) mm
+  const safeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.240, 0.260, 0.230));
   const safeBox = new THREE.LineSegments(
     safeGeo,
     new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.14 })
   );
-  safeBox.position.copy(cadToThree([0, 0, 262.5]));
+  safeBox.position.copy(cadToThree([0, 0, 240]));
   g.add(safeBox);
 
   // Front edge indicator (-Y = front)
@@ -109,34 +142,45 @@ function buildCubeFrame() {
 }
 scene.add(buildCubeFrame());
 
-// Cradle + Phone 3D player avatar
+// Exact green phone cradle matching photos: long axis along Y (190 mm), short axis along X (92 mm)
 const cradleGroup = new THREE.Group();
-const cradlePlate = new THREE.Mesh(
-  new THREE.BoxGeometry(0.190, 0.014, 0.092),
-  new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.35, roughness: 0.4 })
-);
+const cradleMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.42, metalness: 0.08 });
+// Main cradle frame rails (open center cutouts matching the real printed green crib)
+const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.190), cradleMat);
+sideL.position.x = -0.040;
+const sideR = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.190), cradleMat);
+sideR.position.x = 0.040;
+const barF = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.014), cradleMat);
+barF.position.z = 0.088;
+const barB = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.014), cradleMat);
+barB.position.z = -0.088;
+const barMid = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.006, 0.018), cradleMat);
+barMid.position.y = -0.005;
+cradleGroup.add(sideL, sideR, barF, barB, barMid);
+
+// Phone sitting neatly inside the green cradle (long axis along Y!)
 const phoneGlass = new THREE.Mesh(
-  new THREE.BoxGeometry(0.156, 0.006, 0.072),
-  new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.55, roughness: 0.15 })
+  new THREE.BoxGeometry(0.072, 0.008, 0.158),
+  new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0284c7, emissiveIntensity: 0.45, roughness: 0.15 })
 );
-phoneGlass.position.y = 0.008;
-const cradleRing = new THREE.Mesh(
-  new THREE.RingGeometry(0.056, 0.062, 32),
-  new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+phoneGlass.position.y = 0.005;
+// Subtle front/top-of-phone dot (+Y -> -Z in Three)
+const phoneFwdDot = new THREE.Mesh(
+  new THREE.SphereGeometry(0.004, 10, 10),
+  new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
 );
-cradleRing.rotation.x = -Math.PI / 2;
-cradleRing.position.y = 0.013;
-cradleGroup.add(cradlePlate, phoneGlass, cradleRing);
+phoneFwdDot.position.set(0, 0.011, -0.070);
+cradleGroup.add(phoneGlass, phoneFwdDot);
 scene.add(cradleGroup);
 
-// Live phone accelerometer vector arrow attached to cradle
+// Live phone accelerometer vector arrow
 const imuArrow = new THREE.ArrowHelper(
   new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 0.001, 0x34d399, 0.026, 0.014
 );
 imuArrow.visible = false;
 scene.add(imuArrow);
 
-// Floor shadow reticle directly below cradle (huge depth-perception aid!)
+// Floor shadow reticle + drop line
 const floorShadow = new THREE.Mesh(
   new THREE.RingGeometry(0.025, 0.045, 28),
   new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })
@@ -152,7 +196,7 @@ const dropLine = new THREE.Line(
 );
 scene.add(dropLine);
 
-// Flight ribbon trail
+// Flight trail
 const TRAIL_MAX = 90;
 const trailPoints = [];
 const trailGeo = new THREE.BufferGeometry();
@@ -164,7 +208,7 @@ const trailLine = new THREE.Line(
 );
 scene.add(trailLine);
 
-// Holographic golden target ring (Ring Rush game mode)
+// Holographic golden target ring
 const targetGroup = new THREE.Group();
 const targetTorus = new THREE.Mesh(
   new THREE.TorusGeometry(0.036, 0.0045, 14, 36),
@@ -182,7 +226,6 @@ targetFloor.rotation.x = -Math.PI / 2;
 targetGroup.add(targetTorus, targetCore);
 scene.add(targetGroup, targetFloor);
 
-// Celebration spark burst pool
 const sparks = [];
 const sparkGeo = new THREE.SphereGeometry(0.005, 8, 8);
 function spawnSparks(pos3) {
@@ -198,40 +241,45 @@ function spawnSparks(pos3) {
   }
 }
 
-// 8 Live cables + anchor dots + 3D tags
-const cableVisuals = {}; // motorId -> { line, dot, labelEl, anchorMm, lugMm }
-function syncMotorVisuals(motors) {
+// 8 Green Twist-In Hook Eyelets + Live Cables (no motor positions!)
+const hookMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x14532d, roughness: 0.35 });
+const hookGeo = new THREE.TorusGeometry(0.0065, 0.0024, 10, 20);
+const cableVisuals = {};
+
+function syncHookVisuals(motors) {
   for (const m of motors) {
     if (!cableVisuals[m.id]) {
-      const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.011, 14, 14),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0c4a6e, roughness: 0.3 })
-      );
-      scene.add(dot);
+      const ring = new THREE.Mesh(hookGeo, hookMat.clone());
+      // Loop sits parallel to the front/back X-rail (in XY-vertical plane facing inward)
+      ring.rotation.y = 0;
+      scene.add(ring);
+
       const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.72 }));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.72 }));
       scene.add(line);
+
       const labelEl = document.createElement('div');
       labelEl.className = 'tag3d';
       labelsEl.appendChild(labelEl);
-      cableVisuals[m.id] = { dot, line, labelEl, anchor: m.anchor, lug: m.lug, corner: m.corner, hz: 0 };
+
+      cableVisuals[m.id] = { ring, line, labelEl, hook: m.hook, lug: m.lug, corner: m.corner };
     }
     const cv = cableVisuals[m.id];
-    cv.anchor = m.anchor;
+    cv.hook = m.hook;
     cv.lug = m.lug;
     cv.corner = m.corner;
-    cv.hz = m.hz || 0;
-    cv.dot.position.copy(cadToThree(m.anchor));
-    cv.labelEl.textContent = `M${m.id} ${m.corner.replace('_', ' ')}`;
+    cv.ring.position.copy(cadToThree(m.hook));
+    cv.labelEl.textContent = `M${m.id} · ${m.corner.replace('_', ' ')}`;
   }
 }
 
 // ---------------------------------------------------------------------------
-// Game & Control State
+// UI State & Controls
 // ---------------------------------------------------------------------------
 const dotRig = document.getElementById('dotRig');
 const txtRig = document.getElementById('txtRig');
 const coordsEl = document.getElementById('coords');
+const horizonBadge = document.getElementById('horizonBadge');
 const statusLine = document.getElementById('statusLine');
 const scoreVal = document.getElementById('scoreVal');
 const streakVal = document.getElementById('streakVal');
@@ -254,7 +302,8 @@ const motorListEl = document.getElementById('motorList');
 const speedBadge = document.getElementById('speedBadge');
 const btnConnect = document.getElementById('btnConnect');
 const btnTension = document.getElementById('btnTension');
-const btnCalibrate3D = document.getElementById('btnCalibrate3D');
+const btnHomeLevel2 = document.getElementById('btnHomeLevel2');
+const btnLevelOnly = document.getElementById('btnLevelOnly');
 const btnAutoTension2 = document.getElementById('btnAutoTension2');
 const btnZeroOrigin = document.getElementById('btnZeroOrigin');
 const btnLockAll = document.getElementById('btnLockAll');
@@ -270,21 +319,23 @@ let camStreamAttached = false;
 let phoneImuActive = false;
 const imuTargetQuat = new THREE.Quaternion();
 const smoothImuAcc = new THREE.Vector3();
+
 let ringMode = true;
 let score = 0;
 let streak = 0;
-let targetPosMm = [75, 45, 315];
-let livePosMm = [0, 0, 270];
-let renderPosMm = [0, 0, 270];
+let targetPosMm = [70, 50, 290];
+let livePosMm = [0, 0, 240];
+let renderPosMm = [0, 0, 240];
+let liveRotDeg = [0, 0, 0];
+let renderRotDeg = [0, 0, 0];
 let liveHz = {};
 
 function spawnNextTarget() {
   for (let tries = 0; tries < 20; tries++) {
-    const x = Math.round((Math.random() * 2 - 1) * 95);
-    const y = Math.round((Math.random() * 2 - 1) * 80);
-    const z = Math.round(175 + Math.random() * 175);
-    const d = Math.hypot(x - livePosMm[0], y - livePosMm[1], z - livePosMm[2]);
-    if (d >= 70) {
+    const x = Math.round((Math.random() * 2 - 1) * 90);
+    const y = Math.round((Math.random() * 2 - 1) * 85);
+    const z = Math.round(145 + Math.random() * 190);
+    if (Math.hypot(x - livePosMm[0], y - livePosMm[1], z - livePosMm[2]) >= 65) {
       targetPosMm = [x, y, z];
       return;
     }
@@ -313,6 +364,7 @@ qrUrl.addEventListener('click', () => {
     setTimeout(() => { qrUrl.textContent = lastQrText; }, 1200);
   }
 });
+
 btnRingMode.addEventListener('click', () => {
   ringMode = !ringMode;
   btnRingMode.textContent = ringMode ? 'Rings ON' : 'Free Fly';
@@ -329,12 +381,13 @@ btnTension.addEventListener('click', () => {
   drawer.classList.remove('hidden');
   post('/api/tension/auto');
 });
-btnCalibrate3D.addEventListener('click', () => post('/api/calibrate', { pullMm: 12, rpm: 45, cycles: 3 }));
 btnAutoTension2.addEventListener('click', () => post('/api/tension/auto'));
+btnHome.addEventListener('click', () => post('/api/home-level', { recenter: true }));
+btnHomeLevel2.addEventListener('click', () => post('/api/home-level', { recenter: true }));
+btnLevelOnly.addEventListener('click', () => post('/api/home-level', { recenter: false }));
 btnZeroOrigin.addEventListener('click', () => post('/api/zero'));
 btnLockAll.addEventListener('click', () => post('/api/rig/hold', { on: true }));
 btnFreeAll.addEventListener('click', () => post('/api/rig/hold', { on: false }));
-btnHome.addEventListener('click', () => post('/api/home'));
 btnFreeze.addEventListener('click', () => post('/api/rig/estop', { release: false }));
 
 function renderMotorDrawer(st) {
@@ -347,15 +400,15 @@ function renderMotorDrawer(st) {
     const sgText = m.sg ? `SG ${m.sg.sg ?? '--'}/${m.sg.thresh} ${m.sg.state}` : (m.online ? `UART 1/${m.mres}` : `STEP/DIR 1/${m.mres}`);
     card.innerHTML = `
       <div class="m-top">
-        <span class="m-title" data-swap="${m.id}" title="Click two motors to swap corners">M${m.id}</span>
+        <span class="m-title" data-swap="${m.id}" title="Click two motors to swap hooks">M${m.id}</span>
         <span class="m-corner">${m.corner.replace('_', ' ')} (${m.reelDir > 0 ? '+IN' : '-IN'})</span>
         <span class="m-badge ${m.online ? 'uart' : ''}">${sgText}</span>
       </div>
       <div class="m-btns">
-        <button class="sm-btn" data-reel-in="${m.id}" title="Hold to reel IN (others stay held)">Hold +IN</button>
-        <button class="sm-btn" data-reel-out="${m.id}" title="Hold to let OUT (others stay held)">Hold -OUT</button>
-        ${m.online ? `<button class="sm-btn" data-ten="${m.id}">Auto</button>` : `<button class="sm-btn" data-pulse="${m.id}">Pulse</button>`}
-        <button class="sm-btn" data-flip="${m.id}" title="Flip reel-in direction & save">Flip</button>
+        <button class="sm-btn" data-reel-in="${m.id}">Hold +IN</button>
+        <button class="sm-btn" data-reel-out="${m.id}">Hold -OUT</button>
+        ${m.online ? `<button class="sm-btn" data-ten="${m.id}">Auto</button>` : ''}
+        <button class="sm-btn" data-flip="${m.id}">Flip</button>
       </div>
     `;
     const stopReel = () => post('/api/tension/reel', { motorId: m.id, dir: 0 });
@@ -372,7 +425,6 @@ function renderMotorDrawer(st) {
       const t = ev.target;
       if (t.dataset.reelIn || t.dataset.reelOut) return;
       if (t.dataset.ten) return post('/api/tension/one', { motorId: m.id });
-      if (t.dataset.pulse) return post('/api/motor/pulse', { motorId: m.id });
       if (t.dataset.flip) return post('/api/motor/flip', { motorId: m.id });
       if (t.dataset.swap) {
         if (swapSource === null) { swapSource = m.id; renderMotorDrawer(st); }
@@ -384,9 +436,22 @@ function renderMotorDrawer(st) {
   }
 }
 
+function updateHorizonBadge(h) {
+  if (!h) {
+    horizonBadge.textContent = 'Horizon --';
+    horizonBadge.classList.remove('ok');
+    return;
+  }
+  horizonBadge.textContent = h.levelOk
+    ? `LEVEL ✓ (${h.roll}°, ${h.pitch}°)`
+    : `R ${h.roll}° · P ${h.pitch}°`;
+  horizonBadge.classList.toggle('ok', Boolean(h.levelOk));
+}
+
 function applyState(st) {
   appState = st;
   if (Array.isArray(st.pilot?.pos)) livePosMm = st.pilot.pos.slice();
+  if (Array.isArray(st.pilot?.rot)) liveRotDeg = st.pilot.rot.slice();
 
   if (st.rig.connected) {
     const held = (st.motors || []).filter((m) => m.held).length;
@@ -412,16 +477,18 @@ function applyState(st) {
     btnConnect.classList.add('primary');
   }
 
-  btnTension.disabled = !st.rig.connected || st.tension.running || st.cal?.running;
+  const busy = st.tension.running || st.homing?.running;
+  btnTension.disabled = !st.rig.connected || busy;
   btnTension.textContent = st.tension.running ? `Tensioning M${st.tension.activeMotor || ''}...` : 'Auto-Tension';
-  btnCalibrate3D.disabled = !st.rig.connected || !st.phone?.imuOnline || st.cal?.running || st.tension.running;
-  btnCalibrate3D.textContent = st.cal?.running
-    ? (st.cal.stage === 'verifying' ? 'Verifying X/Y/Z Axes...' : `Calibrating M${st.cal.activeMotor || ''}...`)
-    : 'Calibrate 3D Motor Positions (IMU)';
+  btnHome.disabled = !st.rig.connected || busy;
+  btnHome.textContent = st.homing?.running ? `Homing (${st.homing.stage})...` : 'Home & Level (H)';
+  btnHomeLevel2.disabled = btnHome.disabled;
+  btnLevelOnly.disabled = btnHome.disabled;
+
   speedBadge.textContent = `${st.pilot.speedMmS} mm/s`;
   statusLine.textContent = st.pilot.status || '';
+  updateHorizonBadge(st.phone?.horizon);
 
-  // Phone QR URL + Camera MJPEG PiP state
   const phoneUrl = st.tunnelUrl ? `${st.tunnelUrl}/phone` : `${st.lanUrl}/phone`;
   if (phoneUrl !== lastQrText) {
     lastQrText = phoneUrl;
@@ -457,12 +524,12 @@ function applyState(st) {
     }
   }
 
-  syncMotorVisuals(st.motors || []);
+  syncHookVisuals(st.motors || []);
   renderMotorDrawer(st);
 }
 
 // ---------------------------------------------------------------------------
-// Keyboard 3-Axis Flight Input (WASD + E/Q + Arrow keys + Speed gears)
+// Keyboard Controls: WASD (X/Y) + E/Q (Z) + Z/C (Yaw) + H (Home & Level)
 // ---------------------------------------------------------------------------
 const heldKeys = new Set();
 const keyEls = {
@@ -481,7 +548,8 @@ function currentAxes() {
              (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0);
   const vz = (heldKeys.has('KeyE') || heldKeys.has('PageUp') ? 1 : 0) -
              (heldKeys.has('KeyQ') || heldKeys.has('PageDown') ? 1 : 0);
-  return { vx, vy, vz };
+  const vyaw = (heldKeys.has('KeyZ') ? 1 : 0) - (heldKeys.has('KeyC') ? 1 : 0);
+  return { vx, vy, vz, vyaw };
 }
 
 function updateKeyCaps() {
@@ -493,7 +561,7 @@ function updateKeyCaps() {
 let lastSentZero = true;
 function sendDriveNow() {
   const axes = currentAxes();
-  const active = axes.vx !== 0 || axes.vy !== 0 || axes.vz !== 0;
+  const active = axes.vx !== 0 || axes.vy !== 0 || axes.vz !== 0 || axes.vyaw !== 0;
   if (!active && lastSentZero) return;
   lastSentZero = !active;
   post('/api/drive', axes).catch(() => {});
@@ -512,10 +580,10 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Digit1') { post('/api/speed', { speedMmS: 20 }); return; }
     if (e.code === 'Digit2') { post('/api/speed', { speedMmS: 40 }); return; }
     if (e.code === 'Digit3') { post('/api/speed', { speedMmS: 65 }); return; }
-    if (e.code === 'KeyH') { post('/api/home'); return; }
+    if (e.code === 'KeyH') { post('/api/home-level', { recenter: true }); return; }
     if (e.code === 'KeyT') { drawer.classList.toggle('hidden'); return; }
   }
-  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.code)) {
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyZ', 'KeyC', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.code)) {
     e.preventDefault();
     heldKeys.add(e.code);
     updateKeyCaps();
@@ -538,7 +606,6 @@ window.addEventListener('blur', () => {
   }
 });
 
-// Heartbeat stream while keys are held (keeps server watchdog alive cleanly)
 setInterval(() => {
   if (heldKeys.size > 0) sendDriveNow();
 }, 90);
@@ -549,6 +616,7 @@ es.addEventListener('state', (e) => applyState(JSON.parse(e.data)));
 es.addEventListener('pose', (e) => {
   const d = JSON.parse(e.data);
   if (Array.isArray(d.pos)) livePosMm = d.pos;
+  if (Array.isArray(d.rot)) liveRotDeg = d.rot;
   if (d.hz) liveHz = d.hz;
 });
 es.addEventListener('sg', (e) => {
@@ -566,7 +634,7 @@ es.addEventListener('imu', (e) => {
   const s = d.latest;
   if (!s) return;
   phoneImuActive = true;
-  // Real-time phone gravity tilt applied to 3D cradle
+  if (d.horizon) updateHorizonBadge(d.horizon);
   const g = new THREE.Vector3(s.gx || 0, s.gz || 9.81, -(s.gy || 0));
   if (g.length() > 2) {
     g.normalize();
@@ -576,8 +644,8 @@ es.addEventListener('imu', (e) => {
   const ay = s.hasLinAcc ? s.ay : s.gy;
   const az = s.hasLinAcc ? s.az : (s.gz - 9.81);
   smoothImuAcc.lerp(new THREE.Vector3(ax, az, -ay), 0.35);
-  const gForce = Math.hypot(s.gx || 0, s.gy || 0, s.gz || 9.81) / 9.81;
-  imuReadout.textContent = `${d.rateHz || 0}Hz · ${gForce.toFixed(2)}G · a(${ax.toFixed(1)}, ${ay.toFixed(1)}, ${az.toFixed(1)})`;
+  const h = d.horizon;
+  imuReadout.textContent = `${d.rateHz || 0}Hz · R ${h ? h.roll : 0}° P ${h ? h.pitch : 0}° · ${h ? h.gForce : 1}G`;
 });
 
 // ---------------------------------------------------------------------------
@@ -592,14 +660,17 @@ function animate() {
   const t = clock.elapsedTime;
   controls.update();
 
-  // Smoothly interpolate cradle render position
-  for (let i = 0; i < 3; i++) renderPosMm[i] += (livePosMm[i] - renderPosMm[i]) * 0.35;
+  for (let i = 0; i < 3; i++) {
+    renderPosMm[i] += (livePosMm[i] - renderPosMm[i]) * 0.35;
+    renderRotDeg[i] += (liveRotDeg[i] - renderRotDeg[i]) * 0.35;
+  }
   const p3 = cadToThree(renderPosMm);
   cradleGroup.position.copy(p3);
 
-  // Use live phone IMU tilt when streaming, otherwise subtle tilt into travel direction
   if (phoneImuActive) {
-    cradleGroup.quaternion.slerp(imuTargetQuat, 0.22);
+    const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (renderRotDeg[2] * Math.PI) / 180);
+    const combined = qYaw.multiply(imuTargetQuat.clone());
+    cradleGroup.quaternion.slerp(combined, 0.22);
     const amag = smoothImuAcc.length();
     if (amag > 0.15) {
       imuArrow.visible = true;
@@ -611,19 +682,19 @@ function animate() {
     }
   } else {
     imuArrow.visible = false;
-    const axes = currentAxes();
-    cradleGroup.rotation.z += (-axes.vx * 0.08 - cradleGroup.rotation.z) * 0.15;
-    cradleGroup.rotation.x += (-axes.vy * 0.08 - cradleGroup.rotation.x) * 0.15;
+    cradleGroup.rotation.set(
+      (renderRotDeg[1] * Math.PI) / 180,
+      (renderRotDeg[2] * Math.PI) / 180,
+      -(renderRotDeg[0] * Math.PI) / 180
+    );
   }
 
-  // Floor shadow + vertical drop line
   floorShadow.position.set(p3.x, -0.238, p3.z);
   const dlArr = dropLine.geometry.attributes.position.array;
   dlArr[0] = p3.x; dlArr[1] = p3.y - 0.01; dlArr[2] = p3.z;
   dlArr[3] = p3.x; dlArr[4] = -0.238; dlArr[5] = p3.z;
   dropLine.geometry.attributes.position.needsUpdate = true;
 
-  // Ribbon trail
   if (trailPoints.length === 0 || trailPoints[trailPoints.length - 1].distanceTo(p3) > 0.005) {
     trailPoints.push(p3.clone());
     if (trailPoints.length > TRAIL_MAX) trailPoints.shift();
@@ -636,19 +707,15 @@ function animate() {
     trailGeo.attributes.position.needsUpdate = true;
   }
 
-  // Update 8 live cables
+  // Update 8 cables connecting exact green hook eyelets -> 4 green cradle lugs
   const w = window.innerWidth, h = window.innerHeight;
   for (const [idStr, cv] of Object.entries(cableVisuals)) {
     const id = Number(idStr);
-    const a3 = cadToThree(cv.anchor);
-    const lugWorld = [
-      renderPosMm[0] + cv.lug[0],
-      renderPosMm[1] + cv.lug[1],
-      renderPosMm[2] + cv.lug[2],
-    ];
+    const h3 = cadToThree(cv.hook);
+    const lugWorld = transformLugMm(renderPosMm, renderRotDeg, cv.lug);
     const l3 = cadToThree(lugWorld);
     const arr = cv.line.geometry.attributes.position.array;
-    arr[0] = a3.x; arr[1] = a3.y; arr[2] = a3.z;
+    arr[0] = h3.x; arr[1] = h3.y; arr[2] = h3.z;
     arr[3] = l3.x; arr[4] = l3.y; arr[5] = l3.z;
     cv.line.geometry.attributes.position.needsUpdate = true;
 
@@ -658,13 +725,13 @@ function animate() {
       cv.line.material.opacity = 0.95;
       cv.labelEl.className = 'tag3d hot';
     } else {
-      cv.line.material.color.setHex(0x64748b);
-      cv.line.material.opacity = 0.55;
+      cv.line.material.color.setHex(0x94a3b8);
+      cv.line.material.opacity = 0.58;
       cv.labelEl.className = 'tag3d';
     }
 
-    proj.copy(a3);
-    proj.y += 0.024;
+    proj.copy(h3);
+    proj.y += 0.022;
     proj.project(camera);
     cv.labelEl.style.display = proj.z < 1 ? '' : 'none';
     if (proj.z < 1) {
@@ -673,7 +740,6 @@ function animate() {
     }
   }
 
-  // Target Ring Rush logic
   if (ringMode) {
     const tp3 = cadToThree(targetPosMm);
     targetGroup.position.copy(tp3);
@@ -701,7 +767,6 @@ function animate() {
     distVal.textContent = 'Free Flight';
   }
 
-  // Update sparks
   for (let i = sparks.length - 1; i >= 0; i--) {
     const sp = sparks[i];
     sp.life -= dt * 1.6;

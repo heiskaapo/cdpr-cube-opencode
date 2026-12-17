@@ -13,29 +13,37 @@ const VENDOR_DIR = path.resolve(__dirname, '..', '..', 'cdpr_sim', 'vendor');
 const BRIDGE_SCRIPT = path.resolve(__dirname, '..', 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.resolve(__dirname, '..', 'boards.json');
 
-const SPOOL_RADIUS_MM = 10.0; // Ø20 mm spool drum
+const SPOOL_RADIUS_MM = 10.0; // Ø20 mm drum -> 62.83 mm / rev
 const SPOOL_CIRC_MM = 2 * Math.PI * SPOOL_RADIUS_MM;
 const MAX_RATE_HZ = 36000;
-const LOOP_MS = 40; // 25 Hz smooth IK control loop
+const LOOP_MS = 40; // 25 Hz exact 6-DOF 8-hook IK loop
 const DT = LOOP_MS / 1000;
 
-const CUBE_CENTER = [0, 0, 270];
+// Exact physical hook geometry measured from robot photos + cable_guide_twist_parallel.py:
+//  - 3030 frame outer 560x560x480 mm, inner opening 500x500x420 mm (bottom rails Z=0..30, top Z=450..480)
+//  - 8 green twist-in hooks mounted in the front & back horizontal X-rails (Y = ±265 mm),
+//    right beside the 28 mm corner gussets (X = ±216 mm), eyelet center 4.5 mm from rail face:
+//      Top 4 hooks:    Z = 450 - 4.5 = 445.5 mm
+//      Bottom 4 hooks: Z =  30 + 4.5 =  34.5 mm
+//  - Exact geometric center between all 8 hooks: (0, 0, 240.0) mm
+//  - Green phone cradle oriented with long axis along Y (±95 mm) and short axis along X (±46 mm)
+const CUBE_CENTER = [0, 0, 240];
 const BOUNDS = {
-  xMin: -125, xMax: 125,
-  yMin: -110, yMax: 110,
-  zMin: 140,  zMax: 385,
+  xMin: -120, xMax: 120,
+  yMin: -115, yMax: 115,
+  zMin: 110,  zMax: 370,
+  yawMin: -30, yawMax: 30,
 };
 
-// Exact CAD anchors + cradle lug attachment offsets (mm, Z-up)
-const CORNER_META = {
-  TOP_FL: { label: 'Top Front-Left',  anchor: [-250, -206, 465], lug: [-95, -46,  6] },
-  TOP_FR: { label: 'Top Front-Right', anchor: [ 250, -206, 465], lug: [ 95, -46,  6] },
-  TOP_BR: { label: 'Top Back-Right',  anchor: [ 250,  206, 465], lug: [ 95,  46,  6] },
-  TOP_BL: { label: 'Top Back-Left',   anchor: [-250,  206, 465], lug: [-95,  46,  6] },
-  BOT_FL: { label: 'Bot Front-Left',  anchor: [-250, -206,  75], lug: [-95, -46, -6] },
-  BOT_FR: { label: 'Bot Front-Right', anchor: [ 250, -206,  75], lug: [ 95, -46, -6] },
-  BOT_BR: { label: 'Bot Back-Right',  anchor: [ 250,  206,  75], lug: [ 95,  46, -6] },
-  BOT_BL: { label: 'Bot Back-Left',   anchor: [-250,  206,  75], lug: [-95,  46, -6] },
+const HOOK_META = {
+  TOP_FL: { label: 'Top Front-Left',  hook: [-216, -265, 445.5], lug: [-46, -95,  5] },
+  TOP_FR: { label: 'Top Front-Right', hook: [ 216, -265, 445.5], lug: [ 46, -95,  5] },
+  TOP_BR: { label: 'Top Back-Right',  hook: [ 216,  265, 445.5], lug: [ 46,  95,  5] },
+  TOP_BL: { label: 'Top Back-Left',   hook: [-216,  265, 445.5], lug: [-46,  95,  5] },
+  BOT_FL: { label: 'Bot Front-Left',  hook: [-216, -265,  34.5], lug: [-46, -95, -5] },
+  BOT_FR: { label: 'Bot Front-Right', hook: [ 216, -265,  34.5], lug: [ 46, -95, -5] },
+  BOT_BR: { label: 'Bot Back-Right',  hook: [ 216,  265,  34.5], lug: [ 46,  95, -5] },
+  BOT_BL: { label: 'Bot Back-Left',   hook: [-216,  265,  34.5], lug: [-46,  95, -5] },
 };
 
 const DEFAULT_CORNER_BY_MOTOR = [
@@ -60,6 +68,11 @@ function clamp(v, lo, hi) {
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+function wrapDeg180(a) {
+  let d = ((a + 180) % 360 + 360) % 360 - 180;
+  return d;
 }
 
 function getLanIp() {
@@ -258,27 +271,20 @@ const phone = {
   rateWinStart: Date.now(),
   rateWinCount: 0,
   latest: {
+    ts: 0,
     ax: 0, ay: 0, az: 0,
     gx: 0, gy: 0, gz: 9.81,
     rx: 0, ry: 0, rz: 0,
     alpha: 0, beta: 0, gamma: 0,
     hasLinAcc: false,
   },
-  ring: [], // rolling 15s of timestamped IMU samples for 3D calibration
+  ring: [],
   camOnline: false,
   lastCamMs: 0,
   camFps: 0,
   camWinStart: Date.now(),
   camWinCount: 0,
   latestJpeg: null,
-};
-
-const cal = {
-  running: false,
-  abort: false,
-  activeMotor: null,
-  stage: 'idle', // idle | scanning | verifying | done | error
-  summary: null, // { motors: {...}, axisTest: { X, Y, Z }, updatedAt }
 };
 
 const rig = {
@@ -293,14 +299,17 @@ const rig = {
 };
 
 const pilot = {
-  pos: [...CUBE_CENTER],     // current estimated cradle 3D pos (mm)
-  vel: [0, 0, 0],            // current smooth velocity (mm/s)
-  input: [0, 0, 0],          // normalized keyboard axes [-1..1]
+  pos: [...CUBE_CENTER],      // mm [x, y, z]
+  rot: [0, 0, 0],             // deg [roll, pitch, yaw]
+  vel: [0, 0, 0],             // mm/s
+  vyaw: 0,                    // deg/s
+  input: [0, 0, 0, 0],        // [vx, vy, vz, vyaw] in -1..1
   lastInputMs: 0,
-  speedMmS: 40,              // 20 (Slow), 40 (Normal), 65 (Fast)
-  homing: false,
+  speedMmS: 40,
+  yawDegS: 18,
   motorsMoving: false,
-  status: 'Ready — click Connect & Lock 8 (or press WASD + Q/E in preview mode).',
+  homeAlphaDeg: null,         // optional compass reference saved by Set Home
+  status: 'Ready — 8 exact green hooks loaded. Connect motors & phone to tension, home & fly.',
 };
 
 const tension = {
@@ -308,9 +317,16 @@ const tension = {
   abort: false,
   activeMotor: null,
   rpm: 25,
-  irun: 8,   // Gentle 26% pull torque -> physically cannot overpower 77% holding motors!
-  ihold: 24, // Strong 77% holding torque on all non-pulling motors during tensioning
-  sgLive: {}, // motorId -> { sg, thresh, state }
+  irun: 8,   // 26% gentle pull
+  ihold: 24, // 77% strong hold on other 7 motors
+  sgLive: {},
+};
+
+const homing = {
+  running: false,
+  abort: false,
+  stage: 'idle', // idle | centering | leveling | done | error
+  imuJac: null,  // learned 2x2 matrix mapping (dRoll, dPitch) -> (dImuRoll, dImuPitch)
 };
 
 function broadcast(event, data) {
@@ -320,11 +336,25 @@ function broadcast(event, data) {
   }
 }
 
+function getLiveHorizonDeg() {
+  const s = phone.latest;
+  const gMag = Math.hypot(s.gx || 0, s.gy || 0, s.gz || 9.81) || 9.81;
+  const roll = (Math.atan2(s.gx || 0, s.gz || 9.81) * 180) / Math.PI;
+  const pitch = (Math.atan2(s.gy || 0, s.gz || 9.81) * 180) / Math.PI;
+  return {
+    roll: Number(roll.toFixed(1)),
+    pitch: Number(pitch.toFixed(1)),
+    yaw: Number((s.alpha || 0).toFixed(1)),
+    gForce: Number((gMag / 9.81).toFixed(2)),
+    levelOk: Math.abs(roll) < 1.5 && Math.abs(pitch) < 1.5,
+  };
+}
+
 function getMotorListForUi() {
   if (Object.keys(rig.motors).length > 0) {
     return Object.keys(rig.motors).map(Number).sort((a, b) => a - b).map((id) => {
       const m = rig.motors[id];
-      const meta = CORNER_META[m.corner] || CORNER_META[DEFAULT_CORNER_BY_MOTOR[id]];
+      const meta = HOOK_META[m.corner] || HOOK_META[DEFAULT_CORNER_BY_MOTOR[id]];
       return {
         id: m.id,
         board: m.board.index,
@@ -337,21 +367,20 @@ function getMotorListForUi() {
         sgThresh: m.sgThresh,
         held: m.held,
         corner: m.corner,
-        cornerLabel: meta ? meta.label : m.corner,
-        anchor: m.anchor,
-        lug: m.lug,
+        cornerLabel: meta.label,
+        hook: meta.hook,
+        lug: meta.lug,
         hz: m.lastHz || 0,
         sg: tension.sgLive[id] || null,
       };
     });
   }
-  // Preview list from boards.json before hardware is connected
   const out = [];
   for (const b of rig.boardConfig.boards || []) {
     for (const mc of b.motors || []) {
       const id = (Number(b.board) - 1) * 2 + Number(mc.ch);
-      const corner = mc.corner || DEFAULT_CORNER_BY_MOTOR[id];
-      const meta = CORNER_META[corner] || CORNER_META.TOP_FR;
+      const corner = mc.corner || DEFAULT_CORNER_BY_MOTOR[id] || 'TOP_FR';
+      const meta = HOOK_META[corner] || HOOK_META.TOP_FR;
       out.push({
         id,
         board: Number(b.board),
@@ -365,7 +394,7 @@ function getMotorListForUi() {
         held: false,
         corner,
         cornerLabel: meta.label,
-        anchor: Array.isArray(mc.anchorMm) ? mc.anchorMm : meta.anchor,
+        hook: meta.hook,
         lug: meta.lug,
         hz: 0,
         sg: null,
@@ -392,6 +421,7 @@ function publicState() {
       sampleRateHz: imuOnline ? phone.sampleRateHz : 0,
       camFps: camOnline ? phone.camFps : 0,
       latest: phone.latest,
+      horizon: imuOnline ? getLiveHorizonDeg() : null,
     },
     rig: {
       connected: rig.connected,
@@ -403,9 +433,9 @@ function publicState() {
     },
     pilot: {
       pos: pilot.pos.map((v) => Number(v.toFixed(1))),
-      vel: pilot.vel.map((v) => Number(v.toFixed(1))),
+      rot: pilot.rot.map((v) => Number(v.toFixed(1))),
       speedMmS: pilot.speedMmS,
-      homing: pilot.homing,
+      homeAlphaDeg: pilot.homeAlphaDeg,
       status: pilot.status,
     },
     tension: {
@@ -415,11 +445,9 @@ function publicState() {
       irun: tension.irun,
       ihold: tension.ihold,
     },
-    cal: {
-      running: cal.running,
-      activeMotor: cal.activeMotor,
-      stage: cal.stage,
-      summary: cal.summary,
+    homing: {
+      running: homing.running,
+      stage: homing.stage,
     },
     motors: getMotorListForUi(),
     bounds: BOUNDS,
@@ -432,13 +460,40 @@ function pushState() {
 }
 
 // ---------------------------------------------------------------------------
-// Exact 8-Cable Inverse Kinematics
+// Exact 6-DOF 8-Hook Kinematics
+//   Rotation order: R = Rz(yaw) * Ry(roll) * Rx(pitch)
+//   roll  > 0 tilts +X side DOWN / -X side UP
+//   pitch > 0 tilts +Y side UP   / -Y side DOWN
+//   yaw   > 0 rotates CCW viewed from +Z
 // ---------------------------------------------------------------------------
-function cableLengthMm(pos, anchor, lug) {
-  const dx = anchor[0] - (pos[0] + lug[0]);
-  const dy = anchor[1] - (pos[1] + lug[1]);
-  const dz = anchor[2] - (pos[2] + lug[2]);
-  return Math.hypot(dx, dy, dz);
+function transformLug(pos, rotDeg, lug) {
+  const rx = (rotDeg[1] * Math.PI) / 180; // pitch about X
+  const ry = (rotDeg[0] * Math.PI) / 180; // roll about Y
+  const rz = (rotDeg[2] * Math.PI) / 180; // yaw about Z
+  const cx = Math.cos(rx), sx = Math.sin(rx);
+  const cy = Math.cos(ry), sy = Math.sin(ry);
+  const cz = Math.cos(rz), sz = Math.sin(rz);
+
+  let [x, y, z] = lug;
+  // Rx (pitch)
+  let y1 = y * cx - z * sx;
+  let z1 = y * sx + z * cx;
+  let x1 = x;
+  // Ry (roll)
+  let x2 = x1 * cy + z1 * sy;
+  let z2 = -x1 * sy + z1 * cy;
+  let y2 = y1;
+  // Rz (yaw)
+  let x3 = x2 * cz - y2 * sz;
+  let y3 = x2 * sz + y2 * cz;
+  let z3 = z2;
+
+  return [pos[0] + x3, pos[1] + y3, pos[2] + z3];
+}
+
+function cableLengthMm(pos, rotDeg, hook, lug) {
+  const w = transformLug(pos, rotDeg, lug);
+  return Math.hypot(hook[0] - w[0], hook[1] - w[1], hook[2] - w[2]);
 }
 
 function sendBoardSpeeds(hzByMotor) {
@@ -456,128 +511,143 @@ function sendBoardSpeeds(hzByMotor) {
 
 function stopMotionPreserveHold() {
   pilot.vel = [0, 0, 0];
-  pilot.input = [0, 0, 0];
-  pilot.homing = false;
+  pilot.vyaw = 0;
+  pilot.input = [0, 0, 0, 0];
   if (pilot.motorsMoving) {
     pilot.motorsMoving = false;
     sendBoardSpeeds({});
   }
 }
 
-// 25 Hz control loop: smoothly drives both the 3D scene AND the 8 physical motors!
-setInterval(() => {
-  if (tension.running || cal.running) return;
-
-  const now = Date.now();
-  let targetVel = [0, 0, 0];
-
-  if (pilot.homing) {
-    const dx = CUBE_CENTER[0] - pilot.pos[0];
-    const dy = CUBE_CENTER[1] - pilot.pos[1];
-    const dz = CUBE_CENTER[2] - pilot.pos[2];
-    const dist = Math.hypot(dx, dy, dz);
-    if (dist < 1.5) {
-      pilot.pos = [...CUBE_CENTER];
-      pilot.homing = false;
-      targetVel = [0, 0, 0];
-      pilot.status = 'Returned to cube center (0, 0, 270 mm).';
-      pushState();
-    } else {
-      const spd = Math.min(pilot.speedMmS, Math.max(12, dist * 2.2));
-      targetVel = [(dx / dist) * spd, (dy / dist) * spd, (dz / dist) * spd];
-    }
-  } else if (now - pilot.lastInputMs < 450) {
-    const [ix, iy, iz] = pilot.input;
-    const mag = Math.hypot(ix, iy, iz);
-    if (mag > 0.01) {
-      const scale = mag > 1 ? 1 / mag : 1;
-      targetVel = [
-        ix * scale * pilot.speedMmS,
-        iy * scale * pilot.speedMmS,
-        iz * scale * pilot.speedMmS,
-      ];
-    }
-  }
-
-  // Smooth acceleration/deceleration ramp (220 mm/s^2 -> zero jerk on cables)
-  const maxDelta = 220 * DT;
-  for (let a = 0; a < 3; a++) {
-    const diff = targetVel[a] - pilot.vel[a];
-    if (Math.abs(diff) <= maxDelta) pilot.vel[a] = targetVel[a];
-    else pilot.vel[a] += Math.sign(diff) * maxDelta;
-  }
-
-  const speedNow = Math.hypot(pilot.vel[0], pilot.vel[1], pilot.vel[2]);
-  if (speedNow < 0.25) {
-    if (pilot.motorsMoving) {
-      pilot.vel = [0, 0, 0];
-      pilot.motorsMoving = false;
-      sendBoardSpeeds({});
-      broadcast('pose', { pos: pilot.pos, vel: pilot.vel, hz: {} });
-    }
-    return;
-  }
-
-  // Compute clamped next 3D position
-  const prevPos = [...pilot.pos];
-  const nextPos = [
-    clamp(prevPos[0] + pilot.vel[0] * DT, BOUNDS.xMin, BOUNDS.xMax),
-    clamp(prevPos[1] + pilot.vel[1] * DT, BOUNDS.yMin, BOUNDS.yMax),
-    clamp(prevPos[2] + pilot.vel[2] * DT, BOUNDS.zMin, BOUNDS.zMax),
-  ];
-
-  // Zero velocity on any axis touching the safe workspace boundary
-  for (let a = 0; a < 3; a++) {
-    if (Math.abs(nextPos[a] - prevPos[a]) < 1e-4) pilot.vel[a] = 0;
-  }
-
-  const actualStep = Math.hypot(
-    nextPos[0] - prevPos[0],
-    nextPos[1] - prevPos[1],
-    nextPos[2] - prevPos[2]
-  );
-  if (actualStep < 1e-4) {
-    if (pilot.motorsMoving) {
-      pilot.motorsMoving = false;
-      sendBoardSpeeds({});
-    }
-    return;
-  }
-
-  pilot.pos = nextPos;
-
-  // Exact finite-difference cable reel speeds -> exact per-motor step frequencies
+function applyPoseStep(prevPos, prevRot, nextPos, nextRot, dtSec) {
   const hzByMotor = {};
   if (rig.connected) {
     for (const id of Object.keys(rig.motors).map(Number)) {
       const m = rig.motors[id];
-      const L0 = cableLengthMm(prevPos, m.anchor, m.lug);
-      const L1 = cableLengthMm(nextPos, m.anchor, m.lug);
-      // Positive reelInMm = cable shortened (motor reels IN along reelDir)
-      const reelInMmPerSec = (L0 - L1) / DT;
+      const L0 = cableLengthMm(prevPos, prevRot, m.hook, m.lug);
+      const L1 = cableLengthMm(nextPos, nextRot, m.hook, m.lug);
+      const reelInMmPerSec = (L0 - L1) / dtSec;
       const revPerSec = reelInMmPerSec / SPOOL_CIRC_MM;
       const rawHz = Math.round(revPerSec * m.fullSteps * m.mres) * m.reelDir;
       hzByMotor[id] = clamp(rawHz, -MAX_RATE_HZ, MAX_RATE_HZ);
     }
     sendBoardSpeeds(hzByMotor);
     pilot.motorsMoving = true;
-  } else {
-    pilot.motorsMoving = true;
   }
+  return hzByMotor;
+}
+
+// Smoothly interpolate cradle pose from current (pos, rot) -> (targetPos, targetRot)
+async function movePoseSmooth(targetPos, targetRot, durationMs = 700, checkAbort = () => false) {
+  const steps = Math.max(4, Math.round(durationMs / LOOP_MS));
+  const p0 = pilot.pos.slice();
+  const r0 = pilot.rot.slice();
+  for (let k = 1; k <= steps; k++) {
+    if (checkAbort()) break;
+    // Smooth cosine ease-in-out
+    const u = 0.5 - 0.5 * Math.cos((Math.PI * k) / steps);
+    const prevP = pilot.pos.slice();
+    const prevR = pilot.rot.slice();
+    const nextP = [
+      p0[0] + (targetPos[0] - p0[0]) * u,
+      p0[1] + (targetPos[1] - p0[1]) * u,
+      p0[2] + (targetPos[2] - p0[2]) * u,
+    ];
+    const nextR = [
+      r0[0] + (targetRot[0] - r0[0]) * u,
+      r0[1] + (targetRot[1] - r0[1]) * u,
+      r0[2] + (targetRot[2] - r0[2]) * u,
+    ];
+    pilot.pos = nextP;
+    pilot.rot = nextR;
+    const hz = applyPoseStep(prevP, prevR, nextP, nextR, DT);
+    broadcast('pose', { pos: pilot.pos, rot: pilot.rot, hz });
+    await sleep(LOOP_MS);
+  }
+  sendBoardSpeeds({});
+  pilot.motorsMoving = false;
+  broadcast('pose', { pos: pilot.pos, rot: pilot.rot, hz: {} });
+}
+
+// 25 Hz interactive keyboard flight loop
+setInterval(() => {
+  if (tension.running || homing.running) return;
+
+  const now = Date.now();
+  let targetVel = [0, 0, 0];
+  let targetVyaw = 0;
+
+  if (now - pilot.lastInputMs < 450) {
+    const [ix, iy, iz, iyaw] = pilot.input;
+    const mag = Math.hypot(ix, iy, iz);
+    if (mag > 0.01) {
+      const s = mag > 1 ? 1 / mag : 1;
+      targetVel = [ix * s * pilot.speedMmS, iy * s * pilot.speedMmS, iz * s * pilot.speedMmS];
+    }
+    if (Math.abs(iyaw) > 0.01) targetVyaw = iyaw * pilot.yawDegS;
+  }
+
+  const maxDelta = 220 * DT;
+  for (let a = 0; a < 3; a++) {
+    const diff = targetVel[a] - pilot.vel[a];
+    if (Math.abs(diff) <= maxDelta) pilot.vel[a] = targetVel[a];
+    else pilot.vel[a] += Math.sign(diff) * maxDelta;
+  }
+  const yawDiff = targetVyaw - pilot.vyaw;
+  const maxYawDelta = 120 * DT;
+  if (Math.abs(yawDiff) <= maxYawDelta) pilot.vyaw = targetVyaw;
+  else pilot.vyaw += Math.sign(yawDiff) * maxYawDelta;
+
+  const linSpeed = Math.hypot(pilot.vel[0], pilot.vel[1], pilot.vel[2]);
+  if (linSpeed < 0.25 && Math.abs(pilot.vyaw) < 0.15) {
+    if (pilot.motorsMoving) {
+      pilot.vel = [0, 0, 0];
+      pilot.vyaw = 0;
+      pilot.motorsMoving = false;
+      sendBoardSpeeds({});
+      broadcast('pose', { pos: pilot.pos, rot: pilot.rot, hz: {} });
+    }
+    return;
+  }
+
+  const prevPos = pilot.pos.slice();
+  const prevRot = pilot.rot.slice();
+  const nextPos = [
+    clamp(prevPos[0] + pilot.vel[0] * DT, BOUNDS.xMin, BOUNDS.xMax),
+    clamp(prevPos[1] + pilot.vel[1] * DT, BOUNDS.yMin, BOUNDS.yMax),
+    clamp(prevPos[2] + pilot.vel[2] * DT, BOUNDS.zMin, BOUNDS.zMax),
+  ];
+  const nextRot = [
+    prevRot[0],
+    prevRot[1],
+    clamp(prevRot[2] + pilot.vyaw * DT, BOUNDS.yawMin, BOUNDS.yawMax),
+  ];
+
+  for (let a = 0; a < 3; a++) {
+    if (Math.abs(nextPos[a] - prevPos[a]) < 1e-4) pilot.vel[a] = 0;
+  }
+  if (Math.abs(nextRot[2] - prevRot[2]) < 1e-4) pilot.vyaw = 0;
+
+  pilot.pos = nextPos;
+  pilot.rot = nextRot;
+  const hz = applyPoseStep(prevPos, prevRot, nextPos, nextRot, DT);
+  pilot.motorsMoving = true;
 
   broadcast('pose', {
     pos: pilot.pos.map((v) => Number(v.toFixed(1))),
-    vel: pilot.vel.map((v) => Number(v.toFixed(1))),
-    hz: hzByMotor,
+    rot: pilot.rot.map((v) => Number(v.toFixed(1))),
+    hz,
   });
 }, LOOP_MS);
 
 // ---------------------------------------------------------------------------
-// Hardware Connection & Auto-Tensioning
+// Hardware Connection, Anti-Jump Auto-Tension & Closed-Loop Home & Level
 // ---------------------------------------------------------------------------
 async function disconnectRig() {
   tension.abort = true;
   tension.running = false;
+  homing.abort = true;
+  homing.running = false;
   stopMotionPreserveHold();
   for (const b of rig.boards) {
     try { b.client.send('STOP'); await b.client.close(); } catch {}
@@ -634,9 +704,8 @@ async function connectRig(forceFreePorts = true) {
         const id = bi * 2 + ch;
         const mCfg = Array.isArray(b.cfgEntry?.motors) ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
         const corner = (mCfg && mCfg.corner) || DEFAULT_CORNER_BY_MOTOR[id] || 'TOP_FR';
-        const meta = CORNER_META[corner] || CORNER_META.TOP_FR;
+        const meta = HOOK_META[corner] || HOOK_META.TOP_FR;
         const fixedMres = mCfg && mCfg.fixedMres ? Number(mCfg.fixedMres) : null;
-        const directSpool = Boolean(rig.boardConfig?.directSpoolCalibration);
         rig.motors[id] = {
           id,
           board: b,
@@ -649,8 +718,8 @@ async function connectRig(forceFreePorts = true) {
           reelDir: (mCfg && Number(mCfg.reelDir) === -1) ? -1 : 1,
           sgThresh: (mCfg && Number(mCfg.sgThresh)) || 80,
           corner,
-          anchor: Array.isArray(mCfg?.anchorMm) ? mCfg.anchorMm : meta.anchor,
-          lug: directSpool ? [0, 0, 0] : meta.lug,
+          hook: meta.hook.slice(),
+          lug: meta.lug.slice(),
           held: false,
           lastHz: 0,
         };
@@ -682,19 +751,6 @@ async function connectRig(forceFreePorts = true) {
               if (typeof d.hold === 'boolean') rig.motors[gid].held = d.hold;
             }
           } catch {}
-        } else if (line.startsWith('SG ')) {
-          const parts = line.split(' ');
-          const chNum = Number(parts[1]);
-          const sgVal = Number(parts[2]);
-          const thr = Number(parts[3]);
-          if ((chNum === 1 || chNum === 2) && Number.isFinite(sgVal)) {
-            const gid = b.motorIds[chNum - 1];
-            // Only overwrite sgLive when firmware's own threshold is active; adaptive mode manages sgLive directly
-            if (tension.running && tension.activeMotor === gid && thr > 0) {
-              tension.sgLive[gid] = { sg: sgVal, thresh: thr, state: 'TENSIONING' };
-              broadcast('sg', { motorId: gid, sg: sgVal, thresh: thr });
-            }
-          }
         }
       };
 
@@ -722,7 +778,7 @@ async function connectRig(forceFreePorts = true) {
 
     rig.connected = true;
     rig.connecting = false;
-    pilot.status = `LIVE · All ${Object.keys(rig.motors).length} motors locked & ready! Use WASD + E/Q to fly.`;
+    pilot.status = `LIVE · ${Object.keys(rig.motors).length}/8 motors locked (8 exact green hooks active).`;
     pushState();
   } catch (err) {
     rig.connecting = false;
@@ -747,9 +803,6 @@ async function ensureAllHeld(force = false) {
   }
 }
 
-// Boosts all OTHER UART motors to strong holding torque (IHOLD=24/31 = 77%)
-// while dropping the 1 active pulling motor to gentle pull torque (IRUN=8/31 = 26%).
-// That 3x torque asymmetry makes it physically impossible for a pulling motor to jump a held motor!
 async function applyTorqueAsymmetry(pullingMotorId, pullIrun = tension.irun, lockIhold = tension.ihold) {
   for (const id of Object.keys(rig.motors).map(Number)) {
     const m = rig.motors[id];
@@ -773,10 +826,6 @@ async function restoreNormalCurrent() {
   }
 }
 
-// Instant-safe Adaptive StallGuard4 auto-tension:
-// - Other 7 motors hold at IHOLD=24/31 (77% torque); pulling motor pulls gently at IRUN=8/31 (26%)
-// - Ignores only 180 ms spin-up (~4 mm), then stops IMMEDIATELY if SG <= 35 (already tight!)
-//   OR if SG drops below 65% of running peak SG_max for 2 consecutive readings.
 async function autoTensionMotor(id) {
   const m = rig.motors[id];
   if (!m || !m.online) return 'manual';
@@ -817,7 +866,6 @@ async function autoTensionMotor(id) {
         m.board.client.onLine = prevOnLine;
         resolve(res);
       };
-
       const hardTimer = setTimeout(() => finish('timeout'), maxMs + 500);
       const prevOnLine = m.board.client.onLine;
       m.board.client.onLine = (line) => {
@@ -831,17 +879,12 @@ async function autoTensionMotor(id) {
           const sgVal = Number(parts[2]);
           if (chNum !== m.ch || !Number.isFinite(sgVal)) return;
           lastSg = sgVal;
-          const elapsed = Date.now() - t0;
-          if (elapsed < 180) return; // short 180 ms spin-up ignore (~4 mm)
-
+          if (Date.now() - t0 < 180) return;
           if (sgVal > sgMax) sgMax = sgVal;
-          // Immediate safety floor (35) prevents ever over-pulling an already-tight cable!
-          // Adaptive drop (65% of peak) catches slack cables going taut cleanly.
           const dynThr = sgMax >= 55 ? Math.max(35, Math.round(sgMax * 0.65)) : 35;
           lastThr = dynThr;
           tension.sgLive[id] = { sg: sgVal, thresh: dynThr, state: 'TENSIONING' };
           broadcast('sg', { motorId: id, sg: sgVal, thresh: dynThr });
-
           if (sgVal <= dynThr) {
             lowStreak++;
             if (lowStreak >= 2) finish('taut');
@@ -852,7 +895,6 @@ async function autoTensionMotor(id) {
       };
     });
   } finally {
-    // Stop cleanly while PRESERVING HOLD ON on BOTH channels of this board!
     try {
       await m.board.client.command('SET 0 0', (l) => l === 'IDLE' || l === 'RUN', 1500);
       await m.board.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 1500);
@@ -869,11 +911,11 @@ async function autoTensionMotor(id) {
 }
 
 async function runAutoTensionAll() {
-  if (!rig.connected || tension.running) return;
+  if (!rig.connected || tension.running || homing.running) return;
   stopMotionPreserveHold();
   tension.running = true;
   tension.abort = false;
-  pilot.status = `Boosting all holding motors to IHOLD=${tension.ihold}/31 before gentle auto-tensioning...`;
+  pilot.status = `Boosting holding motors to IHOLD=${tension.ihold}/31 before gentle auto-tensioning...`;
   pushState();
 
   try {
@@ -889,7 +931,7 @@ async function runAutoTensionAll() {
     await ensureAllHeld(true);
     pilot.status = tension.abort
       ? 'Auto-tension aborted (all motors HELD).'
-      : `Auto-tension done (${tautCount}/${order.length} UART cables gently taut & HELD). Use Hold +IN on M3/M4 (Board 2) if needed.`;
+      : `Auto-tension done (${tautCount}/${order.length} UART cables taut & HELD). Tighten M3/M4 with Hold +IN if needed.`;
   } catch (err) {
     await restoreNormalCurrent();
     pilot.status = `Auto-tension error: ${err.message}`;
@@ -901,7 +943,7 @@ async function runAutoTensionAll() {
 }
 
 async function setManualReelMotor(id, dirSign) {
-  if (!rig.connected || tension.running) return;
+  if (!rig.connected || tension.running || homing.running) return;
   stopMotionPreserveHold();
   const m = rig.motors[id];
   if (!m) return;
@@ -914,7 +956,6 @@ async function setManualReelMotor(id, dirSign) {
     return;
   }
   await ensureAllHeld(true);
-  // Strong hold on all other UART motors (IHOLD=24) while gently reeling M_id (IRUN=9)
   await applyTorqueAsymmetry(id, 9, tension.ihold);
   const hz = clamp(Math.round((22 * m.fullSteps * m.mres) / 60), 100, MAX_RATE_HZ) * m.reelDir * dirSign;
   const h1 = m.ch === 1 ? hz : 0;
@@ -924,354 +965,185 @@ async function setManualReelMotor(id, dirSign) {
   pushState();
 }
 
-async function nudgeOneMotor(id, dirSign, ms = 180) {
-  if (!rig.connected || tension.running) return;
-  stopMotionPreserveHold();
-  await ensureAllHeld();
-  const m = rig.motors[id];
-  if (!m) return;
-  const hz = clamp(Math.round((25 * m.fullSteps * m.mres) / 60), 100, MAX_RATE_HZ) * m.reelDir * dirSign;
-  await m.board.client.command(`JOG ${m.ch} ${hz} ${ms}`, (l) => l === 'RUN' || l.startsWith('ERR '), 1500);
-  pilot.status = `Nudged M${id} (${m.corner}) ${dirSign > 0 ? 'IN' : 'OUT'} — all 8 motors stay HELD.`;
-  pushState();
-}
-
 // ---------------------------------------------------------------------------
-// Direct-From-Motor 3D Spatial Calibration (No Hooks Assumed!)
-// Measures each motor's TRUE 3D pull unit vector directly from the phone IMU
-// across 3 crisp out-and-back cycles, intersects each ray with the physical
-// cube frame to reconstruct actual spool 3D coordinates, updates IK live, and
-// runs a closed-loop 3-axis (+X, +Y, +Z) verification check!
+// Closed-Loop Homing Move:
+//  1) Smoothly centers cradle to (0, 0, 240) mm and squares yaw -> 0° parallel to axes
+//  2) Uses phone IMU gravity (gx, gy, gz) in closed loop to level pitch & roll to < 0.8° of horizon!
+//     (Auto-learns phone mounting orientation via a tiny 2.5° probe so it works no matter how
+//      the phone is placed in the cradle.)
 // ---------------------------------------------------------------------------
-function norm3(v) {
-  const n = Math.hypot(v[0], v[1], v[2]);
-  return n < 1e-6 ? [0, 0, 0] : [v[0] / n, v[1] / n, v[2] / n];
-}
-
-function dot3(a, b) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function rayToCubeFrameMm(origin, dir) {
-  const d = norm3(dir);
-  const box = { xMin: -265, xMax: 265, yMin: -265, yMax: 265, zMin: 35, zMax: 455 };
-  let tMin = Infinity;
-  const check = (o, comp, bound) => {
-    if (Math.abs(comp) < 1e-5) return;
-    const t = (bound - o) / comp;
-    if (t > 20 && t < tMin) tMin = t;
-  };
-  check(origin[0], d[0], box.xMin);
-  check(origin[0], d[0], box.xMax);
-  check(origin[1], d[1], box.yMin);
-  check(origin[1], d[1], box.yMax);
-  check(origin[2], d[2], box.zMin);
-  check(origin[2], d[2], box.zMax);
-  if (!Number.isFinite(tMin)) tMin = 300;
-  return [
-    Math.round(origin[0] + d[0] * tMin),
-    Math.round(origin[1] + d[1] * tMin),
-    Math.round(origin[2] + d[2] * tMin),
-  ];
-}
-
-function labelFromVec(v) {
-  const z = v[2] >= 0.12 ? 'TOP' : (v[2] <= -0.12 ? 'BOT' : 'MID');
-  const y = v[1] >= 0 ? 'B' : 'F';
-  const x = v[0] >= 0 ? 'R' : 'L';
-  return `${z}_${y}${x}`;
-}
-
-function samplesBetween(t0, t1) {
-  return phone.ring.filter((s) => s.ts >= t0 && s.ts <= t1);
-}
-
-function meanSampleVec(samples, kx, ky, kz) {
-  if (!samples.length) return [0, 0, 0];
-  let sx = 0, sy = 0, sz = 0;
-  for (const s of samples) { sx += s[kx]; sy += s[ky]; sz += s[kz]; }
-  return [sx / samples.length, sy / samples.length, sz / samples.length];
-}
-
-function extractWindowImpulse(baseSamples, moveSamples, sign) {
-  if (!moveSamples.length) return { vec: [0, 0, 0], peak: 0 };
-  const useLin = baseSamples.some((s) => s.hasLinAcc) || moveSamples.some((s) => s.hasLinAcc);
-  const bG = meanSampleVec(baseSamples, 'gx', 'gy', 'gz');
-  const bL = meanSampleVec(baseSamples, 'ax', 'ay', 'az');
-  const t0 = moveSamples[0].ts;
-  const onset = moveSamples.filter((s) => (s.ts - t0) <= 230);
-  let vx = 0, vy = 0, vz = 0, wSum = 0, peak = 0;
-  for (const s of onset) {
-    const x = (useLin ? (s.ax - bL[0]) : (s.gx - bG[0])) * sign;
-    const y = (useLin ? (s.ay - bL[1]) : (s.gy - bG[1])) * sign;
-    const z = (useLin ? (s.az - bL[2]) : (s.gz - bG[2])) * sign;
-    const mag = Math.hypot(x, y, z);
-    if (mag > peak) peak = mag;
-    // Magnitude-squared weighting isolates crisp onset tug cleanly above vibration floor
-    const w = mag * mag;
-    vx += x * w;
-    vy += y * w;
-    vz += z * w;
-    wSum += w;
+async function readAveragedTilt(windowMs = 240) {
+  const t0 = Date.now();
+  await sleep(windowMs);
+  const t1 = Date.now();
+  const samples = phone.ring.filter((s) => s.ts >= t0 && s.ts <= t1);
+  if (samples.length === 0) {
+    return getLiveHorizonDeg();
   }
-  return wSum < 1e-6 ? { vec: [0, 0, 0], peak } : { vec: [vx / wSum, vy / wSum, vz / wSum], peak };
+  let gx = 0, gy = 0, gz = 0, sinA = 0, cosA = 0;
+  for (const s of samples) {
+    gx += s.gx;
+    gy += s.gy;
+    gz += s.gz;
+    const rad = ((s.alpha || 0) * Math.PI) / 180;
+    sinA += Math.sin(rad);
+    cosA += Math.cos(rad);
+  }
+  gx /= samples.length;
+  gy /= samples.length;
+  gz /= samples.length;
+  const roll = (Math.atan2(gx, gz) * 180) / Math.PI;
+  const pitch = (Math.atan2(gy, gz) * 180) / Math.PI;
+  const yaw = ((Math.atan2(sinA, cosA) * 180) / Math.PI + 360) % 360;
+  return { roll, pitch, yaw };
 }
 
-async function moveMotorMmExact(id, deltaMm, rpm) {
-  const m = rig.motors[id];
-  const steps = Math.max(1, Math.round((Math.abs(deltaMm) / SPOOL_CIRC_MM) * m.fullSteps * m.mres));
-  const signedSteps = steps * (deltaMm >= 0 ? 1 : -1) * m.reelDir;
-  const hz = clamp(Math.round((rpm * m.fullSteps * m.mres) / 60), 150, MAX_RATE_HZ);
-  const estMs = Math.ceil((steps / hz) * 1000) + 1800;
-  const doneP = m.board.client.waitFor((l) => l === 'IDLE', estMs);
-  const res = await m.board.client.command(`MOVE ${m.ch} ${signedSteps} ${hz}`, (l) => l === 'RUN' || l.startsWith('ERR '), 2000);
-  if (res.startsWith('ERR ')) {
-    m.board.client.cancelWaiters('move err');
-    throw new Error(`M${id} MOVE failed: ${res}`);
-  }
-  await doneP;
-}
-
-async function calibrateSingleMotorDirect(id, pullMm = 12, rpm = 45, cycles = 3) {
-  cal.activeMotor = id;
-  pilot.status = `Calibrating M${id} (direct spool 3D ray · ${pullMm} mm × ${cycles})...`;
-  pushState();
-
-  const cycleUnits = [];
-  let sumX = 0, sumY = 0, sumZ = 0, peakMax = 0;
-
-  for (let c = 0; c < cycles; c++) {
-    if (cal.abort) throw new Error('Aborted');
-    const tb0 = Date.now();
-    await sleep(260);
-    const tb1 = Date.now();
-
-    const to0 = Date.now();
-    await moveMotorMmExact(id, -pullMm, rpm);
-    await sleep(160);
-    const to1 = Date.now();
-    await sleep(200);
-
-    const ti0 = Date.now();
-    await moveMotorMmExact(id, +pullMm, rpm);
-    await sleep(190);
-    const ti1 = Date.now();
-    await sleep(220);
-
-    const baseS = samplesBetween(tb0, tb1);
-    const outS = samplesBetween(to0, to1);
-    const inS = samplesBetween(ti0, ti1);
-    const impOut = extractWindowImpulse(baseS, outS, -1);
-    const impIn = extractWindowImpulse(baseS, inS, +1);
-
-    const comb = [
-      impIn.vec[0] * 1.5 + impOut.vec[0] * 0.85,
-      impIn.vec[1] * 1.5 + impOut.vec[1] * 0.85,
-      impIn.vec[2] * 1.5 + impOut.vec[2] * 0.85,
-    ];
-    const u = norm3(comb);
-    cycleUnits.push(u);
-    sumX += comb[0];
-    sumY += comb[1];
-    sumZ += comb[2];
-    peakMax = Math.max(peakMax, impIn.peak, impOut.peak);
-  }
-
-  const unit = norm3([sumX, sumY, sumZ]);
-  let pairSum = 0, pairN = 0;
-  for (let i = 0; i < cycleUnits.length; i++) {
-    for (let j = i + 1; j < cycleUnits.length; j++) {
-      pairSum += dot3(cycleUnits[i], cycleUnits[j]);
-      pairN++;
-    }
-  }
-  const consistencyPct = pairN ? clamp(Math.round((pairSum / pairN) * 100), 0, 100) : 100;
-  const anchorMm = rayToCubeFrameMm(CUBE_CENTER, unit);
-  const label = labelFromVec(unit);
-
-  return {
-    id,
-    unit: unit.map((x) => Number(x.toFixed(4))),
-    anchorMm,
-    label,
-    peakAccel: Number(peakMax.toFixed(2)),
-    consistencyPct,
-  };
-}
-
-// Run a gentle 15 mm closed-loop move along one axis (+X, +Y, or +Z) and return to center,
-// measuring the phone's actual 3D acceleration vector to verify flight axis accuracy!
-async function verifyFlightAxis(axisName, dirVec, distMm = 15, speedMmS = 45) {
-  const durMs = Math.round((distMm / speedMmS) * 1000);
-  const steps = Math.max(1, Math.round(durMs / LOOP_MS));
-  const driveStep = async (sign) => {
-    const t0 = Date.now();
-    for (let k = 0; k < steps; k++) {
-      if (cal.abort) break;
-      const v = [dirVec[0] * speedMmS * sign, dirVec[1] * speedMmS * sign, dirVec[2] * speedMmS * sign];
-      const hzByMotor = {};
-      for (const id of Object.keys(rig.motors).map(Number)) {
-        const m = rig.motors[id];
-        const u = norm3([
-          m.anchor[0] - CUBE_CENTER[0],
-          m.anchor[1] - CUBE_CENTER[1],
-          m.anchor[2] - CUBE_CENTER[2],
-        ]);
-        const reelInMmS = dot3(u, v);
-        const rawHz = Math.round((reelInMmS / SPOOL_CIRC_MM) * m.fullSteps * m.mres) * m.reelDir;
-        hzByMotor[id] = clamp(rawHz, -MAX_RATE_HZ, MAX_RATE_HZ);
-      }
-      sendBoardSpeeds(hzByMotor);
-      await sleep(LOOP_MS);
-    }
-    sendBoardSpeeds({});
-    await sleep(160);
-    return [t0, Date.now()];
-  };
-
-  const tb0 = Date.now();
-  await sleep(240);
-  const tb1 = Date.now();
-  const [tp0, tp1] = await driveStep(+1);
-  await sleep(200);
-  const [tm0, tm1] = await driveStep(-1);
-  await sleep(220);
-
-  const baseS = samplesBetween(tb0, tb1);
-  const posS = samplesBetween(tp0, tp1);
-  const negS = samplesBetween(tm0, tm1);
-  const impP = extractWindowImpulse(baseS, posS, +1);
-  const impN = extractWindowImpulse(baseS, negS, -1);
-  const meas = norm3([impP.vec[0] + impN.vec[0], impP.vec[1] + impN.vec[1], impP.vec[2] + impN.vec[2]]);
-  const cos = clamp(dot3(meas, dirVec), -1, 1);
-  const errDeg = Math.round((Math.acos(cos) * 180) / Math.PI);
-  return {
-    axis: axisName,
-    measured: meas.map((x) => Number(x.toFixed(3))),
-    errorDeg: errDeg,
-    peakAccel: Number(Math.max(impP.peak, impN.peak).toFixed(2)),
-  };
-}
-
-async function runDirectMotorCalibration(opts = {}) {
-  if (cal.running || tension.running) throw new Error('Another routine is already running.');
-  if (!rig.connected) throw new Error('Motors not connected. Click Connect & Lock 8 first.');
-  const now = Date.now();
-  if (!(phone.lastSeenMs > 0 && (now - phone.lastSeenMs) < 4500)) {
-    throw new Error('Phone IMU not streaming. Open the Phone Cam QR link and tap Start Camera + IMU.');
-  }
-
+async function runHomeAndLevel(opts = {}) {
+  const recenter = opts.recenter !== false;
+  if (!rig.connected || homing.running || tension.running) return;
   stopMotionPreserveHold();
-  cal.running = true;
-  cal.abort = false;
-  cal.stage = 'scanning';
-  cal.summary = null;
-  const pullMm = clamp(Number(opts.pullMm) || 12, 6, 20);
-  const rpm = clamp(Number(opts.rpm) || 45, 25, 60);
-  const cycles = clamp(Number(opts.cycles) || 3, 2, 4);
-  pilot.status = `Direct-motor 3D calibration started (${pullMm} mm × ${cycles}, no hooks assumed)...`;
+  homing.running = true;
+  homing.abort = false;
+  homing.stage = recenter ? 'centering' : 'leveling';
   pushState();
 
   try {
     await ensureAllHeld(true);
-    const ids = Object.keys(rig.motors).map(Number).sort((a, b) => a - b);
-    const results = {};
 
-    for (const id of ids) {
-      if (cal.abort) break;
-      await applyTorqueAsymmetry(id, 11, 24); // Strong hold on other 7 motors during calibration!
-      const r = await calibrateSingleMotorDirect(id, pullMm, rpm, cycles);
-      results[id] = r;
-
-      // Immediately update live motor anchor & zero lug offset (direct from spool!)
-      const m = rig.motors[id];
-      m.anchor = r.anchorMm.slice();
-      m.lug = [0, 0, 0];
-      m.corner = r.label;
-      if (m.cfg) {
-        m.cfg.corner = r.label;
-        m.cfg.anchorMm = r.anchorMm.slice();
-        m.cfg.measuredVec = r.unit.slice();
-        m.cfg.peakAccel = r.peakAccel;
-        m.cfg.consistencyPct = r.consistencyPct;
+    // Step 1: Smoothly return to cube center (0, 0, 240 mm) and square yaw = 0°
+    if (recenter) {
+      const dist = Math.hypot(
+        pilot.pos[0] - CUBE_CENTER[0],
+        pilot.pos[1] - CUBE_CENTER[1],
+        pilot.pos[2] - CUBE_CENTER[2]
+      );
+      const yawErr = Math.abs(pilot.rot[2]);
+      if (dist > 1 || yawErr > 0.5) {
+        const dur = clamp(Math.round(Math.max(dist / 35, yawErr / 15) * 1000), 450, 4000);
+        pilot.status = `Homing: moving smoothly to center (0, 0, 240 mm) & yaw 0°...`;
+        pushState();
+        await movePoseSmooth([...CUBE_CENTER], [0, 0, 0], dur, () => homing.abort);
       }
+    }
+
+    if (homing.abort) {
+      homing.stage = 'idle';
+      pilot.status = 'Homing cancelled.';
+      return;
+    }
+
+    // Step 2: Closed-loop Horizon Leveling via phone IMU gravity
+    const imuLive = phone.lastSeenMs > 0 && (Date.now() - phone.lastSeenMs) < 4500;
+    if (!imuLive) {
+      homing.stage = 'done';
+      pilot.status = 'Centered at (0, 0, 240 mm), yaw 0°. Connect Phone Cam + IMU for automatic horizon leveling.';
+      return;
+    }
+
+    homing.stage = 'leveling';
+    pilot.status = 'Homing: measuring phone horizon tilt...';
+    pushState();
+    await sleep(220);
+    let tilt = await readAveragedTilt(240);
+
+    // Auto-identify 2x2 mapping from cradle (dRoll, dPitch) -> phone (dImuRoll, dImuPitch)
+    if (!homing.imuJac && (Math.abs(tilt.roll) >= 0.8 || Math.abs(tilt.pitch) >= 0.8)) {
+      pilot.status = 'Homing: sensing phone orientation in cradle (2.5° gentle probe)...';
       pushState();
+      const baseTilt = tilt;
+      const pSave = pilot.pos.slice();
+      const rSave = pilot.rot.slice();
+
+      // Probe +2.5 deg cradle roll
+      await movePoseSmooth(pSave, [rSave[0] + 2.5, rSave[1], rSave[2]], 420, () => homing.abort);
+      await sleep(180);
+      const tRoll = await readAveragedTilt(220);
+      await movePoseSmooth(pSave, rSave, 420, () => homing.abort);
+      await sleep(180);
+
+      // Probe +2.5 deg cradle pitch
+      await movePoseSmooth(pSave, [rSave[0], rSave[1] + 2.5, rSave[2]], 420, () => homing.abort);
+      await sleep(180);
+      const tPitch = await readAveragedTilt(220);
+      await movePoseSmooth(pSave, rSave, 420, () => homing.abort);
+      await sleep(180);
+
+      const j11 = (tRoll.roll - baseTilt.roll) / 2.5;
+      const j21 = (tRoll.pitch - baseTilt.pitch) / 2.5;
+      const j12 = (tPitch.roll - baseTilt.roll) / 2.5;
+      const j22 = (tPitch.pitch - baseTilt.pitch) / 2.5;
+      const det = j11 * j22 - j12 * j21;
+      if (Math.abs(det) > 0.08) {
+        homing.imuJac = { j11, j12, j21, j22, det };
+      } else {
+        // Fallback identity if probe was damped by slack
+        homing.imuJac = { j11: 1, j12: 0, j21: 0, j22: 1, det: 1 };
+      }
+      tilt = await readAveragedTilt(220);
     }
 
-    if (cal.abort) {
-      cal.stage = 'idle';
-      pilot.status = '3D calibration aborted.';
-      return null;
+    // Closed-loop horizon leveling iterations (target < 0.8 deg on BOTH roll & pitch!)
+    for (let iter = 1; iter <= 10; iter++) {
+      if (homing.abort) break;
+      if (Math.abs(tilt.roll) < 0.8 && Math.abs(tilt.pitch) < 0.8) break;
+
+      const J = homing.imuJac || { j11: 1, j12: 0, j21: 0, j22: 1, det: 1 };
+      // Solve J * [dCradleRoll, dCradlePitch] = [-tilt.roll, -tilt.pitch] with gentle 0.75 damping gain
+      const gain = 0.75;
+      const rawDR = (-tilt.roll * J.j22 + tilt.pitch * J.j12) / J.det;
+      const rawDP = (tilt.roll * J.j21 - tilt.pitch * J.j11) / J.det;
+      const dR = clamp(rawDR * gain, -3.5, 3.5);
+      const dP = clamp(rawDP * gain, -3.5, 3.5);
+
+      pilot.status = `Leveling horizon (${iter}/10): roll ${tilt.roll.toFixed(1)}°, pitch ${tilt.pitch.toFixed(1)}°...`;
+      pushState();
+
+      const curP = pilot.pos.slice();
+      const curR = pilot.rot.slice();
+      await movePoseSmooth(curP, [curR[0] + dR, curR[1] + dP, curR[2]], 480, () => homing.abort);
+      await sleep(200);
+      tilt = await readAveragedTilt(220);
     }
 
-    // Persist direct-spool 3D calibration to boards.json
-    rig.boardConfig.directSpoolCalibration = true;
-    rig.boardConfig.spatialCalibration = {
-      updatedAt: new Date().toISOString(),
-      mode: 'direct-spool-imu',
-      pullMm,
-      rpm,
-      cycles,
-      cubeCenterMm: CUBE_CENTER,
-    };
-    saveBoardConfig(rig.boardConfig);
-    pilot.pos = [...CUBE_CENTER];
+    // Optional compass-assisted yaw alignment if user previously saved a parallel robot heading
+    if (!homing.abort && pilot.homeAlphaDeg !== null) {
+      const yawDiff = wrapDeg180(pilot.homeAlphaDeg - tilt.yaw);
+      if (Math.abs(yawDiff) > 2.5 && Math.abs(yawDiff) < 35) {
+        pilot.status = `Aligning yaw (${yawDiff.toFixed(1)}° toward saved parallel axis)...`;
+        pushState();
+        const corr = clamp(yawDiff * 0.7, -12, 12);
+        await movePoseSmooth(pilot.pos.slice(), [pilot.rot[0], pilot.rot[1], pilot.rot[2] + corr], 550, () => homing.abort);
+        await sleep(200);
+        tilt = await readAveragedTilt(200);
+      }
+    }
 
-    // Closed-loop 3-axis flight verification (+X, +Y, +Z)
-    cal.stage = 'verifying';
-    cal.activeMotor = null;
-    pilot.status = 'Saved 3D spool map! Running closed-loop +X, +Y, +Z axis verification...';
-    pushState();
+    // Zero virtual roll/pitch/yaw once levelled at home so future flight stays level & parallel!
+    if (recenter && !homing.abort) {
+      pilot.pos = [...CUBE_CENTER];
+      pilot.rot = [0, 0, 0];
+    } else if (!homing.abort) {
+      pilot.rot[0] = 0;
+      pilot.rot[1] = 0;
+    }
 
-    const axisTest = {};
-    axisTest.X = await verifyFlightAxis('X', [1, 0, 0]);
-    if (!cal.abort) axisTest.Y = await verifyFlightAxis('Y', [0, 1, 0]);
-    if (!cal.abort) axisTest.Z = await verifyFlightAxis('Z', [0, 0, 1]);
-
-    cal.summary = {
-      motors: results,
-      axisTest,
-      updatedAt: rig.boardConfig.spatialCalibration.updatedAt,
-    };
-    cal.stage = 'done';
-    pilot.status = `3D spool map saved & verified! Axis errors: X ${axisTest.X?.errorDeg ?? '--'}°, Y ${axisTest.Y?.errorDeg ?? '--'}°, Z ${axisTest.Z?.errorDeg ?? '--'}°. Ready to fly!`;
-    pushState();
-    return cal.summary;
+    homing.stage = 'done';
+    pilot.status = homing.abort
+      ? 'Homing cancelled.'
+      : `Homed & levelled! Horizon: roll ${tilt.roll.toFixed(1)}°, pitch ${tilt.pitch.toFixed(1)}° at center (0, 0, 240 mm).`;
   } catch (err) {
-    cal.stage = 'error';
-    pilot.status = `Calibration error: ${err.message}`;
-    pushState();
-    throw err;
+    homing.stage = 'error';
+    pilot.status = `Homing error: ${err.message}`;
   } finally {
-    cal.running = false;
-    cal.activeMotor = null;
+    homing.running = false;
     sendBoardSpeeds({});
-    try { await restoreNormalCurrent(); await ensureAllHeld(true); } catch {}
+    try { await ensureAllHeld(true); } catch {}
     pushState();
   }
 }
 
-async function pulseOneMotor(id) {
-  if (!rig.connected || tension.running) return;
-  stopMotionPreserveHold();
-  await ensureAllHeld();
-  const m = rig.motors[id];
-  if (!m) return;
-  const steps = Math.max(1, Math.round((8 / SPOOL_CIRC_MM) * m.fullSteps * m.mres));
-  const hz = clamp(Math.round((30 * m.fullSteps * m.mres) / 60), 150, MAX_RATE_HZ);
-  const done1 = m.board.client.waitFor((l) => l === 'IDLE', 3000);
-  await m.board.client.command(`MOVE ${m.ch} ${-steps * m.reelDir} ${hz}`, (l) => l === 'RUN' || l.startsWith('ERR '), 1500);
-  await done1;
-  await sleep(140);
-  const done2 = m.board.client.waitFor((l) => l === 'IDLE', 3000);
-  await m.board.client.command(`MOVE ${m.ch} ${steps * m.reelDir} ${hz}`, (l) => l === 'RUN' || l.startsWith('ERR '), 1500);
-  await done2;
-  pilot.status = `Pulsed M${id} (${m.corner}) 8 mm out & back.`;
-  pushState();
-}
-
 // ---------------------------------------------------------------------------
-// HTTP Server
+// Cloudflare HTTPS Tunnel + HTTP Server
 // ---------------------------------------------------------------------------
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -1294,11 +1166,7 @@ function readRawBuffer(req, maxBytes = 512 * 1024) {
     let total = 0;
     req.on('data', (c) => {
       total += c.length;
-      if (total > maxBytes) {
-        reject(new Error('Frame too large'));
-        req.destroy();
-        return;
-      }
+      if (total > maxBytes) { reject(new Error('Frame too large')); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
@@ -1307,18 +1175,10 @@ function readRawBuffer(req, maxBytes = 512 * 1024) {
 }
 
 function pushMjpegFrame(jpegBuf) {
-  const header = Buffer.from(
-    `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpegBuf.length}\r\n\r\n`
-  );
+  const header = Buffer.from(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpegBuf.length}\r\n\r\n`);
   const tail = Buffer.from('\r\n');
   for (const res of mjpegClients) {
-    try {
-      res.write(header);
-      res.write(jpegBuf);
-      res.write(tail);
-    } catch {
-      mjpegClients.delete(res);
-    }
+    try { res.write(header); res.write(jpegBuf); res.write(tail); } catch { mjpegClients.delete(res); }
   }
 }
 
@@ -1409,7 +1269,7 @@ const server = http.createServer(async (req, res) => {
       phone.ring.push(phone.latest);
       phone.rateWinCount++;
     }
-    const cutoff = now - 15000;
+    const cutoff = now - 10000;
     while (phone.ring.length > 0 && phone.ring[0].ts < cutoff) phone.ring.shift();
     if (now - phone.rateWinStart >= 1000) {
       phone.sampleRateHz = Math.round((phone.rateWinCount * 1000) / (now - phone.rateWinStart));
@@ -1420,7 +1280,7 @@ const server = http.createServer(async (req, res) => {
     phone.lastSeenMs = now;
     phone.connected = true;
     if (!wasOnline) pushState();
-    broadcast('imu', { latest: phone.latest, rateHz: phone.sampleRateHz });
+    broadcast('imu', { latest: phone.latest, rateHz: phone.sampleRateHz, horizon: getLiveHorizonDeg() });
     return sendJson(res, { ok: true, pos: pilot.pos, connected: rig.connected });
   }
 
@@ -1461,25 +1321,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (p === '/api/cam.jpg' && req.method === 'GET') {
-    if (!phone.latestJpeg) {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
-    res.end(phone.latestJpeg);
-    return;
-  }
-
   if (p === '/api/drive' && req.method === 'POST') {
     const body = await readBody(req);
-    if (!tension.running) {
-      const vx = clamp(Number(body.vx) || 0, -1, 1);
-      const vy = clamp(Number(body.vy) || 0, -1, 1);
-      const vz = clamp(Number(body.vz) || 0, -1, 1);
-      if (Math.abs(vx) + Math.abs(vy) + Math.abs(vz) > 0.01) pilot.homing = false;
-      pilot.input = [vx, vy, vz];
+    if (!tension.running && !homing.running) {
+      pilot.input = [
+        clamp(Number(body.vx) || 0, -1, 1),
+        clamp(Number(body.vy) || 0, -1, 1),
+        clamp(Number(body.vz) || 0, -1, 1),
+        clamp(Number(body.vyaw) || 0, -1, 1),
+      ];
       pilot.lastInputMs = Date.now();
     }
     return sendJson(res, { ok: true });
@@ -1493,20 +1343,20 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, { ok: true, speedMmS: pilot.speedMmS });
   }
 
-  if (p === '/api/home' && req.method === 'POST') {
-    if (!tension.running) {
-      pilot.homing = true;
-      pilot.input = [0, 0, 0];
-      pilot.status = 'Returning cradle smoothly to center (0, 0, 270 mm)...';
-      pushState();
-    }
+  if (p === '/api/home-level' && req.method === 'POST') {
+    const body = await readBody(req);
+    runHomeAndLevel({ recenter: body.recenter !== false }).catch(() => {});
     return sendJson(res, { ok: true });
   }
 
   if (p === '/api/zero' && req.method === 'POST') {
     stopMotionPreserveHold();
     pilot.pos = [...CUBE_CENTER];
-    pilot.status = 'Origin zeroed: current physical cradle position set as center (0, 0, 270 mm).';
+    pilot.rot = [0, 0, 0];
+    if (phone.lastSeenMs > 0 && (Date.now() - phone.lastSeenMs) < 4500) {
+      pilot.homeAlphaDeg = Number((phone.latest.alpha || 0).toFixed(1));
+    }
+    pilot.status = `Set Home (0, 0, 240 mm) & parallel yaw reference${pilot.homeAlphaDeg !== null ? ` (${pilot.homeAlphaDeg}°)` : ''}.`;
     pushState();
     return sendJson(res, { ok: true });
   }
@@ -1534,8 +1384,8 @@ const server = http.createServer(async (req, res) => {
     const body = await readBody(req);
     tension.abort = true;
     tension.running = false;
-    cal.abort = true;
-    cal.running = false;
+    homing.abort = true;
+    homing.running = false;
     stopMotionPreserveHold();
     if (body.release) {
       for (const b of rig.boards) {
@@ -1545,7 +1395,6 @@ const server = http.createServer(async (req, res) => {
       for (const m of Object.values(rig.motors)) m.held = false;
       pilot.status = 'E-STOP RELEASED: all 8 motors FREE.';
     } else {
-      // Safe freeze in mid-air (keeps holding torque so phone doesn't drop!)
       for (const b of rig.boards) {
         b.client.cancelWaiters('freeze');
         b.client.send('SET 0 0');
@@ -1553,12 +1402,6 @@ const server = http.createServer(async (req, res) => {
       pilot.status = 'FROZEN IN AIR: motion halted, all 8 motors holding.';
     }
     pushState();
-    return sendJson(res, { ok: true });
-  }
-
-  if (p === '/api/calibrate' && req.method === 'POST') {
-    const body = await readBody(req);
-    runDirectMotorCalibration(body).catch(() => {});
     return sendJson(res, { ok: true });
   }
 
@@ -1570,25 +1413,19 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/tension/one' && req.method === 'POST') {
     const body = await readBody(req);
     const id = Number(body.motorId);
-    if (!rig.connected || tension.running) return sendJson(res, { error: 'Busy or offline' }, 409);
+    if (!rig.connected || tension.running || homing.running) return sendJson(res, { error: 'Busy or offline' }, 409);
     tension.running = true;
     tension.abort = false;
     ensureAllHeld(true)
       .then(() => autoTensionMotor(id))
-      .then((r) => { pilot.status = `M${id} tension result: ${r.toUpperCase()} (all motors HELD).`; })
-      .catch((e) => { pilot.status = `M${id} tension error: ${e.message}`; })
+      .then((r) => { pilot.status = `M${id} tension: ${r.toUpperCase()} (all motors HELD).`; })
+      .catch((e) => { pilot.status = `M${id} error: ${e.message}`; })
       .finally(async () => {
         await restoreNormalCurrent();
         tension.running = false;
         tension.activeMotor = null;
         pushState();
       });
-    return sendJson(res, { ok: true });
-  }
-
-  if (p === '/api/tension/nudge' && req.method === 'POST') {
-    const body = await readBody(req);
-    await nudgeOneMotor(Number(body.motorId), Number(body.dir) >= 0 ? 1 : -1, clamp(Number(body.ms) || 180, 100, 400));
     return sendJson(res, { ok: true });
   }
 
@@ -1611,35 +1448,16 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, { ok: true });
   }
 
-  if (p === '/api/tension/thresh' && req.method === 'POST') {
-    const body = await readBody(req);
-    const id = Number(body.motorId);
-    const val = clamp(Number(body.sgThresh) || 80, 10, 300);
-    if (rig.motors[id]) {
-      rig.motors[id].sgThresh = val;
-      if (rig.motors[id].cfg) rig.motors[id].cfg.sgThresh = val;
-      saveBoardConfig(rig.boardConfig);
-    }
-    pushState();
-    return sendJson(res, { ok: true });
-  }
-
-  if (p === '/api/motor/pulse' && req.method === 'POST') {
-    const body = await readBody(req);
-    pulseOneMotor(Number(body.motorId)).catch(() => {});
-    return sendJson(res, { ok: true });
-  }
-
   if (p === '/api/motor/swap' && req.method === 'POST') {
     const body = await readBody(req);
     const a = rig.motors[Number(body.m1)];
     const b = rig.motors[Number(body.m2)];
     if (a && b) {
       [a.corner, b.corner] = [b.corner, a.corner];
-      [a.anchor, b.anchor] = [b.anchor, a.anchor];
+      [a.hook, b.hook] = [b.hook, a.hook];
       [a.lug, b.lug] = [b.lug, a.lug];
-      if (a.cfg) { a.cfg.corner = a.corner; a.cfg.anchorMm = a.anchor; }
-      if (b.cfg) { b.cfg.corner = b.corner; b.cfg.anchorMm = b.anchor; }
+      if (a.cfg) a.cfg.corner = a.corner;
+      if (b.cfg) b.cfg.corner = b.corner;
       saveBoardConfig(rig.boardConfig);
       pilot.status = `Swapped M${a.id} (${a.corner}) <-> M${b.id} (${b.corner}) & saved.`;
       pushState();
@@ -1680,6 +1498,6 @@ process.on('SIGTERM', async () => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`CDPR 3D Pilot Game running at http://127.0.0.1:${PORT}/`);
+  console.log(`CDPR 3D Pilot Game (Exact 8-Hook Edition) running at http://127.0.0.1:${PORT}/`);
   startCloudflareTunnel();
 });
