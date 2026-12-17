@@ -373,22 +373,24 @@ btnRingMode.addEventListener('click', () => {
   targetFloor.visible = ringMode;
 });
 
-btnConnect.addEventListener('click', () => {
+btnConnect.addEventListener('click', (e) => {
+  e.currentTarget.blur();
   if (appState?.rig?.connected && appState?.rig?.boardCount >= 4) post('/api/rig/hold', { on: true });
   else post('/api/rig/connect');
 });
-btnTension.addEventListener('click', () => {
+btnTension.addEventListener('click', (e) => {
+  e.currentTarget.blur();
   drawer.classList.remove('hidden');
   post('/api/tension/auto');
 });
-btnAutoTension2.addEventListener('click', () => post('/api/tension/auto'));
-btnHome.addEventListener('click', () => post('/api/home-level', { recenter: true }));
-btnHomeLevel2.addEventListener('click', () => post('/api/home-level', { recenter: true }));
-btnLevelOnly.addEventListener('click', () => post('/api/home-level', { recenter: false }));
-btnZeroOrigin.addEventListener('click', () => post('/api/zero'));
-btnLockAll.addEventListener('click', () => post('/api/rig/hold', { on: true }));
-btnFreeAll.addEventListener('click', () => post('/api/rig/hold', { on: false }));
-btnFreeze.addEventListener('click', () => post('/api/rig/estop', { release: false }));
+btnAutoTension2.addEventListener('click', (e) => { e.currentTarget.blur(); post('/api/tension/auto'); });
+btnHome.addEventListener('click', (e) => { e.currentTarget.blur(); post('/api/home-level', { recenter: true }); });
+btnHomeLevel2.addEventListener('click', (e) => { e.currentTarget.blur(); post('/api/home-level', { recenter: true }); });
+btnLevelOnly.addEventListener('click', (e) => { e.currentTarget.blur(); post('/api/home-level', { recenter: false }); });
+btnZeroOrigin.addEventListener('click', (e) => { e.currentTarget.blur(); post('/api/zero'); });
+btnLockAll.addEventListener('click', (e) => { e.currentTarget.blur(); post('/api/rig/hold', { on: true }); });
+btnFreeAll.addEventListener('click', (e) => { e.currentTarget.blur(); post('/api/rig/hold', { on: false }); });
+btnFreeze.addEventListener('click', (e) => { e.currentTarget.blur(); post('/api/rig/estop', { release: false }); });
 
 function renderMotorDrawer(st) {
   motorListEl.innerHTML = '';

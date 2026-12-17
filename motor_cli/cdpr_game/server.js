@@ -316,9 +316,9 @@ const tension = {
   running: false,
   abort: false,
   activeMotor: null,
-  rpm: 25,
-  irun: 8,   // 26% gentle pull
-  ihold: 24, // 77% strong hold on other 7 motors
+  rpm: 28,
+  irun: 11,  // Gentle 35% pull (moves smoothly, still >2x weaker than IHOLD=24!)
+  ihold: 24, // Strong 77% holding lock on all other 7 motors
   sgLive: {},
 };
 
@@ -751,6 +751,18 @@ async function connectRig(forceFreePorts = true) {
               if (typeof d.hold === 'boolean') rig.motors[gid].held = d.hold;
             }
           } catch {}
+        } else if (line.startsWith('SG ')) {
+          const parts = line.split(' ');
+          const chNum = Number(parts[1]);
+          const sgVal = Number(parts[2]);
+          const thr = Number(parts[3]);
+          if ((chNum === 1 || chNum === 2) && Number.isFinite(sgVal)) {
+            const gid = b.motorIds[chNum - 1];
+            if (tension.running && tension.activeMotor === gid) {
+              tension.sgLive[gid] = { sg: sgVal, thresh: thr, state: 'TENSIONING' };
+              broadcast('sg', { motorId: gid, sg: sgVal, thresh: thr });
+            }
+          }
         }
       };
 
@@ -794,117 +806,95 @@ async function connectRig(forceFreePorts = true) {
 }
 
 async function ensureAllHeld(force = false) {
-  for (const id of Object.keys(rig.motors).map(Number)) {
-    const m = rig.motors[id];
-    if (force || !m.held) {
-      await m.board.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 2000);
-      m.held = true;
+  // Run across all 4 boards in parallel (~60 ms total instead of ~1.5 s sequential!)
+  await Promise.all(rig.boards.map(async (b) => {
+    for (const id of b.motorIds) {
+      const m = rig.motors[id];
+      if (force || !m.held) {
+        try {
+          await b.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 2000);
+          m.held = true;
+        } catch {}
+      }
     }
-  }
+  }));
 }
 
 async function applyTorqueAsymmetry(pullingMotorId, pullIrun = tension.irun, lockIhold = tension.ihold) {
-  for (const id of Object.keys(rig.motors).map(Number)) {
-    const m = rig.motors[id];
-    if (!m.online) continue;
-    const isPull = id === pullingMotorId;
-    const irun = isPull ? pullIrun : rig.irun;
-    const ihold = isPull ? Math.min(20, lockIhold) : lockIhold;
-    try {
-      await m.board.client.command(`TMC_CURRENT ${m.ch} ${irun} ${ihold} 20`, (l) => l.startsWith('TMC_OK '), 1500);
-    } catch {}
-  }
+  await Promise.all(rig.boards.map(async (b) => {
+    for (const id of b.motorIds) {
+      const m = rig.motors[id];
+      if (!m.online) continue;
+      const isPull = id === pullingMotorId;
+      const irun = isPull ? pullIrun : rig.irun;
+      const ihold = isPull ? Math.min(20, lockIhold) : lockIhold;
+      try {
+        await b.client.command(`TMC_CURRENT ${m.ch} ${irun} ${ihold} 20`, (l) => l.startsWith('TMC_OK '), 1500);
+      } catch {}
+    }
+  }));
 }
 
 async function restoreNormalCurrent() {
-  for (const id of Object.keys(rig.motors).map(Number)) {
-    const m = rig.motors[id];
-    if (!m.online) continue;
-    try {
-      await m.board.client.command(`TMC_CURRENT ${m.ch} ${rig.irun} ${rig.ihold} 20`, (l) => l.startsWith('TMC_OK '), 1500);
-    } catch {}
-  }
+  await Promise.all(rig.boards.map(async (b) => {
+    for (const id of b.motorIds) {
+      const m = rig.motors[id];
+      if (!m.online) continue;
+      try {
+        await b.client.command(`TMC_CURRENT ${m.ch} ${rig.irun} ${rig.ihold} 20`, (l) => l.startsWith('TMC_OK '), 1500);
+      } catch {}
+    }
+  }));
 }
 
+// Uses firmware's native StallGuard4 trip (thresh > 0) so tensionGuard.active ALWAYS clears
+// immediately on trip/timeout (zero lingering UART polling blocking subsequent WASD/Homing moves!).
 async function autoTensionMotor(id) {
   const m = rig.motors[id];
   if (!m || !m.online) return 'manual';
+  const thr = clamp(Number(m.sgThresh) || 65, 25, 160);
   tension.activeMotor = id;
-  tension.sgLive[id] = { sg: null, thresh: 35, state: 'TENSIONING' };
-  pilot.status = `Auto-tensioning M${id} (${m.corner}, gentle IRUN=${tension.irun} vs others IHOLD=${tension.ihold})...`;
+  tension.sgLive[id] = { sg: null, thresh: thr, state: 'TENSIONING' };
+  pilot.status = `Auto-tensioning M${id} (${m.corner}, IRUN=${tension.irun} vs IHOLD=${tension.ihold}, SG<=${thr})...`;
   pushState();
 
   await applyTorqueAsymmetry(id, tension.irun, tension.ihold);
-  await ensureAllHeld(true);
 
   const hz = clamp(Math.round((tension.rpm * m.fullSteps * m.mres) / 60), 180, MAX_RATE_HZ) * m.reelDir;
-  const maxMs = 4500;
+  const maxMs = 4000;
   const start = await m.board.client.command(
-    `TMC_TENSION ${m.ch} ${hz} 0 ${maxMs} 1`,
+    `TMC_TENSION ${m.ch} ${hz} ${thr} ${maxMs} 1`,
     (l) => l === 'TMC_TENSION_START' || l.startsWith('ERR '),
     2500
   );
   if (start.startsWith('ERR ')) {
-    tension.sgLive[id] = { sg: null, thresh: 35, state: 'ERR' };
+    tension.sgLive[id] = { sg: null, thresh: thr, state: 'ERR' };
     return 'error';
   }
 
-  const t0 = Date.now();
-  let sgMax = 0;
-  let lowStreak = 0;
-  let lastSg = null;
-  let lastThr = 35;
   let result = 'timeout';
-
+  let finalSg = tension.sgLive[id]?.sg ?? null;
   try {
-    result = await new Promise((resolve) => {
-      let settled = false;
-      const finish = (res) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(hardTimer);
-        m.board.client.onLine = prevOnLine;
-        resolve(res);
-      };
-      const hardTimer = setTimeout(() => finish('timeout'), maxMs + 500);
-      const prevOnLine = m.board.client.onLine;
-      m.board.client.onLine = (line) => {
-        if (prevOnLine) prevOnLine(line);
-        if (settled) return;
-        if (tension.abort) { finish('aborted'); return; }
-        if (line.startsWith('TMC_TENSION_DONE')) { finish('timeout'); return; }
-        if (line.startsWith('SG ')) {
-          const parts = line.split(' ');
-          const chNum = Number(parts[1]);
-          const sgVal = Number(parts[2]);
-          if (chNum !== m.ch || !Number.isFinite(sgVal)) return;
-          lastSg = sgVal;
-          if (Date.now() - t0 < 180) return;
-          if (sgVal > sgMax) sgMax = sgVal;
-          const dynThr = sgMax >= 55 ? Math.max(35, Math.round(sgMax * 0.65)) : 35;
-          lastThr = dynThr;
-          tension.sgLive[id] = { sg: sgVal, thresh: dynThr, state: 'TENSIONING' };
-          broadcast('sg', { motorId: id, sg: sgVal, thresh: dynThr });
-          if (sgVal <= dynThr) {
-            lowStreak++;
-            if (lowStreak >= 2) finish('taut');
-          } else {
-            lowStreak = 0;
-          }
-        }
-      };
-    });
-  } finally {
-    try {
-      await m.board.client.command('SET 0 0', (l) => l === 'IDLE' || l === 'RUN', 1500);
-      await m.board.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 1500);
+    const done = await m.board.client.waitFor(
+      (l) => l.startsWith('TMC_TENSION_TRIP ') || l.startsWith('TMC_TENSION_DONE') || l === 'IDLE',
+      maxMs + 1000
+    );
+    if (done.startsWith('TMC_TENSION_TRIP ')) {
+      finalSg = Number(done.split(' ')[2]);
+      result = 'taut';
       m.held = true;
-    } catch {}
+    } else {
+      finalSg = tension.sgLive[id]?.sg ?? null;
+      result = 'timeout';
+      m.held = true;
+    }
+  } catch {
+    result = tension.abort ? 'aborted' : 'timeout';
   }
 
   tension.sgLive[id] = {
-    sg: lastSg,
-    thresh: lastThr,
+    sg: finalSg,
+    thresh: thr,
     state: result === 'taut' ? 'TAUT' : result.toUpperCase(),
   };
   return result;
@@ -1242,6 +1232,18 @@ const server = http.createServer(async (req, res) => {
 
   if (p === '/api/state' && req.method === 'GET') {
     return sendJson(res, publicState());
+  }
+
+  if (p === '/api/diag' && req.method === 'GET') {
+    const out = {};
+    await Promise.all(rig.boards.map(async (b) => {
+      try {
+        out[b.port] = await b.client.command('STATUS', (l) => l.startsWith('STATUS '), 1500);
+      } catch (e) {
+        out[b.port] = `ERR: ${e.message}`;
+      }
+    }));
+    return sendJson(res, out);
   }
 
   if (p === '/api/imu' && req.method === 'POST') {
