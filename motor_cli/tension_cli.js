@@ -14,7 +14,8 @@ function parseArgs(argv) {
     ports: 'auto',
     check: false,
     rpm: 25,
-    irun: 12,
+    irun: 14,
+    ihold: 14,
     maxMs: 12000,
     help: false,
   };
@@ -25,7 +26,8 @@ function parseArgs(argv) {
     else if ((a === '--port' || a === '--ports') && argv[i + 1]) opts.ports = argv[++i].toUpperCase();
     else if (a.startsWith('--ports=')) opts.ports = a.slice(8).toUpperCase();
     else if (a.startsWith('--rpm=')) opts.rpm = clamp(Number(a.slice(6)) || 25, 10, 60);
-    else if (a.startsWith('--irun=')) opts.irun = clamp(Number(a.slice(7)) || 12, 6, 24);
+    else if (a.startsWith('--irun=')) opts.irun = clamp(Number(a.slice(7)) || 14, 6, 24);
+    else if (a.startsWith('--ihold=')) opts.ihold = clamp(Number(a.slice(8)) || 14, 6, 24);
     else if (a.startsWith('--max-ms=')) opts.maxMs = clamp(Number(a.slice(9)) || 12000, 1000, 30000);
   }
   if (opts.ports === 'AUTO') opts.ports = 'auto';
@@ -288,13 +290,16 @@ async function main() {
     selected: 1,
     rpm: opts.rpm,
     irun: opts.irun,
-    ihold: clamp(Math.round(opts.irun * 0.5), 4, 12),
+    ihold: opts.ihold,
     maxMs: opts.maxMs,
     busy: false,
     abortRequested: false,
     guidedQueue: [],
     guidedManualId: null,
     verifyMode: false,
+    pretensionMode: false,
+    continuousId: null,
+    continuousDir: 0,
     status: `Connecting to ${boards.length} XIAO board(s)...`,
     quitting: false,
   };
@@ -332,24 +337,31 @@ async function main() {
     }
 
     const unverifiedCount = Object.values(motors).filter((m) => !m.dirVerified).length;
-    const banner = app.verifyMode
-      ? `  >> DIR CHECK M${sel.id} (Board ${sel.board.index}): tap [N] tiny IN / [M] tiny OUT -> [Y] confirm IN, [F] flip & confirm`
-      : app.guidedManualId
-        ? `  >> MANUAL STEP: M${app.guidedManualId} (Board ${motors[app.guidedManualId].board.index}) — tap [I] reel-in / [O] let-out, then [Enter] to LOCK`
-        : `  SELECTED: M${sel.id} (Board ${sel.board.index} · ${sel.board.port} ch${sel.ch} · ${sel.online ? 'StallGuard4 Auto' : 'Manual STEP/DIR'})` +
-          (unverifiedCount > 0 ? `  [${unverifiedCount} dir ?? -> press V]` : '  [All 8 dirs OK]');
+    const heldCount = Object.values(motors).filter((m) => m.held).length;
+    const banner = app.continuousId !== null
+      ? `  >> PRETENSION RUNNING: M${app.continuousId} (${app.continuousDir > 0 ? 'REELING IN' : 'LETTING OUT'}) — other ${totalMotors - 1} HELD · press [C]/[X]/[Enter] to LOCK`
+      : app.verifyMode
+        ? `  >> DIR CHECK M${sel.id} (Board ${sel.board.index}): tap [N] tiny IN / [M] tiny OUT -> [Y] confirm IN, [F] flip & confirm`
+        : app.guidedManualId
+          ? `  >> MANUAL STEP: M${app.guidedManualId} (Board ${motors[app.guidedManualId].board.index}) — other ${totalMotors - 1} HELD · tap [I]/[O] or [C]/[X], then [Enter] to LOCK`
+          : app.pretensionMode
+            ? `  >> PRETENSION MODE (${heldCount}/${totalMotors} HELD): select [1..${totalMotors}], tap [I]/[O]/[N]/[M] or toggle [C] IN / [X] OUT`
+            : `  SELECTED: M${sel.id} (Board ${sel.board.index} · ${sel.board.port} ch${sel.ch} · ${sel.online ? 'StallGuard4 Auto' : 'Manual STEP/DIR'})` +
+              `  [${heldCount}/${totalMotors} HELD` + (unverifiedCount > 0 ? `, ${unverifiedCount} dir ?? -> V]` : ']');
 
     rows.push(
       '--------------------------------------------------------------------------------',
       banner,
-      `    [V]           Verify reel-in direction M1..M${totalMotors} ([N]/[M] tiny nudge, [Y] OK, [F] Flip)`,
-      `    [G]           Guided ALL ${totalMotors} cables (Auto SG4 on UART, then Manual on STEP/DIR)`,
-      `    [1]..[${totalMotors}]      Select cable  |  [T] Tension selected  |  [Enter] Lock & next manual`,
-      '    [I] / [O]     Nudge IN / OUT (200ms)  |  [N] / [M]  Tiny nudge IN / OUT (100ms slow)',
-      '    [F]           Flip reel-in dir (+IN/-IN, saved)  |  [Y] Mark dir verified (saved)',
-      '    [E]           Toggle 1.8d/0.9d (saved) |  [Up]/[Down] SG threshold +/-10 (higher=lighter)',
-      '    [Left]/[Right] Speed +/-5 RPM         |  [W]/[S] IRUN +/-2 | [H] Hold | [K] All | [U] Free',
-      '    [Space]       EMERGENCY STOP & RELEASE ALL       |  [Q] Release & Quit',
+      `    [P]           Pretension mode (LOCKS all ${totalMotors} motors, then jog/reel any cable)`,
+      `    [G]           Guided ALL ${totalMotors} cables (locks all ${totalMotors} first -> Auto SG4 -> Manual)`,
+      `    [V]           Verify spool directions M1..M${totalMotors} ([N]/[M] tiny nudge, [Y] OK, [F] Flip)`,
+      `    [1]..[${totalMotors}]      Select cable  |  [T] Auto-tension selected (others stay HELD)`,
+      '    [I] / [O]     Pretension IN / OUT (200ms, auto-HOLD)  |  [N] / [M]  Tiny (100ms)',
+      '    [C] / [X]     Continuous slow IN / OUT (toggle; others stay HELD) | [Enter] Stop & LOCK',
+      '    [F] / [Y]     Flip / Confirm spool dir (saved)        |  [E] Toggle 1.8d/0.9d (saved)',
+      '    [Up] / [Down] SG thresh +/-10 | [Left]/[Right] Speed +/-5 RPM',
+      '    [W] / [S]     IRUN +/-2       | [A]/[D] IHOLD +/-2 (holding torque) | [H] Hold | [K] All | [U] Free',
+      '    [Space]       EMERGENCY STOP & RELEASE ALL            |  [Q] Release & Quit',
       '--------------------------------------------------------------------------------',
       `  ${app.status}`
     );
@@ -413,13 +425,12 @@ async function main() {
   }
 
   async function applyCurrentAllUart() {
-    app.ihold = clamp(Math.round(app.irun * 0.5), 4, 12);
     for (const id of Object.keys(motors).map(Number)) {
       const m = motors[id];
       if (!m.online) continue;
       try {
         await m.board.client.command(
-          `TMC_CURRENT ${m.ch} ${app.irun} ${app.ihold} 10`,
+          `TMC_CURRENT ${m.ch} ${app.irun} ${app.ihold} 20`,
           (l) => l.startsWith('TMC_OK '),
           2000
         );
@@ -435,17 +446,75 @@ async function main() {
       2000
     );
     m.held = on;
-    if (!on && (m.state === 'TAUT' || m.state === 'MANUAL')) m.state = 'SLACK';
+    if (!on && (m.state === 'TAUT' || m.state === 'MANUAL' || m.state === 'HELD')) m.state = 'SLACK';
     render();
   }
 
-  async function nudgeCable(id, dirSign, durationMs, overrideRpm = null) {
+  // Ensures EVERY motor is locked with holding torque (EN LOW) so other cables never spin or slacken.
+  async function ensureAllHeld() {
+    const ids = Object.keys(motors).map(Number);
+    for (const id of ids) {
+      if (!motors[id].held) {
+        try {
+          await setHold(id, true);
+          if (motors[id].state === 'SLACK') motors[id].state = 'HELD';
+        } catch {}
+      }
+    }
+    render();
+  }
+
+  async function stopContinuousKeepHold() {
+    if (app.continuousId === null) return;
+    const m = motors[app.continuousId];
+    app.continuousId = null;
+    app.continuousDir = 0;
+    try {
+      // SET 0 0 preserves holdEn=true on BOTH channels of this board (unlike STOP which releases EN!)
+      await m.board.client.command('SET 0 0', (l) => l === 'IDLE' || l === 'RUN', 1500);
+      await setHold(m.id, true);
+      if (m.state === 'PRETENSION') m.state = 'HELD';
+    } catch {}
+    app.status = `M${m.id} stopped & LOCKED (all ${totalMotors} motors holding torque).`;
+    render();
+  }
+
+  async function toggleContinuousPretension(id, dirSign) {
+    if (app.busy && app.guidedManualId === null) return;
+    if (app.continuousId !== null) {
+      const same = app.continuousId === id && app.continuousDir === dirSign;
+      await stopContinuousKeepHold();
+      if (same) return;
+    }
+    await ensureAllHeld();
+    const m = motors[id];
+    const rpm = Math.min(app.rpm, 20);
+    const hz = clamp(rpmToHz(rpm, m.mres, m.fullSteps), 80, MAX_RATE_HZ) * m.reelDir * dirSign;
+    const hz1 = m.ch === 1 ? hz : 0;
+    const hz2 = m.ch === 2 ? hz : 0;
+    app.continuousId = id;
+    app.continuousDir = dirSign;
+    m.state = 'PRETENSION';
+    try {
+      await m.board.client.command(`SET ${hz1} ${hz2}`, (l) => l === 'RUN' || l.startsWith('ERR '), 1500);
+      app.status = `M${id} continuously ${dirSign > 0 ? 'reeling IN' : 'letting OUT'} @ ${rpm} RPM (other ${totalMotors - 1} HELD) — press [C]/[X]/[Enter] to LOCK`;
+    } catch (err) {
+      app.continuousId = null;
+      app.continuousDir = 0;
+      app.status = `M${id} continuous error: ${err.message}`;
+    }
+    render();
+  }
+
+  async function nudgeCable(id, dirSign, durationMs, overrideRpm = null, lockAllFirst = true) {
+    if (app.continuousId !== null) await stopContinuousKeepHold();
+    if (lockAllFirst) await ensureAllHeld();
     const m = motors[id];
     const rpm = overrideRpm ?? app.rpm;
     const hz = clamp(rpmToHz(rpm, m.mres, m.fullSteps), 80, MAX_RATE_HZ) * m.reelDir * dirSign;
     try {
       await m.board.client.command(`JOG ${m.ch} ${hz} ${durationMs}`, (l) => l === 'RUN' || l.startsWith('ERR '), 1500);
-      app.status = `M${m.id}: nudged ${dirSign > 0 ? 'IN' : 'OUT'} (${durationMs} ms @ ${rpm} RPM, ${hz} p/s)`;
+      app.status = `M${m.id}: nudged ${dirSign > 0 ? 'IN' : 'OUT'} (${durationMs} ms @ ${rpm} RPM) — ${lockAllFirst ? `all ${totalMotors} motors HELD` : 'dir check'}`;
     } catch (err) {
       app.status = `M${m.id} nudge error: ${err.message}`;
     }
@@ -554,6 +623,7 @@ async function main() {
 
   async function runGuidedAll() {
     if (app.busy) return;
+    if (app.continuousId !== null) await stopContinuousKeepHold();
     const unverified = Object.values(motors).filter((m) => !m.dirVerified);
     if (unverified.length > 0) {
       startDirVerify();
@@ -562,16 +632,21 @@ async function main() {
       return;
     }
     app.verifyMode = false;
+    app.pretensionMode = false;
     app.busy = true;
     app.abortRequested = false;
     app.guidedManualId = null;
     app.guidedQueue = [];
 
+    app.status = `Locking all ${totalMotors} motors (HOLD ON) before tensioning...`;
+    render();
+    await ensureAllHeld();
+
     const allIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
     const autoIds = allIds.filter((id) => motors[id].online);
     const manualIds = allIds.filter((id) => !motors[id].online);
 
-    app.status = `Starting guided 8-cable tensioning: ${autoIds.length} StallGuard4 auto + ${manualIds.length} manual...`;
+    app.status = `All ${totalMotors} HELD -> Starting guided tensioning: ${autoIds.length} StallGuard4 auto + ${manualIds.length} manual...`;
     render();
 
     for (const id of autoIds) {
@@ -595,12 +670,14 @@ async function main() {
 
   async function tensionSelected() {
     if (app.busy && app.guidedManualId === null) return;
+    if (app.continuousId !== null) await stopContinuousKeepHold();
+    await ensureAllHeld();
     const m = motors[app.selected];
     if (!m.online) {
       app.guidedManualId = m.id;
       app.guidedQueue = [];
       m.state = 'MANUAL';
-      app.status = `Manual cable M${m.id}: tap [I] reel-in / [O] let-out until taut, then press [Enter] to LOCK`;
+      app.status = `Manual cable M${m.id} (other ${totalMotors - 1} HELD): tap [I]/[O] or [C]/[X], then [Enter] to LOCK`;
       render();
       return;
     }
@@ -611,10 +688,22 @@ async function main() {
     render();
   }
 
+  async function enterPretensionMode() {
+    if (app.busy && app.guidedManualId === null) return;
+    app.verifyMode = false;
+    app.pretensionMode = true;
+    await ensureAllHeld();
+    app.status = `PRETENSION MODE: all ${totalMotors} motors LOCKED (IHOLD=${app.ihold}/31). Select [1..${totalMotors}], use [I]/[O]/[N]/[M] or [C]/[X].`;
+    render();
+  }
+
   async function emergencyStopAll() {
     app.abortRequested = true;
     app.busy = false;
     app.verifyMode = false;
+    app.pretensionMode = false;
+    app.continuousId = null;
+    app.continuousDir = 0;
     app.guidedManualId = null;
     app.guidedQueue = [];
     for (const b of boards) {
@@ -624,7 +713,7 @@ async function main() {
     for (const m of Object.values(motors)) {
       m.held = false;
       if (m.state === 'TENSIONING') m.state = 'ABORTED';
-      else if (m.state === 'TAUT' || m.state === 'MANUAL') m.state = 'SLACK';
+      else if (m.state === 'TAUT' || m.state === 'MANUAL' || m.state === 'HELD' || m.state === 'PRETENSION') m.state = 'SLACK';
     }
     app.status = `EMERGENCY STOP: released all ${totalMotors} cables across ${boards.length} boards.`;
     render();
@@ -696,6 +785,10 @@ async function main() {
       if (k === 'q' || key === '\u001b') { quit(); return; }
 
       if (key === '\r' || key === '\n') {
+        if (app.continuousId !== null) {
+          await stopContinuousKeepHold();
+          return;
+        }
         if (app.guidedManualId !== null) {
           const mid = app.guidedManualId;
           try {
@@ -745,6 +838,7 @@ async function main() {
       if (/^[1-8]$/.test(key)) {
         const id = Number(key);
         if (id <= totalMotors && (!app.busy || app.guidedManualId !== null)) {
+          if (app.continuousId !== null) await stopContinuousKeepHold();
           app.selected = id;
           app.status = `Selected M${id} (Board ${motors[id].board.index} · ${motors[id].board.port} ch${motors[id].ch})`;
           render();
@@ -752,13 +846,16 @@ async function main() {
         return;
       }
 
+      if (k === 'p') { await enterPretensionMode(); return; }
       if (k === 'v') { startDirVerify(); return; }
       if (k === 'g') { runGuidedAll(); return; }
       if (k === 't') { tensionSelected(); return; }
-      if (k === 'i') { nudgeCable(app.selected, +1, 200); return; }
-      if (k === 'o') { nudgeCable(app.selected, -1, 200); return; }
-      if (k === 'n') { nudgeCable(app.selected, +1, 100, Math.min(app.rpm, 15)); return; }
-      if (k === 'm') { nudgeCable(app.selected, -1, 100, Math.min(app.rpm, 15)); return; }
+      if (k === 'c') { await toggleContinuousPretension(app.selected, +1); return; }
+      if (k === 'x') { await toggleContinuousPretension(app.selected, -1); return; }
+      if (k === 'i') { await nudgeCable(app.selected, +1, 200, null, !app.verifyMode); return; }
+      if (k === 'o') { await nudgeCable(app.selected, -1, 200, null, !app.verifyMode); return; }
+      if (k === 'n') { await nudgeCable(app.selected, +1, 100, Math.min(app.rpm, 15), !app.verifyMode); return; }
+      if (k === 'm') { await nudgeCable(app.selected, -1, 100, Math.min(app.rpm, 15), !app.verifyMode); return; }
       if (k === 'y') {
         if (app.verifyMode) {
           advanceDirVerify(false);
@@ -810,14 +907,28 @@ async function main() {
       if (k === 'w') {
         app.irun = clamp(app.irun + 2, 6, 24);
         await applyCurrentAllUart();
-        app.status = `Tensioning current -> IRUN=${app.irun}/31, IHOLD=${app.ihold}/31 (applied to all UART boards)`;
+        app.status = `IRUN -> ${app.irun}/31 (IHOLD=${app.ihold}/31, applied to all UART boards)`;
         render();
         return;
       }
       if (k === 's') {
         app.irun = clamp(app.irun - 2, 6, 24);
         await applyCurrentAllUart();
-        app.status = `Tensioning current -> IRUN=${app.irun}/31, IHOLD=${app.ihold}/31 (applied to all UART boards)`;
+        app.status = `IRUN -> ${app.irun}/31 (IHOLD=${app.ihold}/31, applied to all UART boards)`;
+        render();
+        return;
+      }
+      if (k === 'd') {
+        app.ihold = clamp(app.ihold + 2, 6, 24);
+        await applyCurrentAllUart();
+        app.status = `Holding torque IHOLD -> ${app.ihold}/31 (IRUN=${app.irun}/31, applied to all UART boards)`;
+        render();
+        return;
+      }
+      if (k === 'a') {
+        app.ihold = clamp(app.ihold - 2, 6, 24);
+        await applyCurrentAllUart();
+        app.status = `Holding torque IHOLD -> ${app.ihold}/31 (IRUN=${app.irun}/31, applied to all UART boards)`;
         render();
         return;
       }
