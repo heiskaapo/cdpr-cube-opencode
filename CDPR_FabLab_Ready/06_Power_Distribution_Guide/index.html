@@ -224,9 +224,9 @@ function boardSvg(x, y, id, beam, vColor, amps) {
       <rect x="0" y="0" width="150" height="22" rx="9" fill="${vColor}" fill-opacity="0.22"/>
       <text x="10" y="15" fill="#f8fafc" font-size="11.5" font-weight="800">BOARD ${id} · ${beam}</text>
       <text x="10" y="39" fill="#cbd5e1" font-size="10.5">2× TMC2209 + XIAO RP2040</text>
-      <text x="10" y="54" fill="#94a3b8" font-size="10">J3 (+V / GND) · ${amps}</text>
-      <rect x="116" y="47" width="26" height="16" rx="3" fill="#166534" stroke="#4ade80" stroke-width="1"/>
-      <text x="129" y="58.5" text-anchor="middle" fill="#dcfce7" font-size="9" font-weight="700">J3</text>
+      <text x="10" y="57" fill="#94a3b8" font-size="9.5">+V / GND · ${amps}</text>
+      <rect x="118" y="47" width="24" height="16" rx="3" fill="#166534" stroke="#4ade80" stroke-width="1"/>
+      <text x="130" y="58.5" text-anchor="middle" fill="#dcfce7" font-size="9" font-weight="700">J3</text>
     </g>`;
 }
 
@@ -235,8 +235,9 @@ function psuSvg(x, y, num, vColor, amps, extra = '') {
     <g transform="translate(${x},${y})">
       <rect x="0" y="0" width="166" height="82" rx="10" fill="#111c2e" stroke="${vColor}" stroke-width="2.2"/>
       <text x="12" y="21" fill="#fff" font-size="13" font-weight="800">PSU #${num}</text>
-      <text x="12" y="38" fill="#cbd5e1" font-size="11">12–24 V DC · ≥ 5 A</text>
-      <text x="12" y="54" fill="${vColor}" font-size="11" font-weight="700">${amps}</text>
+      <text x="12" y="38" fill="#cbd5e1" font-size="10.5">12–24 V DC · ≥ 5 A</text>
+      <text x="12" y="54" fill="${vColor}" font-size="10.5" font-weight="700">${amps}</text>
+      <text x="12" y="70" fill="#64748b" font-size="9.5">Isolated +V${num} Zone</text>
       ${extra}
       <circle cx="150" cy="24" r="6" fill="${vColor}" stroke="#fff" stroke-width="1.2"/>
       <text x="135" y="28" text-anchor="end" fill="#fecaca" font-size="10" font-weight="700">+V${num}</text>
@@ -251,7 +252,7 @@ function wire(d, color, width = 3.2, cls = '') {
 
 function buildDiagram(id) {
   const fl = heavyLoad ? 'flow-fast' : 'flow';
-  const psuA = heavyLoad ? 'Load: ~3.5–5.0 A (4 motors)' : 'Idle: ~0.2 A';
+  const psuA = heavyLoad ? '~3.5–5 A (4 motors)' : 'Idle: ~0.2 A';
   const brdA = heavyLoad ? '~1.8–2.5 A' : '~0.1 A';
 
   if (id === 'joiner') {
@@ -322,7 +323,7 @@ function buildDiagram(id) {
       ${boardSvg(575, 230, 3, 'Front-Right', '#f97316', brdA)}
       ${boardSvg(575, 322, 4, 'Back-Right', '#f97316', brdA)}
 
-      <text x="455" y="213" text-anchor="middle" fill="#4ade80" font-size="11" font-weight="700">✓ 2 branch wires twist together into one screw clamp</text>
+      <text x="530" y="213" text-anchor="middle" fill="#4ade80" font-size="10.5" font-weight="700">✓ 2 branch wires clamped per output screw</text>
     </svg>`;
   }
 
