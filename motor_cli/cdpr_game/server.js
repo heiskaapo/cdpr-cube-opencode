@@ -2,11 +2,12 @@
 
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 
 const PORT = Number(process.env.GAME_PORT || 8785);
-const HOST = '127.0.0.1';
+const HOST = '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const VENDOR_DIR = path.resolve(__dirname, '..', '..', 'cdpr_sim', 'vendor');
 const BRIDGE_SCRIPT = path.resolve(__dirname, '..', 'serial-bridge.ps1');
@@ -59,6 +60,16 @@ function clamp(v, lo, hi) {
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+function getLanIp() {
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    for (const n of list || []) {
+      if (n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.')) return n.address;
+    }
+  }
+  return '127.0.0.1';
 }
 
 function loadBoardConfig() {
@@ -236,6 +247,30 @@ class XiaoClient {
 // State
 // ---------------------------------------------------------------------------
 const sseClients = new Set();
+const mjpegClients = new Set();
+let tunnelUrl = null;
+let tunnelProc = null;
+
+const phone = {
+  connected: false,
+  lastSeenMs: 0,
+  sampleRateHz: 0,
+  rateWinStart: Date.now(),
+  rateWinCount: 0,
+  latest: {
+    ax: 0, ay: 0, az: 0,
+    gx: 0, gy: 0, gz: 9.81,
+    rx: 0, ry: 0, rz: 0,
+    alpha: 0, beta: 0, gamma: 0,
+    hasLinAcc: false,
+  },
+  camOnline: false,
+  lastCamMs: 0,
+  camFps: 0,
+  camWinStart: Date.now(),
+  camWinCount: 0,
+  latestJpeg: null,
+};
 
 const rig = {
   connected: false,
@@ -332,7 +367,23 @@ function getMotorListForUi() {
 }
 
 function publicState() {
+  const now = Date.now();
+  const imuOnline = phone.lastSeenMs > 0 && (now - phone.lastSeenMs) < 4500;
+  const camOnline = phone.lastCamMs > 0 && (now - phone.lastCamMs) < 4500;
+  phone.connected = imuOnline || camOnline;
+  phone.camOnline = camOnline;
   return {
+    tunnelUrl,
+    lanUrl: `http://${getLanIp()}:${PORT}`,
+    localUrl: `http://127.0.0.1:${PORT}`,
+    phone: {
+      connected: phone.connected,
+      imuOnline,
+      camOnline,
+      sampleRateHz: imuOnline ? phone.sampleRateHz : 0,
+      camFps: camOnline ? phone.camFps : 0,
+      latest: phone.latest,
+    },
     rig: {
       connected: rig.connected,
       connecting: rig.connecting,
@@ -797,6 +848,66 @@ function readBody(req) {
   });
 }
 
+function readRawBuffer(req, maxBytes = 512 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > maxBytes) {
+        reject(new Error('Frame too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function pushMjpegFrame(jpegBuf) {
+  const header = Buffer.from(
+    `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpegBuf.length}\r\n\r\n`
+  );
+  const tail = Buffer.from('\r\n');
+  for (const res of mjpegClients) {
+    try {
+      res.write(header);
+      res.write(jpegBuf);
+      res.write(tail);
+    } catch {
+      mjpegClients.delete(res);
+    }
+  }
+}
+
+function startCloudflareTunnel() {
+  if (process.env.NO_TUNNEL === '1') return;
+  let bin = 'cloudflared';
+  const localBin = 'C:\\Users\\aapoh\\.local\\bin\\cloudflared.exe';
+  if (fs.existsSync(localBin)) bin = localBin;
+  try {
+    tunnelProc = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${PORT}`, '--no-autoupdate'], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const onData = (chunk) => {
+      const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i.exec(chunk.toString('utf8'));
+      if (m && m[0] !== tunnelUrl) {
+        tunnelUrl = m[0];
+        console.log(`[TUNNEL] Phone HTTPS ready: ${tunnelUrl}/phone`);
+        pushState();
+      }
+    };
+    tunnelProc.stdout.on('data', onData);
+    tunnelProc.stderr.on('data', onData);
+    tunnelProc.on('exit', () => { tunnelProc = null; });
+  } catch (err) {
+    console.warn('[TUNNEL] Could not launch cloudflared:', err.message);
+  }
+}
+
 function sendJson(res, obj, code = 200) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
@@ -831,6 +942,90 @@ const server = http.createServer(async (req, res) => {
 
   if (p === '/api/state' && req.method === 'GET') {
     return sendJson(res, publicState());
+  }
+
+  if (p === '/api/imu' && req.method === 'POST') {
+    const body = await readBody(req);
+    const now = Date.now();
+    const batch = Array.isArray(body.samples) ? body.samples : [body];
+    for (const s of batch) {
+      if (!s || typeof s !== 'object') continue;
+      phone.latest = {
+        ax: Number(s.ax) || 0,
+        ay: Number(s.ay) || 0,
+        az: Number(s.az) || 0,
+        gx: Number(s.gx) || 0,
+        gy: Number(s.gy) || 0,
+        gz: Number(s.gz) || 0,
+        rx: Number(s.rx) || 0,
+        ry: Number(s.ry) || 0,
+        rz: Number(s.rz) || 0,
+        alpha: Number(s.alpha) || 0,
+        beta: Number(s.beta) || 0,
+        gamma: Number(s.gamma) || 0,
+        hasLinAcc: Boolean(s.hasLinAcc),
+      };
+      phone.rateWinCount++;
+    }
+    if (now - phone.rateWinStart >= 1000) {
+      phone.sampleRateHz = Math.round((phone.rateWinCount * 1000) / (now - phone.rateWinStart));
+      phone.rateWinStart = now;
+      phone.rateWinCount = 0;
+    }
+    const wasOnline = phone.connected;
+    phone.lastSeenMs = now;
+    phone.connected = true;
+    if (!wasOnline) pushState();
+    broadcast('imu', { latest: phone.latest, rateHz: phone.sampleRateHz });
+    return sendJson(res, { ok: true, pos: pilot.pos, connected: rig.connected });
+  }
+
+  if (p === '/api/cam' && req.method === 'POST') {
+    try {
+      const buf = await readRawBuffer(req, 512 * 1024);
+      if (buf.length > 200) {
+        const now = Date.now();
+        const wasCam = phone.camOnline;
+        phone.latestJpeg = buf;
+        phone.lastCamMs = now;
+        phone.camOnline = true;
+        phone.connected = true;
+        phone.camWinCount++;
+        if (now - phone.camWinStart >= 1000) {
+          phone.camFps = Math.round((phone.camWinCount * 1000) / (now - phone.camWinStart));
+          phone.camWinStart = now;
+          phone.camWinCount = 0;
+        }
+        pushMjpegFrame(buf);
+        if (!wasCam) pushState();
+      }
+      return sendJson(res, { ok: true, fps: phone.camFps });
+    } catch (err) {
+      return sendJson(res, { error: err.message }, 400);
+    }
+  }
+
+  if (p === '/api/cam.mjpg' && req.method === 'GET') {
+    res.writeHead(200, {
+      'Content-Type': 'multipart/x-mixed-replace; boundary=frame',
+      'Cache-Control': 'no-cache, no-store, must-revalidate',
+      Connection: 'keep-alive',
+    });
+    mjpegClients.add(res);
+    if (phone.latestJpeg) pushMjpegFrame(phone.latestJpeg);
+    req.on('close', () => mjpegClients.delete(res));
+    return;
+  }
+
+  if (p === '/api/cam.jpg' && req.method === 'GET') {
+    if (!phone.latestJpeg) {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+    res.end(phone.latestJpeg);
+    return;
   }
 
   if (p === '/api/drive' && req.method === 'POST') {
@@ -977,6 +1172,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (p === '/' || p === '/index.html') return serveFile(res, path.join(PUBLIC_DIR, 'index.html'));
+  if (p === '/phone' || p === '/phone.html') return serveFile(res, path.join(PUBLIC_DIR, 'phone.html'));
   if (p.startsWith('/vendor/')) return serveFile(res, path.join(VENDOR_DIR, path.basename(p)));
   const rel = p.replace(/^\/+/, '');
   if (!rel.includes('..')) return serveFile(res, path.join(PUBLIC_DIR, rel));
@@ -984,9 +1180,30 @@ const server = http.createServer(async (req, res) => {
   res.end('Not found');
 });
 
-process.on('SIGINT', async () => { await disconnectRig(); process.exit(0); });
-process.on('SIGTERM', async () => { await disconnectRig(); process.exit(0); });
+setInterval(() => {
+  const now = Date.now();
+  const imuOnline = phone.lastSeenMs > 0 && (now - phone.lastSeenMs) < 4500;
+  const camOnline = phone.lastCamMs > 0 && (now - phone.lastCamMs) < 4500;
+  const anyNow = imuOnline || camOnline;
+  if (anyNow !== phone.connected || camOnline !== phone.camOnline) {
+    phone.connected = anyNow;
+    phone.camOnline = camOnline;
+    pushState();
+  }
+}, 1000);
+
+process.on('SIGINT', async () => {
+  if (tunnelProc) try { tunnelProc.kill(); } catch {}
+  await disconnectRig();
+  process.exit(0);
+});
+process.on('SIGTERM', async () => {
+  if (tunnelProc) try { tunnelProc.kill(); } catch {}
+  await disconnectRig();
+  process.exit(0);
+});
 
 server.listen(PORT, HOST, () => {
   console.log(`CDPR 3D Pilot Game running at http://127.0.0.1:${PORT}/`);
+  startCloudflareTunnel();
 });

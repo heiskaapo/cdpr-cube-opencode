@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from '/vendor/OrbitControls.js';
+import { renderQrSvg } from '/qr.js';
 
 const MM = 0.001;
 function cadToThree(p) {
@@ -128,6 +129,13 @@ cradleRing.position.y = 0.013;
 cradleGroup.add(cradlePlate, phoneGlass, cradleRing);
 scene.add(cradleGroup);
 
+// Live phone accelerometer vector arrow attached to cradle
+const imuArrow = new THREE.ArrowHelper(
+  new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 0.001, 0x34d399, 0.026, 0.014
+);
+imuArrow.visible = false;
+scene.add(imuArrow);
+
 // Floor shadow reticle directly below cradle (huge depth-perception aid!)
 const floorShadow = new THREE.Mesh(
   new THREE.RingGeometry(0.025, 0.045, 28),
@@ -230,6 +238,17 @@ const streakVal = document.getElementById('streakVal');
 const distVal = document.getElementById('distVal');
 const btnRingMode = document.getElementById('btnRingMode');
 const btnToggleDrawer = document.getElementById('btnToggleDrawer');
+const btnToggleQr = document.getElementById('btnToggleQr');
+const qrCard = document.getElementById('qrCard');
+const qrBox = document.getElementById('qrBox');
+const qrUrl = document.getElementById('qrUrl');
+const camPip = document.getElementById('camPip');
+const camView = document.getElementById('camView');
+const camImg = document.getElementById('camImg');
+const camPlaceholder = document.getElementById('camPlaceholder');
+const camTag = document.getElementById('camTag');
+const imuReadout = document.getElementById('imuReadout');
+const camExpandHint = document.getElementById('camExpandHint');
 const drawer = document.getElementById('drawer');
 const motorListEl = document.getElementById('motorList');
 const speedBadge = document.getElementById('speedBadge');
@@ -244,6 +263,12 @@ const btnFreeze = document.getElementById('btnFreeze');
 
 let appState = null;
 let swapSource = null;
+let lastQrText = '';
+let autoCollapsedQr = false;
+let camStreamAttached = false;
+let phoneImuActive = false;
+const imuTargetQuat = new THREE.Quaternion();
+const smoothImuAcc = new THREE.Vector3();
 let ringMode = true;
 let score = 0;
 let streak = 0;
@@ -275,6 +300,18 @@ async function post(url, body = {}) {
 }
 
 btnToggleDrawer.addEventListener('click', () => drawer.classList.toggle('hidden'));
+btnToggleQr.addEventListener('click', () => qrCard.classList.toggle('hidden'));
+camView.addEventListener('click', () => {
+  camPip.classList.toggle('expanded');
+  camExpandHint.textContent = camPip.classList.contains('expanded') ? 'Click to shrink' : 'Click to expand';
+});
+qrUrl.addEventListener('click', () => {
+  if (lastQrText && navigator.clipboard) {
+    navigator.clipboard.writeText(lastQrText).catch(() => {});
+    qrUrl.textContent = 'Copied link!';
+    setTimeout(() => { qrUrl.textContent = lastQrText; }, 1200);
+  }
+});
 btnRingMode.addEventListener('click', () => {
   ringMode = !ringMode;
   btnRingMode.textContent = ringMode ? 'Rings ON' : 'Free Fly';
@@ -356,6 +393,42 @@ function applyState(st) {
   btnTension.textContent = st.tension.running ? `Tensioning M${st.tension.activeMotor || ''}...` : 'Auto-Tension';
   speedBadge.textContent = `${st.pilot.speedMmS} mm/s`;
   statusLine.textContent = st.pilot.status || '';
+
+  // Phone QR URL + Camera MJPEG PiP state
+  const phoneUrl = st.tunnelUrl ? `${st.tunnelUrl}/phone` : `${st.lanUrl}/phone`;
+  if (phoneUrl !== lastQrText) {
+    lastQrText = phoneUrl;
+    try { qrBox.innerHTML = renderQrSvg(phoneUrl, 168); } catch {}
+    qrUrl.textContent = phoneUrl;
+  }
+  if (st.phone?.connected) {
+    btnToggleQr.textContent = st.phone.camOnline ? `Cam ${st.phone.camFps}fps` : `IMU ${st.phone.sampleRateHz}Hz`;
+    if (!autoCollapsedQr) {
+      autoCollapsedQr = true;
+      qrCard.classList.add('hidden');
+    }
+  } else {
+    btnToggleQr.textContent = 'Phone Cam';
+    phoneImuActive = false;
+    imuReadout.textContent = 'IMU · waiting';
+  }
+  if (st.phone?.camOnline) {
+    camTag.textContent = `LIVE · ${st.phone.camFps || 12} FPS`;
+    camPlaceholder.style.display = 'none';
+    camImg.style.display = 'block';
+    if (!camStreamAttached) {
+      camStreamAttached = true;
+      camImg.src = `/api/cam.mjpg?t=${Date.now()}`;
+    }
+  } else {
+    camTag.textContent = 'CAM OFF';
+    camPlaceholder.style.display = 'flex';
+    camImg.style.display = 'none';
+    if (camStreamAttached) {
+      camStreamAttached = false;
+      camImg.removeAttribute('src');
+    }
+  }
 
   syncMotorVisuals(st.motors || []);
   renderMotorDrawer(st);
@@ -461,6 +534,24 @@ es.addEventListener('sg', (e) => {
     }
   }
 });
+es.addEventListener('imu', (e) => {
+  const d = JSON.parse(e.data);
+  const s = d.latest;
+  if (!s) return;
+  phoneImuActive = true;
+  // Real-time phone gravity tilt applied to 3D cradle
+  const g = new THREE.Vector3(s.gx || 0, s.gz || 9.81, -(s.gy || 0));
+  if (g.length() > 2) {
+    g.normalize();
+    imuTargetQuat.setFromUnitVectors(new THREE.Vector3(0, 1, 0), g);
+  }
+  const ax = s.hasLinAcc ? s.ax : s.gx;
+  const ay = s.hasLinAcc ? s.ay : s.gy;
+  const az = s.hasLinAcc ? s.az : (s.gz - 9.81);
+  smoothImuAcc.lerp(new THREE.Vector3(ax, az, -ay), 0.35);
+  const gForce = Math.hypot(s.gx || 0, s.gy || 0, s.gz || 9.81) / 9.81;
+  imuReadout.textContent = `${d.rateHz || 0}Hz · ${gForce.toFixed(2)}G · a(${ax.toFixed(1)}, ${ay.toFixed(1)}, ${az.toFixed(1)})`;
+});
 
 // ---------------------------------------------------------------------------
 // Animation Loop
@@ -479,10 +570,24 @@ function animate() {
   const p3 = cadToThree(renderPosMm);
   cradleGroup.position.copy(p3);
 
-  // Subtle tilt into direction of keyboard travel for tactile arcade feel
-  const axes = currentAxes();
-  cradleGroup.rotation.z += (-axes.vx * 0.08 - cradleGroup.rotation.z) * 0.15;
-  cradleGroup.rotation.x += (-axes.vy * 0.08 - cradleGroup.rotation.x) * 0.15;
+  // Use live phone IMU tilt when streaming, otherwise subtle tilt into travel direction
+  if (phoneImuActive) {
+    cradleGroup.quaternion.slerp(imuTargetQuat, 0.22);
+    const amag = smoothImuAcc.length();
+    if (amag > 0.15) {
+      imuArrow.visible = true;
+      imuArrow.position.copy(p3);
+      imuArrow.setDirection(smoothImuAcc.clone().normalize());
+      imuArrow.setLength(Math.min(0.24, 0.04 + amag * 0.05), 0.026, 0.014);
+    } else {
+      imuArrow.visible = false;
+    }
+  } else {
+    imuArrow.visible = false;
+    const axes = currentAxes();
+    cradleGroup.rotation.z += (-axes.vx * 0.08 - cradleGroup.rotation.z) * 0.15;
+    cradleGroup.rotation.x += (-axes.vy * 0.08 - cradleGroup.rotation.x) * 0.15;
+  }
 
   // Floor shadow + vertical drop line
   floorShadow.position.set(p3.x, -0.238, p3.z);
