@@ -27,16 +27,21 @@ function parseArgs(argv) {
   return opts;
 }
 
-function loadBoardMap() {
+function loadBoardConfig() {
   try {
     const cfg = JSON.parse(fs.readFileSync(BOARDS_CONFIG, 'utf8'));
-    return Array.isArray(cfg?.boards) ? cfg.boards : [];
-  } catch {
-    return [];
-  }
+    if (Array.isArray(cfg?.boards)) return cfg;
+  } catch {}
+  return { boards: [] };
 }
 
-function detectXiaoDevices() {
+function saveBoardConfig(cfg) {
+  try {
+    fs.writeFileSync(BOARDS_CONFIG, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  } catch {}
+}
+
+function detectXiaoDevices(boardMap) {
   const ps =
     '$p = Get-CimInstance Win32_PnPEntity -Filter "PNPClass=\'Ports\' AND Present=True" | ' +
     'Select-Object @{N=\'Name\';E={$_.Name}},@{N=\'Id\';E={$_.DeviceID}}; ' +
@@ -48,7 +53,6 @@ function detectXiaoDevices() {
   });
   const parsed = JSON.parse(raw.trim() || '[]');
   const list = Array.isArray(parsed) ? parsed : [parsed];
-  const boardMap = loadBoardMap();
   const seen = new Set();
   const found = [];
   for (const d of list) {
@@ -66,6 +70,7 @@ function detectXiaoDevices() {
         port,
         serial,
         boardNum: entry ? Number(entry.board) : null,
+        cfgEntry: entry || null,
       });
     }
   }
@@ -85,12 +90,12 @@ function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function rpmToHz(rpm, mres) {
-  return Math.round((rpm * FULL_STEPS * mres) / 60);
+function rpmToHz(rpm, mres, fullSteps = FULL_STEPS) {
+  return Math.round((rpm * fullSteps * mres) / 60);
 }
 
-function maxRpmFor(mres) {
-  return Math.min(300, (MAX_RATE_HZ * 60) / (FULL_STEPS * mres));
+function maxRpmFor(mres, fullSteps = FULL_STEPS) {
+  return Math.min(300, (MAX_RATE_HZ * 60) / (fullSteps * mres));
 }
 
 class XiaoClient {
@@ -196,13 +201,15 @@ async function main() {
     return;
   }
 
+  const boardConfig = loadBoardConfig();
   const devices =
     opts.ports === 'auto'
-      ? detectXiaoDevices()
+      ? detectXiaoDevices(boardConfig.boards)
       : opts.ports.split(',').map((s) => s.trim()).filter(Boolean).map((port, i) => ({
           port,
           serial: '',
           boardNum: i + 1,
+          cfgEntry: boardConfig.boards.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port) || null,
         }));
   const ports = devices.map((d) => d.port);
 
@@ -211,6 +218,7 @@ async function main() {
     index: d.boardNum ?? (bi + 1),
     port: d.port,
     serial: d.serial,
+    cfgEntry: d.cfgEntry,
     client: new XiaoClient(d.port),
     motorIds: [bi * 2 + 1, bi * 2 + 2],
   }));
@@ -221,13 +229,18 @@ async function main() {
     const b = boards[bi];
     for (let ch = 1; ch <= 2; ch++) {
       const id = bi * 2 + ch;
+      const mCfg = Array.isArray(b.cfgEntry?.motors) ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
+      const fixedMres = mCfg && mCfg.fixedMres ? Number(mCfg.fixedMres) : null;
       motors[id] = {
         id,
         board: b,
         ch, // 1 or 2 on that XIAO board
+        cfg: mCfg,
         rpm: 0,
         current: 16,
-        mres: 8,
+        mres: fixedMres || 8,
+        fixedMres,
+        fullSteps: (mCfg && Number(mCfg.fullSteps)) || FULL_STEPS,
         online: false,
       };
     }
@@ -262,13 +275,14 @@ async function main() {
         const m = motors[id];
         const mark = state.selected === 0 ? '*' : (state.selected === id ? '>' : ' ');
         const uart = m.online ? 'UART OK ' : 'STEP/DIR';
-        const hz = rpmToHz(m.rpm, m.mres);
+        const hz = rpmToHz(m.rpm, m.mres, m.fullSteps);
         const pct = Math.round((m.current / 31) * 100);
+        const deg = m.fullSteps === 400 ? '0.9d' : '1.8d';
         rows.push(
           `  ${mark} M${id} (ch${m.ch} · ${uart})  ` +
           `Speed: ${m.rpm.toFixed(0).padStart(4)} RPM (${String(hz).padStart(6)} p/s)  ` +
           `Curr: ${String(m.current).padStart(2)}/31 (${String(pct).padStart(3)}%)  ` +
-          `Step: 1/${String(m.mres).padEnd(3)}`
+          `Step: 1/${String(m.mres).padEnd(3)} ${deg}`
         );
       }
       rows.push('');
@@ -280,7 +294,7 @@ async function main() {
       `    [1]..[${totalMotors}]       Select single motor  |  [0] or [Tab]  Select ALL ${totalMotors} motors`,
       '    [Up] / [Down]   Speed  +5 / -5 RPM     |  [Right]/[Left]  +/-1 RPM',
       '    [W]  / [S]      Current +2 / -2 (1..31)|  [D] / [A]       Step size finer/coarser',
-      '    [R]             Reverse selected       |  [Z]             Zero (stop) selected',
+      '    [E]             Toggle 1.8d/0.9d motor |  [R] / [Z]       Reverse / Zero selected',
       '    [Space]         EMERGENCY STOP ALL     |  [Q]             Stop all & Quit',
       '--------------------------------------------------------------------',
       `  ${state.status}`
@@ -297,8 +311,8 @@ async function main() {
   function pushBoardSpeeds(b) {
     const m1 = motors[b.motorIds[0]];
     const m2 = motors[b.motorIds[1]];
-    const hz1 = clamp(rpmToHz(m1.rpm, m1.mres), -MAX_RATE_HZ, MAX_RATE_HZ);
-    const hz2 = clamp(rpmToHz(m2.rpm, m2.mres), -MAX_RATE_HZ, MAX_RATE_HZ);
+    const hz1 = clamp(rpmToHz(m1.rpm, m1.mres, m1.fullSteps), -MAX_RATE_HZ, MAX_RATE_HZ);
+    const hz2 = clamp(rpmToHz(m2.rpm, m2.mres, m2.fullSteps), -MAX_RATE_HZ, MAX_RATE_HZ);
     if (hz1 === 0 && hz2 === 0) b.client.send('STOP');
     else b.client.send(`SET ${hz1} ${hz2}`);
   }
@@ -312,7 +326,7 @@ async function main() {
     const ids = targetMotorIds();
     for (const id of ids) {
       const m = motors[id];
-      const cap = Math.floor(maxRpmFor(m.mres));
+      const cap = Math.floor(maxRpmFor(m.mres, m.fullSteps));
       m.rpm = clamp(m.rpm + deltaRpm, -cap, cap);
     }
     pushSpeedsForIds(ids);
@@ -353,13 +367,14 @@ async function main() {
     let changed = 0;
     for (const id of ids) {
       const m = motors[id];
+      if (!m.online) continue; // STEP/DIR-only drivers are locked to hardware MS1/MS2 pins
       const idx = Math.max(0, MRES_LEVELS.indexOf(m.mres));
       const nextIdx = clamp(idx + dir, 0, MRES_LEVELS.length - 1);
       if (nextIdx === idx) continue;
       m.mres = MRES_LEVELS[nextIdx];
-      const cap = Math.floor(maxRpmFor(m.mres));
+      const cap = Math.floor(maxRpmFor(m.mres, m.fullSteps));
       m.rpm = clamp(m.rpm, -cap, cap);
-      const newHz = clamp(rpmToHz(m.rpm, m.mres), -MAX_RATE_HZ, MAX_RATE_HZ);
+      const newHz = clamp(rpmToHz(m.rpm, m.mres, m.fullSteps), -MAX_RATE_HZ, MAX_RATE_HZ);
       m.board.client.send(`TMC_MRES ${m.ch} ${m.mres} ${newHz}`);
       changed++;
     }
@@ -368,10 +383,31 @@ async function main() {
         const m = motors[ids[0]];
         state.status = `M${m.id} (${m.board.port}) Step -> 1/${m.mres} (locked at ${m.rpm} RPM)`;
       } else {
-        state.status = `ALL ${ids.length} motors Step Size updated`;
+        state.status = `Updated Step Size on ${changed} UART motor(s) (STEP/DIR motors kept at HW MRES)`;
       }
       render();
+    } else if (ids.length === 1 && !motors[ids[0]].online) {
+      const m = motors[ids[0]];
+      state.status = `M${m.id} is STEP/DIR-only (hardware locked at 1/${m.mres})`;
+      render();
     }
+  }
+
+  function toggleMotorStepAngle() {
+    const ids = targetMotorIds();
+    for (const id of ids) {
+      const m = motors[id];
+      m.fullSteps = m.fullSteps === 400 ? 200 : 400;
+      if (m.cfg) m.cfg.fullSteps = m.fullSteps;
+      const cap = Math.floor(maxRpmFor(m.mres, m.fullSteps));
+      m.rpm = clamp(m.rpm, -cap, cap);
+    }
+    saveBoardConfig(boardConfig);
+    pushSpeedsForIds(ids);
+    state.status = ids.length === 1
+      ? `M${ids[0]} step angle -> ${motors[ids[0]].fullSteps === 400 ? '0.9 deg (400/rev)' : '1.8 deg (200/rev)'} (saved)`
+      : `Toggled 1.8d/0.9d step angle on ALL ${ids.length} motors (saved)`;
+    render();
   }
 
   function reverseSelected() {
@@ -428,6 +464,8 @@ async function main() {
               if (d.connected) {
                 motors[gid].mres = d.mres || 8;
                 motors[gid].current = d.irun || 16;
+              } else {
+                motors[gid].mres = motors[gid].fixedMres || (d.motor === 2 ? 32 : 8);
               }
             }
           }
@@ -467,7 +505,7 @@ async function main() {
     for (const b of boards) {
       const summary = b.motorIds.map((id) => {
         const m = motors[id];
-        return `M${id}(ch${m.ch}:${m.online ? `UART_OK,1/${m.mres},I=${m.current}` : 'STEP/DIR'})`;
+        return `M${id}(ch${m.ch}:${m.online ? `UART_OK,1/${m.mres},I=${m.current}` : `STEP/DIR,HW=1/${m.mres}`})`;
       }).join(' | ');
       console.log(`BOARD ${b.index} [${b.port}]: ${summary}`);
     }
@@ -514,6 +552,7 @@ async function main() {
       else if (k === 's') changeCurrent(-2);
       else if (k === 'd' || key === '.' || key === ']') changeStepSize(+1);
       else if (k === 'a' || key === ',' || key === '[') changeStepSize(-1);
+      else if (k === 'e') toggleMotorStepAngle();
       else if (k === 'r') reverseSelected();
       else if (k === 'z') zeroSelected();
       else if (key === ' ') stopAll();

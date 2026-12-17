@@ -102,18 +102,28 @@ bool anyActive() {
   return ch[0].mode != MODE_IDLE || ch[1].mode != MODE_IDLE;
 }
 
-void stopChannel(int idx) {
+bool channelHoldEnabled(int idx);
+
+void stopChannelKeepHold(int idx, bool keepHold) {
   MotorChannel& m = ch[idx];
   const MotorPins& pins = MOTORS[idx];
   stepSetLow(m);
-  // Release EN (active-low -> HIGH disables TMC2209) so motors stay cool and loose when idle.
-  digitalWrite(pins.enable, HIGH);
+  // Release EN (active-low -> HIGH disables TMC2209) unless hold mode is active.
+  digitalWrite(pins.enable, keepHold ? LOW : HIGH);
   m.mode = MODE_IDLE;
   m.stepHigh = false;
   m.currentRate = 0;
   m.targetSteps = 0;
   m.moveDoneSteps = 0;
   updateStatusLed();
+}
+
+void stopChannel(int idx) {
+  stopChannelKeepHold(idx, false);
+}
+
+void stopChannelPreserveHold(int idx) {
+  stopChannelKeepHold(idx, channelHoldEnabled(idx));
 }
 
 void stopAll() {
@@ -193,7 +203,7 @@ void startRamp(int idx, long startSigned, long endSigned, uint32_t durationMs, b
 
 void setContinuous(int idx, long signedRate) {
   if (signedRate == 0) {
-    stopChannel(idx);
+    stopChannelPreserveHold(idx);
     return;
   }
   const MotorPins& pins = MOTORS[idx];
@@ -319,8 +329,13 @@ struct TensionGuard {
   uint32_t lastPollMs;
   uint32_t maxMs;
   uint8_t lowCount;
+  bool holdAfter;
 };
-TensionGuard tensionGuard = {false, 0, 80, 0, 0, 0, 0};
+TensionGuard tensionGuard = {false, 0, 80, 0, 0, 0, 0, false};
+
+bool channelHoldEnabled(int idx) {
+  return (idx >= 0 && idx < 2) ? tmcCfg[idx].holdEn : false;
+}
 
 #if defined(ARDUINO_SEEED_XIAO_RP2040)
 static uint8_t tmcCrc8(const uint8_t* data, uint8_t len) {
@@ -488,6 +503,26 @@ static void tmcInitChannel(int idx) {
   }
 }
 
+static bool tmcEnsureInit(int idx) {
+  const uint8_t addr = TMC_ADDR[idx];
+  uint32_t ioin = 0;
+  if (!tmcReadReg(addr, 0x06, ioin) || ((ioin >> 24) & 0xFF) != 0x21) {
+    tmcCfg[idx].uartReady = false;
+    return false;
+  }
+  uint32_t ifcnt = 0;
+  const bool haveIfcnt = tmcReadReg(addr, 0x02, ifcnt);
+  // If TMC2209 power-cycled (VMOT toggled while USB stayed up), IFCNT resets to 0 and CHOPCONF reverts to hardware MS1/MS2.
+  if (!tmcCfg[idx].uartReady || (haveIfcnt && (ifcnt & 0xFF) == 0)) {
+    tmcCfg[idx].uartReady = true;
+    tmcApplyCurrent(idx);
+    tmcApplyMres(idx);
+    tmcWriteReg(addr, 0x14, 0x000FFFFFUL);
+    tmcWriteReg(addr, 0x40, 40);
+  }
+  return true;
+}
+
 static void printTmcShadowJson(int idx) {
   Serial.print("{\"motor\":"); Serial.print(idx + 1);
   Serial.print(",\"addr\":"); Serial.print(TMC_ADDR[idx]);
@@ -506,10 +541,9 @@ static void printTmcShadowJson(int idx) {
 static void printTmcJson(int idx) {
   const uint8_t addr = TMC_ADDR[idx];
   uint32_t ioin = 0, ifcnt = 0, gconf = 0, chop = 0, drv = 0, sg = 0, tstep = 0;
-  const bool ok = tmcReadReg(addr, 0x06, ioin);
+  const bool connected = tmcEnsureInit(idx);
+  const bool ok = connected && tmcReadReg(addr, 0x06, ioin);
   const uint8_t ver = ok ? static_cast<uint8_t>((ioin >> 24) & 0xFF) : 0;
-  const bool connected = ok && (ver == 0x21);
-  tmcCfg[idx].uartReady = connected;
   if (connected) {
     tmcReadReg(addr, 0x02, ifcnt);
     if (tmcReadReg(addr, 0x00, gconf)) {
@@ -528,8 +562,8 @@ static void printTmcJson(int idx) {
   Serial.print(",\"connected\":"); Serial.print(connected ? "true" : "false");
   Serial.print(",\"version\":"); Serial.print(ver);
   Serial.print(",\"ifcnt\":"); Serial.print(ifcnt & 0xFF);
-  Serial.print(",\"ms1\":"); Serial.print((ioin >> 6) & 1);
-  Serial.print(",\"ms2\":"); Serial.print((ioin >> 7) & 1);
+  Serial.print(",\"ms1\":"); Serial.print((ioin >> 2) & 1);
+  Serial.print(",\"ms2\":"); Serial.print((ioin >> 3) & 1);
   Serial.print(",\"enn\":"); Serial.print(ioin & 1);
   Serial.print(",\"sg_result\":"); Serial.print(sg & 0x3FF);
   Serial.print(",\"tstep\":"); Serial.print(tstep & 0xFFFFF);
@@ -577,6 +611,16 @@ void handleCommand(char* input) {
   }
 #if defined(ARDUINO_SEEED_XIAO_RP2040)
   if (!strcmp(input, "TMC_SCAN")) {
+    Serial.print("TMC_SCAN [");
+    printTmcJson(0);
+    Serial.print(',');
+    printTmcJson(1);
+    Serial.println(']');
+    return;
+  }
+  if (!strcmp(input, "TMC_REINIT")) {
+    tmcInitChannel(0);
+    tmcInitChannel(1);
     Serial.print("TMC_SCAN [");
     printTmcJson(0);
     Serial.print(',');
@@ -811,7 +855,7 @@ void handleCommand(char* input) {
     return;
   }
 
-  // TMC_HOLD <1|2> <on|off>  (holds EN LOW without stepping so user can feel IHOLD torque)
+  // TMC_HOLD <1|2> <on|off>  (holds EN LOW without stepping so user can lock cables or feel IHOLD torque)
   if (!strcmp(command, "TMC_HOLD")) {
     long m;
     const char* onTok = nullptr;
@@ -822,9 +866,8 @@ void handleCommand(char* input) {
     }
     const int idx = static_cast<int>(m - 1);
     if (!strcmp(onTok, "on")) {
-      stopChannel(idx);
       tmcCfg[idx].holdEn = true;
-      digitalWrite(MOTORS[idx].enable, LOW);
+      stopChannelKeepHold(idx, true);
     } else if (!strcmp(onTok, "off")) {
       tmcCfg[idx].holdEn = false;
       stopChannel(idx);
@@ -833,14 +876,15 @@ void handleCommand(char* input) {
       return;
     }
     Serial.print("TMC_OK ");
-    printTmcJson(idx);
+    if (tmcCfg[idx].uartReady) printTmcJson(idx);
+    else printTmcShadowJson(idx);
     Serial.println();
     return;
   }
 
-  // TMC_TENSION <1|2> <signedRate> <sgThresh:0..510> <maxMs:500..30000>
+  // TMC_TENSION <1|2> <signedRate> <sgThresh:0..510> <maxMs:500..30000> [holdAfter:0|1]
   if (!strcmp(command, "TMC_TENSION")) {
-    long m, signedRate, thresh, maxMs;
+    long m, signedRate, thresh, maxMs, holdAfter = 0;
     if (!parseNumber(strtok_r(nullptr, " ", &state), m) ||
         !parseNumber(strtok_r(nullptr, " ", &state), signedRate) ||
         !parseNumber(strtok_r(nullptr, " ", &state), thresh) ||
@@ -850,7 +894,16 @@ void handleCommand(char* input) {
       Serial.println("ERR invalid command");
       return;
     }
+    const char* holdTok = strtok_r(nullptr, " ", &state);
+    if (holdTok && (!parseNumber(holdTok, holdAfter) || (holdAfter != 0 && holdAfter != 1))) {
+      Serial.println("ERR invalid command");
+      return;
+    }
     const int idx = static_cast<int>(m - 1);
+    if (!tmcEnsureInit(idx)) {
+      Serial.println("ERR no tmc uart");
+      return;
+    }
     // StallGuard4 requires StealthChop2 active
     tmcCfg[idx].spreadCycle = false;
     tmcApplyGconf(idx);
@@ -864,6 +917,7 @@ void handleCommand(char* input) {
     tensionGuard.lastPollMs = 0;
     tensionGuard.maxMs = static_cast<uint32_t>(maxMs);
     tensionGuard.lowCount = 0;
+    tensionGuard.holdAfter = (holdAfter != 0);
     Serial.println("TMC_TENSION_START");
     return;
   }
@@ -1006,7 +1060,7 @@ void updateMotion() {
     if (m.mode == MODE_JOG || m.mode == MODE_RAMP) {
       const uint32_t elapsed = nowMs - m.startMs;
       if (elapsed >= m.durationMs) {
-        stopChannel(i);
+        stopChannelPreserveHold(i);
         continue;
       }
       if (nowMs != m.lastCalcMs) {
@@ -1025,7 +1079,7 @@ void updateMotion() {
       }
     } else if (m.mode == MODE_MOVE) {
       if (m.moveDoneSteps >= m.targetSteps && !m.stepHigh) {
-        stopChannel(i);
+        stopChannelPreserveHold(i);
         continue;
       }
       if (nowMs != m.lastCalcMs) {
@@ -1044,7 +1098,7 @@ void updateMotion() {
         m.nextEdgeUs = nowUs + (m.intervalUs - PULSE_US);
       } else {
         if (m.mode == MODE_MOVE && m.moveDoneSteps >= m.targetSteps) {
-          stopChannel(i);
+          stopChannelPreserveHold(i);
           continue;
         }
         stepSetHigh(m);
@@ -1131,7 +1185,8 @@ void loop() {
     const uint32_t nowMs = millis();
     if ((nowMs - tensionGuard.startMs) >= tensionGuard.maxMs) {
       tensionGuard.active = false;
-      stopChannel(tensionGuard.chIdx);
+      if (tensionGuard.holdAfter) tmcCfg[tensionGuard.chIdx].holdEn = true;
+      stopChannelKeepHold(tensionGuard.chIdx, tensionGuard.holdAfter);
       Serial.println("TMC_TENSION_DONE timeout");
     } else if ((nowMs - tensionGuard.lastPollMs) >= 45UL) {
       tensionGuard.lastPollMs = nowMs;
@@ -1150,7 +1205,8 @@ void loop() {
             tensionGuard.lowCount++;
             if (tensionGuard.lowCount >= 2) {
               tensionGuard.active = false;
-              stopChannel(tensionGuard.chIdx);
+              if (tensionGuard.holdAfter) tmcCfg[tensionGuard.chIdx].holdEn = true;
+              stopChannelKeepHold(tensionGuard.chIdx, tensionGuard.holdAfter);
               Serial.print("TMC_TENSION_TRIP ");
               Serial.print(tensionGuard.chIdx + 1);
               Serial.print(' ');

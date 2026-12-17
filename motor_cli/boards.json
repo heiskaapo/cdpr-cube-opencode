@@ -1,8 +1,40 @@
 {
   "boards": [
-    { "board": 1, "serial": "4250304B38353816", "fallbackPort": "COM7" },
-    { "board": 2, "serial": "4250304B38353815", "fallbackPort": "COM13" },
-    { "board": 3, "serial": "4250304B38353817", "fallbackPort": "COM11" },
-    { "board": 4, "serial": "7&1A6ECBB5&0&4", "fallbackPort": "COM14" }
+    {
+      "board": 1,
+      "serial": "4250304B38353816",
+      "fallbackPort": "COM7",
+      "motors": [
+        { "ch": 1, "fullSteps": 200, "reelDir": 1, "fixedMres": null, "sgThresh": 80 },
+        { "ch": 2, "fullSteps": 200, "reelDir": 1, "fixedMres": null, "sgThresh": 80 }
+      ]
+    },
+    {
+      "board": 2,
+      "serial": "4250304B38353815",
+      "fallbackPort": "COM13",
+      "motors": [
+        { "ch": 1, "fullSteps": 200, "reelDir": 1, "fixedMres": 8, "sgThresh": null },
+        { "ch": 2, "fullSteps": 200, "reelDir": 1, "fixedMres": 32, "sgThresh": null }
+      ]
+    },
+    {
+      "board": 3,
+      "serial": "4250304B38353817",
+      "fallbackPort": "COM11",
+      "motors": [
+        { "ch": 1, "fullSteps": 200, "reelDir": 1, "fixedMres": null, "sgThresh": 80 },
+        { "ch": 2, "fullSteps": 200, "reelDir": 1, "fixedMres": null, "sgThresh": 80 }
+      ]
+    },
+    {
+      "board": 4,
+      "serial": "7&1A6ECBB5&0&4",
+      "fallbackPort": "COM14",
+      "motors": [
+        { "ch": 1, "fullSteps": 200, "reelDir": 1, "fixedMres": null, "sgThresh": 80 },
+        { "ch": 2, "fullSteps": 200, "reelDir": 1, "fixedMres": null, "sgThresh": 80 }
+      ]
+    }
   ]
 }
