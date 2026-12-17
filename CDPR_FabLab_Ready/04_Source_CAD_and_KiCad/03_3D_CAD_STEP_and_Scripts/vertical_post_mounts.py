@@ -7,14 +7,17 @@ slide-in M8 T-nuts inserted from the open top end of the vertical 3030 posts):
   1. vertical_post_motor_cradle_40mm & vertical_post_motor_cradle_48mm (ambidextrous — flip 180 deg for L vs R!)
      - Bolts vertically onto the outer ±Y (or ±X) face of a vertical 3030 post
        with 2x M8 x 16 mm SHCS + slide-in M8 T-nuts (80.0 mm vertical pitch).
+     - Integral 3030 Slot-8 alignment key (7.6 mm wide x 2.4 mm deep x 58 mm long)
+       centered dead-on the M8 bolt axis (between the two T-nuts) so the cradle
+       drops straight into the vertical T-slot and self-centers effortlessly.
      - Holds a NEMA 17 stepper horizontally (shaft perpendicular to vertical post)
        with 0.25 mm slip clearance (42.8 mm inner pocket), open rear (-X) and
        open outer face (+Y) for effortless cable/JST access:
-         * 40 mm version (Anycubic 42HD4027-01): 8.0 mm M3 faceplate
-         * 48 mm version (Shenli SL42S247A)   : 7.0 mm M3 faceplate, full 48 mm cradle support
-     - Ø22.5 mm pilot bore + 4x recessed M3 SHCS counterbores (45-deg teardrop
-       crowns pointing print-UP for zero supports).
-     - Prints dead flat on its rail-mounting back face (Z_print = 0), 0 supports.
+         * 40 mm version (Anycubic 42HD4027-01) & 48 mm version (Shenli SL42S247A)
+     - 5.5 mm front M3 faceplate with Ø22.5 mm pilot bore + 4x shallow 1.40 mm
+       (<= 1.5 mm max) 90-deg M3 countersinks (4.1 mm solid bolt web).
+     - Prints dead flat on the front faceplate (Z_print = 0, -X print UP) with
+       45-deg self-supporting spine flares & Slot-8 lug ramp -> 100% support-free!
 
   2. vertical_post_pcb_bracket_78x69 (ambidextrous — rotate 180 deg for L vs R!)
      - Exact fit for the 78.0 x 69.0 x 1.6 mm 1-sided FR-2 CDPR driver PCB
@@ -66,11 +69,15 @@ MOTOR_HOLE_PITCH = 31.0
 
 CAGE_INNER = MOTOR_W + 2.0 * FIT_SLIP  # 42.8 mm
 WALL_T = 5.0
-FACEPLATE_T_40MM = 8.0     # 3.6 mm M3 SHCS counterbore + 4.4 mm solid bolt web (40 mm Anycubic)
-FACEPLATE_T_48MM = 7.0     # 3.6 mm M3 SHCS counterbore + 3.4 mm solid bolt web (48 mm Shenli)
+FACEPLATE_T_40MM = 5.5     # 1.40 mm shallow M3 countersink + 4.10 mm solid web (ideal for M3x8)
+FACEPLATE_T_48MM = 5.5     # 1.40 mm shallow M3 countersink + 4.10 mm solid web (ideal for M3x8)
 M3_THRU_D = 3.4
-M3_CBORE_D = 6.5
-M3_CBORE_DEPTH = 3.6
+M3_CSK_TOP_D = 6.2         # 90-deg M3 countersink top diameter -> exact depth = (6.2 - 3.4)/2 = 1.40 mm <= 1.5 mm!
+M3_CSK_DEPTH = (M3_CSK_TOP_D - M3_THRU_D) / 2.0  # 1.40 mm (strictly <= 1.5 mm!)
+
+SLOT_KEY_W = 7.6           # Fits 8.0 mm 3030 Slot-8 with 0.20 mm slip per side
+SLOT_KEY_DEPTH = 2.4       # Sits cleanly inside 2.5 mm Slot-8 throat along bolt axis
+SLOT_KEY_LEN_Z = 58.0      # Z in [-29, +29] -> 11 mm clear of M8 bolts at Z=±40 (fits T-nuts up to 22 mm!)
 
 CRADLE_SPINE_H = 108.0     # Z in [-54, +54]
 CRADLE_M8_Z = 40.0         # 2x M8 bolts at Z = ±40.0 (80.0 mm pitch; washer r=8 clears ±26.4 wall by 5.6 mm!)
@@ -110,16 +117,16 @@ PCB_M3_NUT_AF = 5.75       # Captive M3 hex nut pocket (5.5 mm DIN 934 + 0.25 mm
 PCB_M3_NUT_DEPTH = 2.6     # Standard M3 nut thickness (2.4 mm + 0.2 mm)
 
 
-def _teardrop_yz_plus_y_sketch(cy: float, cz: float, radius: float) -> bd.Sketch:
-    """Circle with 45-deg teardrop crown pointing +Y (print UP when flat on Y=0) in Plane.YZ."""
-    with bd.BuildSketch(bd.Plane.YZ) as sk:
-        with bd.Locations((cy, cz)):
+def _teardrop_xz_minus_x_sketch(cx: float, cz: float, radius: float) -> bd.Sketch:
+    """Circle with 45-deg teardrop crown pointing -X (print UP when standing on front faceplate +X)."""
+    with bd.BuildSketch(bd.Plane.XZ) as sk:
+        with bd.Locations((cx, cz)):
             bd.Circle(radius)
             d = radius / math.sqrt(2.0)
             bd.Polygon([
-                (d, -d),
-                (radius * math.sqrt(2.0), 0.0),
-                (d, d),
+                (-d, -d),
+                (-radius * math.sqrt(2.0), 0.0),
+                (-d, d),
             ])
     return sk.sketch
 
@@ -131,28 +138,39 @@ def build_vertical_motor_cradle(
 ) -> bd.Part:
     """Build 100% support-free, ambidextrous vertical-post NEMA 17 motor cradle.
 
-    Oriented for printing: flat rail-mounting back face on Z = 0, +Z print UP.
+    Features:
+      - Integral 3030 Slot-8 self-centering alignment key along the M8 bolt axis (X=0)
+      - Shallow 1.40 mm (<= 1.5 mm) 90-deg M3 countersinks on a 5.5 mm front faceplate
+      - Oriented for printing: flat front faceplate (X = x_face_out) on print bed Z = 0, -X print UP!
     """
     if faceplate_t is None:
         faceplate_t = FACEPLATE_T_40MM if motor_len <= 40.0 else FACEPLATE_T_48MM
+
+    assert M3_CSK_DEPTH <= 1.5 + 1e-6, f"M3 countersink depth {M3_CSK_DEPTH:.2f} exceeds 1.5 mm max!"
 
     x_face_in = CRADLE_X_REAR + motor_len
     x_face_out = x_face_in + faceplate_t
     cage_len_x = x_face_out - CRADLE_X_REAR
 
-    # 1. Vertical 3030 mounting spine (X in [-14, +14], Y in [0, 8], Z in [-54, +54])
-    spine = bd.Box(
-        SPINE_W, M8_FLANGE_T, CRADLE_SPINE_H,
-        align=(bd.Align.CENTER, bd.Align.MIN, bd.Align.CENTER),
-    )
+    # 1. Vertical 3030 mounting spine + 45-deg self-supporting flares from front faceplate (Y = 0..8)
+    #    In XZ plane, flares smoothly at 45 deg from (x_face_out, ±26.4) up to (x_face_out - 27.6, ±54.0),
+    #    keeping the entire M8 washer zone (X in [-8,+8], Z in [±32, ±48]) 100% flat and unobstructed!
+    z_ear_top = CRADLE_SPINE_H / 2.0  # 54.0 mm
+    x_flare_end = x_face_out - (z_ear_top - CRADLE_Z_HALF_OUT)
+    assert x_flare_end >= 3.0, f"45-deg ear flare intersects rear edge: x_flare_end={x_flare_end:.2f}"
+    with bd.BuildSketch(bd.Plane.XZ) as spine_sk:
+        bd.Polygon([
+            (CRADLE_X_REAR, -z_ear_top),
+            (x_flare_end, -z_ear_top),
+            (x_face_out, -CRADLE_Z_HALF_OUT),
+            (x_face_out, CRADLE_Z_HALF_OUT),
+            (x_flare_end, z_ear_top),
+            (CRADLE_X_REAR, z_ear_top),
+        ])
+    # Plane.XZ normal is -Y, so negative extrude grows along +Y (Y = 0 .. M8_FLANGE_T)
+    spine = bd.extrude(spine_sk.sketch, amount=-M8_FLANGE_T)
 
-    # 2. Solid backing bridge behind motor (X in [-14, x_face_out], Y in [0, 8], Z in [-26.4, +26.4])
-    back_wall = bd.Box(
-        cage_len_x, M8_FLANGE_T, 2.0 * CRADLE_Z_HALF_OUT,
-        align=(bd.Align.MIN, bd.Align.MIN, bd.Align.CENTER),
-    ).moved(bd.Pos(CRADLE_X_REAR, 0.0, 0.0))
-
-    # 3. Symmetric bottom & top cradle walls (Z = ±21.4..±26.4, Y = 0..50.8) — outer +Y face OPEN!
+    # 2. Symmetric bottom & top cradle walls (Z = ±21.4..±26.4, Y = 0..50.8) — outer +Y face OPEN!
     bot_wall = bd.Box(
         cage_len_x, CRADLE_Y_OUT, WALL_T,
         align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MAX),
@@ -163,13 +181,28 @@ def build_vertical_motor_cradle(
         align=(bd.Align.MIN, bd.Align.MIN, bd.Align.MIN),
     ).moved(bd.Pos(CRADLE_X_REAR, 0.0, CRADLE_Z_HALF_IN))
 
-    # 4. Front M3 faceplate (X = x_face_in..x_face_out, Y = 0..50.8, Z = -26.4..+26.4)
+    # 3. Front M3 faceplate (X = x_face_in..x_face_out, Y = 0..50.8, Z = -26.4..+26.4)
     front_plate = bd.Box(
         faceplate_t, CRADLE_Y_OUT, 2.0 * CRADLE_Z_HALF_OUT,
         align=(bd.Align.MIN, bd.Align.MIN, bd.Align.CENTER),
     ).moved(bd.Pos(x_face_in, 0.0, 0.0))
 
-    cradle = spine + back_wall + bot_wall + top_wall + front_plate
+    cradle = spine + bot_wall + top_wall + front_plate
+
+    # 4. Integral 3030 Slot-8 self-centering alignment key on the rail face (Y = -2.4..0.0) along X = 0!
+    #    Cross-section in XY has an exact 45-deg self-supporting lead-in slope on the +X (print-down) edge,
+    #    and a 0.4 mm lead-in bevel on the -X edge so it drops cleanly into the 8.0 mm vertical T-slot!
+    half_k = SLOT_KEY_W / 2.0  # 3.80 mm
+    with bd.BuildSketch(bd.Plane.XY) as key_sk:
+        bd.Polygon([
+            (half_k, 0.0),
+            (half_k - SLOT_KEY_DEPTH, -SLOT_KEY_DEPTH),
+            (-half_k + 0.4, -SLOT_KEY_DEPTH),
+            (-half_k, -SLOT_KEY_DEPTH + 0.4),
+            (-half_k, 0.0),
+        ])
+    slot_key = bd.extrude(key_sk.sketch, amount=SLOT_KEY_LEN_Z / 2.0, both=True)
+    cradle = cradle + slot_key
 
     # 5. Internal 45-deg NEMA 17 chamfer ribs along rail-side inner corners (zero overhang!)
     for z_corner, z_sign in ((-CRADLE_Z_HALF_IN, 1.0), (CRADLE_Z_HALF_IN, -1.0)):
@@ -182,54 +215,59 @@ def build_vertical_motor_cradle(
         rib = bd.extrude(ch_sk.sketch, amount=motor_len).moved(bd.Pos(CRADLE_X_REAR, 0.0, 0.0))
         cradle = cradle + rib
 
-    # 6. Symmetric top & bottom stiffening gusset ribs beside the M8 ears (clear of Ø16 mm M8 washer!)
-    # M8 washer at X=0, Z=±40 has r=8 -> reaches X=±8, Z=±32; place gussets at X=+9.5..+14.0 (clear of washer!)
-    gus_x_min = 9.5
-    gus_thick = 4.5
+    # 6. Symmetric top & bottom 45-deg self-supporting stiffening buttresses (starts on print bed X=x_face_out!)
+    #    Stays at X >= +10.0 (2.0 mm clear of Ø16 mm M8 washer at X=±8) and Y = 8..20 (clear of side text!)
+    gus_x_min = 10.0
+    gus_len_x = x_face_out - gus_x_min
+    gus_rise_z = min(14.0, gus_len_x)  # <= 45 deg slope from print bed X=x_face_out!
     for z_sign in (-1.0, 1.0):
-        with bd.BuildSketch(bd.Plane.YZ) as g_sk:
+        with bd.BuildSketch(bd.Plane.XZ) as g_sk:
             bd.Polygon([
-                (M8_FLANGE_T, z_sign * CRADLE_Z_HALF_OUT),
-                (CRADLE_Y_OUT - 3.0, z_sign * CRADLE_Z_HALF_OUT),
-                (M8_FLANGE_T, z_sign * (CRADLE_Z_HALF_OUT + 22.0)),
+                (x_face_out, z_sign * CRADLE_Z_HALF_OUT),
+                (gus_x_min, z_sign * CRADLE_Z_HALF_OUT),
+                (gus_x_min, z_sign * (CRADLE_Z_HALF_OUT + gus_rise_z)),
             ])
-        gus = bd.extrude(g_sk.sketch, amount=gus_thick).moved(bd.Pos(gus_x_min, 0.0, 0.0))
+        # Plane.XZ normal is -Y, so extrude -12.0 mm along +Y starting at Y = M8_FLANGE_T (8..20 mm)
+        gus = bd.extrude(g_sk.sketch, amount=-12.0).moved(bd.Pos(0.0, M8_FLANGE_T, 0.0))
         cradle = cradle + gus
 
-    # 7. Front faceplate Ø22.5 mm pilot bore + 4x recessed M3 SHCS counterbores (+Y teardrop crowns)
+    # 7. Front faceplate Ø22.5 mm pilot bore + 4x shallow 1.40 mm (<= 1.5 mm) 90-deg M3 countersinks!
+    #    Because the part prints flat on the front faceplate (X = x_face_out on Z_print = 0),
+    #    ALL 5 bores print vertically & dead-round with zero teardrops and zero overhangs!
     r_boss = (MOTOR_BOSS_D + 0.5) / 2.0
     half_p = MOTOR_HOLE_PITCH / 2.0
-    boss_bore = bd.extrude(
-        _teardrop_yz_plus_y_sketch(CRADLE_Y_MOTOR_CTR, 0.0, r_boss),
-        amount=faceplate_t + 4.0,
-    ).moved(bd.Pos(x_face_in - 2.0, 0.0, 0.0))
+    boss_bore = bd.Cylinder(
+        r_boss, faceplate_t + 4.0,
+        align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+    ).moved(bd.Pos(x_face_in - 2.0, CRADLE_Y_MOTOR_CTR, 0.0) * bd.Rot(0, 90, 0))
     cradle = cradle - boss_bore
 
     for sy in (-1.0, 1.0):
         for sz in (-1.0, 1.0):
             cy = CRADLE_Y_MOTOR_CTR + sy * half_p
             cz = sz * half_p
-            m3_thru = bd.extrude(
-                _teardrop_yz_plus_y_sketch(cy, cz, M3_THRU_D / 2.0),
-                amount=faceplate_t + 4.0,
-            ).moved(bd.Pos(x_face_in - 2.0, 0.0, 0.0))
-            m3_cbore = bd.extrude(
-                _teardrop_yz_plus_y_sketch(cy, cz, M3_CBORE_D / 2.0),
-                amount=M3_CBORE_DEPTH + 2.0,
-            ).moved(bd.Pos(x_face_out - M3_CBORE_DEPTH, 0.0, 0.0))
-            cradle = cradle - m3_thru - m3_cbore
+            m3_thru = bd.Cylinder(
+                M3_THRU_D / 2.0, faceplate_t + 4.0,
+                align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+            ).moved(bd.Pos(x_face_in - 2.0, cy, cz) * bd.Rot(0, 90, 0))
+            # 90-deg countersink cone: Ø6.2 mm at outer face (x_face_out) -> Ø3.4 mm at x_face_out - 1.40 mm!
+            m3_csk = bd.Cone(
+                bottom_radius=M3_THRU_D / 2.0,
+                top_radius=M3_CSK_TOP_D / 2.0,
+                height=M3_CSK_DEPTH,
+                align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
+            ).moved(bd.Pos(x_face_out - M3_CSK_DEPTH, cy, cz) * bd.Rot(0, 90, 0))
+            cradle = cradle - m3_thru - m3_csk
 
-    # 8. Twin vertical M8 bolt bores at X=0, Z=±40.0 mm (axis along +Y -> vertical when flat on print bed!)
+    # 8. Twin vertical M8 bolt bores at X=0, Z=±40.0 mm with 45-deg teardrop crowns pointing -X (print UP!)
     for zb in (-CRADLE_M8_Z, CRADLE_M8_Z):
-        m8_hole = bd.Cylinder(
-            M8_HOLE_D / 2.0, M8_FLANGE_T + 4.0,
-            align=(bd.Align.CENTER, bd.Align.CENTER, bd.Align.MIN),
-        ).moved(bd.Pos(0.0, -2.0, zb) * bd.Rot(-90, 0, 0))
+        m8_hole = bd.extrude(
+            _teardrop_xz_minus_x_sketch(0.0, zb, M8_HOLE_D / 2.0),
+            amount=-(M8_FLANGE_T + 6.0),
+        ).moved(bd.Pos(0.0, -3.0, 0.0))
         cradle = cradle - m8_hole
 
     # 9. Crisp recessed size markings ("40" / "48") so short & long cradles are unmistakable!
-    #    - Inside flat back floor (Y = 8.0 mm, prints straight UP -> razor-sharp when empty)
-    #    - Symmetrically on BOTH outer top & bottom walls (Z = ±26.4 mm, clear of gussets -> visible even with motor installed!)
     size_tag = f"{int(round(motor_len))}"
     pocket_ctr_x = (CRADLE_X_REAR + x_face_in) / 2.0
 
@@ -241,10 +279,9 @@ def build_vertical_motor_cradle(
     floor_cut = bd.extrude(floor_txt_sk.sketch, amount=-0.9)
     cradle = cradle - floor_cut
 
-    # 9b. Outer top & bottom wall markings: placed cleanly in the open zone IN FRONT of the gusset (X > 15 mm!)
-    #     Outward normal on BOTH walls so digits are never mirrored, whichever way the cradle is flipped!
-    wall_txt_x = (gus_x_min + gus_thick + x_face_out) / 2.0  # centered in open front half (clear of gusset!)
-    wall_txt_y = CRADLE_Y_MOTOR_CTR + 3.0
+    # 9b. Outer top & bottom wall markings: placed cleanly in the open outer half (Y = 34 mm, clear of buttresses!)
+    wall_txt_x = pocket_ctr_x + 2.0
+    wall_txt_y = 35.0
     for z_sign in (-1.0, 1.0):
         wall_plane = bd.Plane(
             origin=(0.0, 0.0, z_sign * CRADLE_Z_HALF_OUT),
@@ -253,7 +290,7 @@ def build_vertical_motor_cradle(
         )
         with bd.BuildSketch(wall_plane) as wall_txt_sk:
             with bd.Locations((z_sign * wall_txt_x, wall_txt_y)):
-                bd.Text(size_tag, font_size=11.5, font_style=bd.FontStyle.BOLD)
+                bd.Text(size_tag, font_size=11.0, font_style=bd.FontStyle.BOLD)
         wall_cut = bd.extrude(wall_txt_sk.sketch, amount=-0.9)
         cradle = cradle - wall_cut
 
@@ -263,13 +300,14 @@ def build_vertical_motor_cradle(
     assert len(cradle.solids()) == 1, f"Expected 1 solid, got {len(cradle.solids())}"
     assert cradle.is_valid, "Vertical motor cradle geometry invalid"
     bb = cradle.bounding_box()
-    assert abs(bb.min.Y - 0.0) < 1e-4, f"Back rail face must be flat on Y=0, got {bb.min.Y}"
+    assert abs(bb.min.Y - (-SLOT_KEY_DEPTH)) < 1e-4, f"Slot-8 key should protrude to Y=-{SLOT_KEY_DEPTH}, got {bb.min.Y}"
     assert abs(bb.size.X - cage_len_x) < 1e-4, f"Expected X={cage_len_x:.2f}, got {bb.size.X:.2f}"
     assert CRADLE_Y_MOTOR_CTR - 16.0 >= 12.0, "Spool Ø32 flange clearance to 3030 post too small"
     assert CRADLE_M8_Z - 8.0 > CRADLE_Z_HALF_OUT + 4.0, "M8 washer interferes with motor wall"
+    assert CRADLE_M8_Z - SLOT_KEY_LEN_Z / 2.0 >= 10.5, "Slot-8 key too close to M8 T-nut"
 
-    # Rotate so flat rail-mounting back face (Y=0) sits on print bed Z=0, +Y points print UP (+Z)
-    printed = cradle.moved(bd.Rot(90, 0, 0))
+    # Rotate so flat front faceplate (X = x_face_out) sits on print bed Z = 0, and -X points print UP (+Z)!
+    printed = cradle.moved(bd.Rot(0, 90, 0))
     pbb = printed.bounding_box()
     printed = printed.moved(bd.Pos(-(pbb.min.X + pbb.max.X) / 2.0, -(pbb.min.Y + pbb.max.Y) / 2.0, -pbb.min.Z))
     assert abs(printed.bounding_box().min.Z - 0.0) < 1e-4
