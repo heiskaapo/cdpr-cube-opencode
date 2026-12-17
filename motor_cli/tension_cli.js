@@ -275,6 +275,7 @@ async function main() {
         fixedMres,
         fullSteps: (mCfg && Number(mCfg.fullSteps)) || DEFAULT_FULL_STEPS,
         reelDir: (mCfg && Number(mCfg.reelDir) === -1) ? -1 : 1,
+        dirVerified: Boolean(mCfg && mCfg.dirVerified),
         sgThresh: (mCfg && Number(mCfg.sgThresh)) || 80,
         sgVal: null,
         held: false,
@@ -293,6 +294,7 @@ async function main() {
     abortRequested: false,
     guidedQueue: [],
     guidedManualId: null,
+    verifyMode: false,
     status: `Connecting to ${boards.length} XIAO board(s)...`,
     quitting: false,
   };
@@ -313,9 +315,9 @@ async function main() {
       rows.push(`  [BOARD ${b.index} · ${b.port}]`);
       for (const id of b.motorIds) {
         const m = motors[id];
-        const mark = app.guidedManualId === id ? '!' : (app.selected === id ? '>' : ' ');
+        const mark = (app.guidedManualId === id || (app.verifyMode && app.selected === id)) ? '!' : (app.selected === id ? '>' : ' ');
         const modeTag = m.online ? 'SG4 AUTO  ' : 'MANUAL JOG';
-        const dirTag = m.reelDir > 0 ? '+IN' : '-IN';
+        const dirTag = (m.reelDir > 0 ? '+IN' : '-IN') + (m.dirVerified ? ' OK' : ' ??');
         const stepTag = `1/${String(m.mres).padEnd(2)} ${m.fullSteps === 400 ? '0.9d' : '1.8d'}`;
         const holdTag = m.held ? 'HELD' : 'FREE';
         const sgPart = m.online
@@ -329,19 +331,24 @@ async function main() {
       rows.push('');
     }
 
-    const banner = app.guidedManualId
-      ? `  >> MANUAL STEP: M${app.guidedManualId} (Board ${motors[app.guidedManualId].board.index}) — tap [I] reel-in / [O] let-out, then [Enter] to LOCK`
-      : `  SELECTED: M${sel.id} (Board ${sel.board.index} · ${sel.board.port} ch${sel.ch} · ${sel.online ? 'StallGuard4 Auto' : 'Manual STEP/DIR'})`;
+    const unverifiedCount = Object.values(motors).filter((m) => !m.dirVerified).length;
+    const banner = app.verifyMode
+      ? `  >> DIR CHECK M${sel.id} (Board ${sel.board.index}): tap [N] tiny IN / [M] tiny OUT -> [Y] confirm IN, [F] flip & confirm`
+      : app.guidedManualId
+        ? `  >> MANUAL STEP: M${app.guidedManualId} (Board ${motors[app.guidedManualId].board.index}) — tap [I] reel-in / [O] let-out, then [Enter] to LOCK`
+        : `  SELECTED: M${sel.id} (Board ${sel.board.index} · ${sel.board.port} ch${sel.ch} · ${sel.online ? 'StallGuard4 Auto' : 'Manual STEP/DIR'})` +
+          (unverifiedCount > 0 ? `  [${unverifiedCount} dir ?? -> press V]` : '  [All 8 dirs OK]');
 
     rows.push(
       '--------------------------------------------------------------------------------',
       banner,
+      `    [V]           Verify reel-in direction M1..M${totalMotors} ([N]/[M] tiny nudge, [Y] OK, [F] Flip)`,
       `    [G]           Guided ALL ${totalMotors} cables (Auto SG4 on UART, then Manual on STEP/DIR)`,
       `    [1]..[${totalMotors}]      Select cable  |  [T] Tension selected  |  [Enter] Lock & next manual`,
-      '    [I] / [O]     Nudge IN / OUT (180ms)  |  [N] / [M]  Fine nudge IN / OUT (70ms)',
-      '    [F]           Flip reel-in dir (+IN/-IN, saved)  |  [E] Toggle 1.8d/0.9d (saved)',
-      '    [Up] / [Down] SG threshold +/-10 (higher=lighter)|  [Left]/[Right] Speed +/-5 RPM',
-      '    [W]  / [S]    IRUN +/-2 (6..24)       |  [H] Hold selected | [K] Hold all | [U] Free all',
+      '    [I] / [O]     Nudge IN / OUT (200ms)  |  [N] / [M]  Tiny nudge IN / OUT (100ms slow)',
+      '    [F]           Flip reel-in dir (+IN/-IN, saved)  |  [Y] Mark dir verified (saved)',
+      '    [E]           Toggle 1.8d/0.9d (saved) |  [Up]/[Down] SG threshold +/-10 (higher=lighter)',
+      '    [Left]/[Right] Speed +/-5 RPM         |  [W]/[S] IRUN +/-2 | [H] Hold | [K] All | [U] Free',
       '    [Space]       EMERGENCY STOP & RELEASE ALL       |  [Q] Release & Quit',
       '--------------------------------------------------------------------------------',
       `  ${app.status}`
@@ -432,12 +439,13 @@ async function main() {
     render();
   }
 
-  async function nudgeCable(id, dirSign, durationMs) {
+  async function nudgeCable(id, dirSign, durationMs, overrideRpm = null) {
     const m = motors[id];
-    const hz = clamp(rpmToHz(app.rpm, m.mres, m.fullSteps), 80, MAX_RATE_HZ) * m.reelDir * dirSign;
+    const rpm = overrideRpm ?? app.rpm;
+    const hz = clamp(rpmToHz(rpm, m.mres, m.fullSteps), 80, MAX_RATE_HZ) * m.reelDir * dirSign;
     try {
       await m.board.client.command(`JOG ${m.ch} ${hz} ${durationMs}`, (l) => l === 'RUN' || l.startsWith('ERR '), 1500);
-      app.status = `M${m.id}: nudged ${dirSign > 0 ? 'IN' : 'OUT'} (${durationMs} ms @ ${app.rpm} RPM, ${hz} p/s)`;
+      app.status = `M${m.id}: nudged ${dirSign > 0 ? 'IN' : 'OUT'} (${durationMs} ms @ ${rpm} RPM, ${hz} p/s)`;
     } catch (err) {
       app.status = `M${m.id} nudge error: ${err.message}`;
     }
@@ -514,8 +522,46 @@ async function main() {
     render();
   }
 
+  function startDirVerify() {
+    if (app.busy) return;
+    app.verifyMode = true;
+    const firstUnverified = Object.keys(motors).map(Number).sort((a, b) => a - b).find((id) => !motors[id].dirVerified);
+    app.selected = firstUnverified || 1;
+    app.status = `DIR CHECK on M${app.selected}: tap [N] (tiny IN) or [M] (tiny OUT) to see spool motion, then [Y]=correct or [F]=flip`;
+    render();
+  }
+
+  function advanceDirVerify(flipped) {
+    const m = motors[app.selected];
+    if (flipped) {
+      m.reelDir = -m.reelDir;
+      if (m.cfg) m.cfg.reelDir = m.reelDir;
+    }
+    m.dirVerified = true;
+    if (m.cfg) m.cfg.dirVerified = true;
+    saveBoardConfig(boardConfig);
+    const next = Object.keys(motors).map(Number).sort((a, b) => a - b).find((id) => id > m.id && !motors[id].dirVerified)
+      || Object.keys(motors).map(Number).sort((a, b) => a - b).find((id) => !motors[id].dirVerified);
+    if (next) {
+      app.selected = next;
+      app.status = `Saved M${m.id} (${m.reelDir > 0 ? '+IN' : '-IN'} OK). Next -> M${next}: tap [N]/[M], then [Y] or [F]`;
+    } else {
+      app.verifyMode = false;
+      app.status = `All ${totalMotors} cable directions verified & saved to boards.json! Ready for [G] guided tensioning.`;
+    }
+    render();
+  }
+
   async function runGuidedAll() {
     if (app.busy) return;
+    const unverified = Object.values(motors).filter((m) => !m.dirVerified);
+    if (unverified.length > 0) {
+      startDirVerify();
+      app.status = `${unverified.length} cable direction(s) unverified (??) — check them safely with [N]/[M] + [Y]/[F] first!`;
+      render();
+      return;
+    }
+    app.verifyMode = false;
     app.busy = true;
     app.abortRequested = false;
     app.guidedManualId = null;
@@ -568,6 +614,7 @@ async function main() {
   async function emergencyStopAll() {
     app.abortRequested = true;
     app.busy = false;
+    app.verifyMode = false;
     app.guidedManualId = null;
     app.guidedQueue = [];
     for (const b of boards) {
@@ -631,7 +678,10 @@ async function main() {
 
   const autoCount = Object.values(motors).filter((m) => m.online).length;
   const manualCount = totalMotors - autoCount;
-  app.status = `Ready · ${boards.length} boards (${autoCount} SG4 auto, ${manualCount} manual) · Press [G] for guided 8-cable tensioning`;
+  const unv = Object.values(motors).filter((m) => !m.dirVerified).length;
+  app.status = unv > 0
+    ? `Ready · ${boards.length} boards (${autoCount} SG4, ${manualCount} manual) · Press [V] to verify ${unv} spool direction(s) first`
+    : `Ready · ${boards.length} boards (${autoCount} SG4, ${manualCount} manual) · Press [G] for guided 8-cable tensioning`;
   render();
 
   if (process.stdin.isTTY) {
@@ -702,19 +752,41 @@ async function main() {
         return;
       }
 
+      if (k === 'v') { startDirVerify(); return; }
       if (k === 'g') { runGuidedAll(); return; }
       if (k === 't') { tensionSelected(); return; }
-      if (k === 'i') { nudgeCable(app.selected, +1, 180); return; }
-      if (k === 'o') { nudgeCable(app.selected, -1, 180); return; }
-      if (k === 'n') { nudgeCable(app.selected, +1, 70); return; }
-      if (k === 'm') { nudgeCable(app.selected, -1, 70); return; }
+      if (k === 'i') { nudgeCable(app.selected, +1, 200); return; }
+      if (k === 'o') { nudgeCable(app.selected, -1, 200); return; }
+      if (k === 'n') { nudgeCable(app.selected, +1, 100, Math.min(app.rpm, 15)); return; }
+      if (k === 'm') { nudgeCable(app.selected, -1, 100, Math.min(app.rpm, 15)); return; }
+      if (k === 'y') {
+        if (app.verifyMode) {
+          advanceDirVerify(false);
+        } else {
+          const m = motors[app.selected];
+          m.dirVerified = true;
+          if (m.cfg) m.cfg.dirVerified = true;
+          saveBoardConfig(boardConfig);
+          app.status = `M${m.id} direction marked verified (${m.reelDir > 0 ? '+IN' : '-IN'} OK, saved)`;
+          render();
+        }
+        return;
+      }
       if (k === 'f') {
-        const m = motors[app.selected];
-        m.reelDir = -m.reelDir;
-        if (m.cfg) m.cfg.reelDir = m.reelDir;
-        saveBoardConfig(boardConfig);
-        app.status = `M${m.id} reel-in direction flipped -> ${m.reelDir > 0 ? '+IN' : '-IN'} (saved to boards.json)`;
-        render();
+        if (app.verifyMode) {
+          advanceDirVerify(true);
+        } else {
+          const m = motors[app.selected];
+          m.reelDir = -m.reelDir;
+          m.dirVerified = true;
+          if (m.cfg) {
+            m.cfg.reelDir = m.reelDir;
+            m.cfg.dirVerified = true;
+          }
+          saveBoardConfig(boardConfig);
+          app.status = `M${m.id} reel-in direction flipped -> ${m.reelDir > 0 ? '+IN' : '-IN'} OK (saved to boards.json)`;
+          render();
+        }
         return;
       }
       if (k === 'e') {
