@@ -264,12 +264,21 @@ const phone = {
     alpha: 0, beta: 0, gamma: 0,
     hasLinAcc: false,
   },
+  ring: [], // rolling 15s of timestamped IMU samples for 3D calibration
   camOnline: false,
   lastCamMs: 0,
   camFps: 0,
   camWinStart: Date.now(),
   camWinCount: 0,
   latestJpeg: null,
+};
+
+const cal = {
+  running: false,
+  abort: false,
+  activeMotor: null,
+  stage: 'idle', // idle | scanning | verifying | done | error
+  summary: null, // { motors: {...}, axisTest: { X, Y, Z }, updatedAt }
 };
 
 const rig = {
@@ -406,6 +415,12 @@ function publicState() {
       irun: tension.irun,
       ihold: tension.ihold,
     },
+    cal: {
+      running: cal.running,
+      activeMotor: cal.activeMotor,
+      stage: cal.stage,
+      summary: cal.summary,
+    },
     motors: getMotorListForUi(),
     bounds: BOUNDS,
     cubeCenter: CUBE_CENTER,
@@ -451,7 +466,7 @@ function stopMotionPreserveHold() {
 
 // 25 Hz control loop: smoothly drives both the 3D scene AND the 8 physical motors!
 setInterval(() => {
-  if (tension.running) return;
+  if (tension.running || cal.running) return;
 
   const now = Date.now();
   let targetVel = [0, 0, 0];
@@ -621,6 +636,7 @@ async function connectRig(forceFreePorts = true) {
         const corner = (mCfg && mCfg.corner) || DEFAULT_CORNER_BY_MOTOR[id] || 'TOP_FR';
         const meta = CORNER_META[corner] || CORNER_META.TOP_FR;
         const fixedMres = mCfg && mCfg.fixedMres ? Number(mCfg.fixedMres) : null;
+        const directSpool = Boolean(rig.boardConfig?.directSpoolCalibration);
         rig.motors[id] = {
           id,
           board: b,
@@ -634,7 +650,7 @@ async function connectRig(forceFreePorts = true) {
           sgThresh: (mCfg && Number(mCfg.sgThresh)) || 80,
           corner,
           anchor: Array.isArray(mCfg?.anchorMm) ? mCfg.anchorMm : meta.anchor,
-          lug: meta.lug,
+          lug: directSpool ? [0, 0, 0] : meta.lug,
           held: false,
           lastHz: 0,
         };
@@ -908,6 +924,320 @@ async function nudgeOneMotor(id, dirSign, ms = 180) {
   pushState();
 }
 
+// ---------------------------------------------------------------------------
+// Direct-From-Motor 3D Spatial Calibration (No Hooks Assumed!)
+// Measures each motor's TRUE 3D pull unit vector directly from the phone IMU
+// across 3 crisp out-and-back cycles, intersects each ray with the physical
+// cube frame to reconstruct actual spool 3D coordinates, updates IK live, and
+// runs a closed-loop 3-axis (+X, +Y, +Z) verification check!
+// ---------------------------------------------------------------------------
+function norm3(v) {
+  const n = Math.hypot(v[0], v[1], v[2]);
+  return n < 1e-6 ? [0, 0, 0] : [v[0] / n, v[1] / n, v[2] / n];
+}
+
+function dot3(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function rayToCubeFrameMm(origin, dir) {
+  const d = norm3(dir);
+  const box = { xMin: -265, xMax: 265, yMin: -265, yMax: 265, zMin: 35, zMax: 455 };
+  let tMin = Infinity;
+  const check = (o, comp, bound) => {
+    if (Math.abs(comp) < 1e-5) return;
+    const t = (bound - o) / comp;
+    if (t > 20 && t < tMin) tMin = t;
+  };
+  check(origin[0], d[0], box.xMin);
+  check(origin[0], d[0], box.xMax);
+  check(origin[1], d[1], box.yMin);
+  check(origin[1], d[1], box.yMax);
+  check(origin[2], d[2], box.zMin);
+  check(origin[2], d[2], box.zMax);
+  if (!Number.isFinite(tMin)) tMin = 300;
+  return [
+    Math.round(origin[0] + d[0] * tMin),
+    Math.round(origin[1] + d[1] * tMin),
+    Math.round(origin[2] + d[2] * tMin),
+  ];
+}
+
+function labelFromVec(v) {
+  const z = v[2] >= 0.12 ? 'TOP' : (v[2] <= -0.12 ? 'BOT' : 'MID');
+  const y = v[1] >= 0 ? 'B' : 'F';
+  const x = v[0] >= 0 ? 'R' : 'L';
+  return `${z}_${y}${x}`;
+}
+
+function samplesBetween(t0, t1) {
+  return phone.ring.filter((s) => s.ts >= t0 && s.ts <= t1);
+}
+
+function meanSampleVec(samples, kx, ky, kz) {
+  if (!samples.length) return [0, 0, 0];
+  let sx = 0, sy = 0, sz = 0;
+  for (const s of samples) { sx += s[kx]; sy += s[ky]; sz += s[kz]; }
+  return [sx / samples.length, sy / samples.length, sz / samples.length];
+}
+
+function extractWindowImpulse(baseSamples, moveSamples, sign) {
+  if (!moveSamples.length) return { vec: [0, 0, 0], peak: 0 };
+  const useLin = baseSamples.some((s) => s.hasLinAcc) || moveSamples.some((s) => s.hasLinAcc);
+  const bG = meanSampleVec(baseSamples, 'gx', 'gy', 'gz');
+  const bL = meanSampleVec(baseSamples, 'ax', 'ay', 'az');
+  const t0 = moveSamples[0].ts;
+  const onset = moveSamples.filter((s) => (s.ts - t0) <= 230);
+  let vx = 0, vy = 0, vz = 0, wSum = 0, peak = 0;
+  for (const s of onset) {
+    const x = (useLin ? (s.ax - bL[0]) : (s.gx - bG[0])) * sign;
+    const y = (useLin ? (s.ay - bL[1]) : (s.gy - bG[1])) * sign;
+    const z = (useLin ? (s.az - bL[2]) : (s.gz - bG[2])) * sign;
+    const mag = Math.hypot(x, y, z);
+    if (mag > peak) peak = mag;
+    // Magnitude-squared weighting isolates crisp onset tug cleanly above vibration floor
+    const w = mag * mag;
+    vx += x * w;
+    vy += y * w;
+    vz += z * w;
+    wSum += w;
+  }
+  return wSum < 1e-6 ? { vec: [0, 0, 0], peak } : { vec: [vx / wSum, vy / wSum, vz / wSum], peak };
+}
+
+async function moveMotorMmExact(id, deltaMm, rpm) {
+  const m = rig.motors[id];
+  const steps = Math.max(1, Math.round((Math.abs(deltaMm) / SPOOL_CIRC_MM) * m.fullSteps * m.mres));
+  const signedSteps = steps * (deltaMm >= 0 ? 1 : -1) * m.reelDir;
+  const hz = clamp(Math.round((rpm * m.fullSteps * m.mres) / 60), 150, MAX_RATE_HZ);
+  const estMs = Math.ceil((steps / hz) * 1000) + 1800;
+  const doneP = m.board.client.waitFor((l) => l === 'IDLE', estMs);
+  const res = await m.board.client.command(`MOVE ${m.ch} ${signedSteps} ${hz}`, (l) => l === 'RUN' || l.startsWith('ERR '), 2000);
+  if (res.startsWith('ERR ')) {
+    m.board.client.cancelWaiters('move err');
+    throw new Error(`M${id} MOVE failed: ${res}`);
+  }
+  await doneP;
+}
+
+async function calibrateSingleMotorDirect(id, pullMm = 12, rpm = 45, cycles = 3) {
+  cal.activeMotor = id;
+  pilot.status = `Calibrating M${id} (direct spool 3D ray · ${pullMm} mm × ${cycles})...`;
+  pushState();
+
+  const cycleUnits = [];
+  let sumX = 0, sumY = 0, sumZ = 0, peakMax = 0;
+
+  for (let c = 0; c < cycles; c++) {
+    if (cal.abort) throw new Error('Aborted');
+    const tb0 = Date.now();
+    await sleep(260);
+    const tb1 = Date.now();
+
+    const to0 = Date.now();
+    await moveMotorMmExact(id, -pullMm, rpm);
+    await sleep(160);
+    const to1 = Date.now();
+    await sleep(200);
+
+    const ti0 = Date.now();
+    await moveMotorMmExact(id, +pullMm, rpm);
+    await sleep(190);
+    const ti1 = Date.now();
+    await sleep(220);
+
+    const baseS = samplesBetween(tb0, tb1);
+    const outS = samplesBetween(to0, to1);
+    const inS = samplesBetween(ti0, ti1);
+    const impOut = extractWindowImpulse(baseS, outS, -1);
+    const impIn = extractWindowImpulse(baseS, inS, +1);
+
+    const comb = [
+      impIn.vec[0] * 1.5 + impOut.vec[0] * 0.85,
+      impIn.vec[1] * 1.5 + impOut.vec[1] * 0.85,
+      impIn.vec[2] * 1.5 + impOut.vec[2] * 0.85,
+    ];
+    const u = norm3(comb);
+    cycleUnits.push(u);
+    sumX += comb[0];
+    sumY += comb[1];
+    sumZ += comb[2];
+    peakMax = Math.max(peakMax, impIn.peak, impOut.peak);
+  }
+
+  const unit = norm3([sumX, sumY, sumZ]);
+  let pairSum = 0, pairN = 0;
+  for (let i = 0; i < cycleUnits.length; i++) {
+    for (let j = i + 1; j < cycleUnits.length; j++) {
+      pairSum += dot3(cycleUnits[i], cycleUnits[j]);
+      pairN++;
+    }
+  }
+  const consistencyPct = pairN ? clamp(Math.round((pairSum / pairN) * 100), 0, 100) : 100;
+  const anchorMm = rayToCubeFrameMm(CUBE_CENTER, unit);
+  const label = labelFromVec(unit);
+
+  return {
+    id,
+    unit: unit.map((x) => Number(x.toFixed(4))),
+    anchorMm,
+    label,
+    peakAccel: Number(peakMax.toFixed(2)),
+    consistencyPct,
+  };
+}
+
+// Run a gentle 15 mm closed-loop move along one axis (+X, +Y, or +Z) and return to center,
+// measuring the phone's actual 3D acceleration vector to verify flight axis accuracy!
+async function verifyFlightAxis(axisName, dirVec, distMm = 15, speedMmS = 45) {
+  const durMs = Math.round((distMm / speedMmS) * 1000);
+  const steps = Math.max(1, Math.round(durMs / LOOP_MS));
+  const driveStep = async (sign) => {
+    const t0 = Date.now();
+    for (let k = 0; k < steps; k++) {
+      if (cal.abort) break;
+      const v = [dirVec[0] * speedMmS * sign, dirVec[1] * speedMmS * sign, dirVec[2] * speedMmS * sign];
+      const hzByMotor = {};
+      for (const id of Object.keys(rig.motors).map(Number)) {
+        const m = rig.motors[id];
+        const u = norm3([
+          m.anchor[0] - CUBE_CENTER[0],
+          m.anchor[1] - CUBE_CENTER[1],
+          m.anchor[2] - CUBE_CENTER[2],
+        ]);
+        const reelInMmS = dot3(u, v);
+        const rawHz = Math.round((reelInMmS / SPOOL_CIRC_MM) * m.fullSteps * m.mres) * m.reelDir;
+        hzByMotor[id] = clamp(rawHz, -MAX_RATE_HZ, MAX_RATE_HZ);
+      }
+      sendBoardSpeeds(hzByMotor);
+      await sleep(LOOP_MS);
+    }
+    sendBoardSpeeds({});
+    await sleep(160);
+    return [t0, Date.now()];
+  };
+
+  const tb0 = Date.now();
+  await sleep(240);
+  const tb1 = Date.now();
+  const [tp0, tp1] = await driveStep(+1);
+  await sleep(200);
+  const [tm0, tm1] = await driveStep(-1);
+  await sleep(220);
+
+  const baseS = samplesBetween(tb0, tb1);
+  const posS = samplesBetween(tp0, tp1);
+  const negS = samplesBetween(tm0, tm1);
+  const impP = extractWindowImpulse(baseS, posS, +1);
+  const impN = extractWindowImpulse(baseS, negS, -1);
+  const meas = norm3([impP.vec[0] + impN.vec[0], impP.vec[1] + impN.vec[1], impP.vec[2] + impN.vec[2]]);
+  const cos = clamp(dot3(meas, dirVec), -1, 1);
+  const errDeg = Math.round((Math.acos(cos) * 180) / Math.PI);
+  return {
+    axis: axisName,
+    measured: meas.map((x) => Number(x.toFixed(3))),
+    errorDeg: errDeg,
+    peakAccel: Number(Math.max(impP.peak, impN.peak).toFixed(2)),
+  };
+}
+
+async function runDirectMotorCalibration(opts = {}) {
+  if (cal.running || tension.running) throw new Error('Another routine is already running.');
+  if (!rig.connected) throw new Error('Motors not connected. Click Connect & Lock 8 first.');
+  const now = Date.now();
+  if (!(phone.lastSeenMs > 0 && (now - phone.lastSeenMs) < 4500)) {
+    throw new Error('Phone IMU not streaming. Open the Phone Cam QR link and tap Start Camera + IMU.');
+  }
+
+  stopMotionPreserveHold();
+  cal.running = true;
+  cal.abort = false;
+  cal.stage = 'scanning';
+  cal.summary = null;
+  const pullMm = clamp(Number(opts.pullMm) || 12, 6, 20);
+  const rpm = clamp(Number(opts.rpm) || 45, 25, 60);
+  const cycles = clamp(Number(opts.cycles) || 3, 2, 4);
+  pilot.status = `Direct-motor 3D calibration started (${pullMm} mm × ${cycles}, no hooks assumed)...`;
+  pushState();
+
+  try {
+    await ensureAllHeld(true);
+    const ids = Object.keys(rig.motors).map(Number).sort((a, b) => a - b);
+    const results = {};
+
+    for (const id of ids) {
+      if (cal.abort) break;
+      const r = await calibrateSingleMotorDirect(id, pullMm, rpm, cycles);
+      results[id] = r;
+
+      // Immediately update live motor anchor & zero lug offset (direct from spool!)
+      const m = rig.motors[id];
+      m.anchor = r.anchorMm.slice();
+      m.lug = [0, 0, 0];
+      m.corner = r.label;
+      if (m.cfg) {
+        m.cfg.corner = r.label;
+        m.cfg.anchorMm = r.anchorMm.slice();
+        m.cfg.measuredVec = r.unit.slice();
+        m.cfg.peakAccel = r.peakAccel;
+        m.cfg.consistencyPct = r.consistencyPct;
+      }
+      pushState();
+    }
+
+    if (cal.abort) {
+      cal.stage = 'idle';
+      pilot.status = '3D calibration aborted.';
+      return null;
+    }
+
+    // Persist direct-spool 3D calibration to boards.json
+    rig.boardConfig.directSpoolCalibration = true;
+    rig.boardConfig.spatialCalibration = {
+      updatedAt: new Date().toISOString(),
+      mode: 'direct-spool-imu',
+      pullMm,
+      rpm,
+      cycles,
+      cubeCenterMm: CUBE_CENTER,
+    };
+    saveBoardConfig(rig.boardConfig);
+    pilot.pos = [...CUBE_CENTER];
+
+    // Closed-loop 3-axis flight verification (+X, +Y, +Z)
+    cal.stage = 'verifying';
+    cal.activeMotor = null;
+    pilot.status = 'Saved 3D spool map! Running closed-loop +X, +Y, +Z axis verification...';
+    pushState();
+
+    const axisTest = {};
+    axisTest.X = await verifyFlightAxis('X', [1, 0, 0]);
+    if (!cal.abort) axisTest.Y = await verifyFlightAxis('Y', [0, 1, 0]);
+    if (!cal.abort) axisTest.Z = await verifyFlightAxis('Z', [0, 0, 1]);
+
+    cal.summary = {
+      motors: results,
+      axisTest,
+      updatedAt: rig.boardConfig.spatialCalibration.updatedAt,
+    };
+    cal.stage = 'done';
+    pilot.status = `3D spool map saved & verified! Axis errors: X ${axisTest.X?.errorDeg ?? '--'}°, Y ${axisTest.Y?.errorDeg ?? '--'}°, Z ${axisTest.Z?.errorDeg ?? '--'}°. Ready to fly!`;
+    pushState();
+    return cal.summary;
+  } catch (err) {
+    cal.stage = 'error';
+    pilot.status = `Calibration error: ${err.message}`;
+    pushState();
+    throw err;
+  } finally {
+    cal.running = false;
+    cal.activeMotor = null;
+    sendBoardSpeeds({});
+    try { await ensureAllHeld(true); } catch {}
+    pushState();
+  }
+}
+
 async function pulseOneMotor(id) {
   if (!rig.connected || tension.running) return;
   stopMotionPreserveHold();
@@ -1048,6 +1378,7 @@ const server = http.createServer(async (req, res) => {
     for (const s of batch) {
       if (!s || typeof s !== 'object') continue;
       phone.latest = {
+        ts: now,
         ax: Number(s.ax) || 0,
         ay: Number(s.ay) || 0,
         az: Number(s.az) || 0,
@@ -1062,8 +1393,11 @@ const server = http.createServer(async (req, res) => {
         gamma: Number(s.gamma) || 0,
         hasLinAcc: Boolean(s.hasLinAcc),
       };
+      phone.ring.push(phone.latest);
       phone.rateWinCount++;
     }
+    const cutoff = now - 15000;
+    while (phone.ring.length > 0 && phone.ring[0].ts < cutoff) phone.ring.shift();
     if (now - phone.rateWinStart >= 1000) {
       phone.sampleRateHz = Math.round((phone.rateWinCount * 1000) / (now - phone.rateWinStart));
       phone.rateWinStart = now;
@@ -1187,6 +1521,8 @@ const server = http.createServer(async (req, res) => {
     const body = await readBody(req);
     tension.abort = true;
     tension.running = false;
+    cal.abort = true;
+    cal.running = false;
     stopMotionPreserveHold();
     if (body.release) {
       for (const b of rig.boards) {
@@ -1204,6 +1540,12 @@ const server = http.createServer(async (req, res) => {
       pilot.status = 'FROZEN IN AIR: motion halted, all 8 motors holding.';
     }
     pushState();
+    return sendJson(res, { ok: true });
+  }
+
+  if (p === '/api/calibrate' && req.method === 'POST') {
+    const body = await readBody(req);
+    runDirectMotorCalibration(body).catch(() => {});
     return sendJson(res, { ok: true });
   }
 

@@ -254,6 +254,7 @@ const motorListEl = document.getElementById('motorList');
 const speedBadge = document.getElementById('speedBadge');
 const btnConnect = document.getElementById('btnConnect');
 const btnTension = document.getElementById('btnTension');
+const btnCalibrate3D = document.getElementById('btnCalibrate3D');
 const btnAutoTension2 = document.getElementById('btnAutoTension2');
 const btnZeroOrigin = document.getElementById('btnZeroOrigin');
 const btnLockAll = document.getElementById('btnLockAll');
@@ -328,6 +329,7 @@ btnTension.addEventListener('click', () => {
   drawer.classList.remove('hidden');
   post('/api/tension/auto');
 });
+btnCalibrate3D.addEventListener('click', () => post('/api/calibrate', { pullMm: 12, rpm: 45, cycles: 3 }));
 btnAutoTension2.addEventListener('click', () => post('/api/tension/auto'));
 btnZeroOrigin.addEventListener('click', () => post('/api/zero'));
 btnLockAll.addEventListener('click', () => post('/api/rig/hold', { on: true }));
@@ -403,8 +405,12 @@ function applyState(st) {
     btnConnect.classList.add('primary');
   }
 
-  btnTension.disabled = !st.rig.connected || st.tension.running;
+  btnTension.disabled = !st.rig.connected || st.tension.running || st.cal?.running;
   btnTension.textContent = st.tension.running ? `Tensioning M${st.tension.activeMotor || ''}...` : 'Auto-Tension';
+  btnCalibrate3D.disabled = !st.rig.connected || !st.phone?.imuOnline || st.cal?.running || st.tension.running;
+  btnCalibrate3D.textContent = st.cal?.running
+    ? (st.cal.stage === 'verifying' ? 'Verifying X/Y/Z Axes...' : `Calibrating M${st.cal.activeMotor || ''}...`)
+    : 'Calibrate 3D Motor Positions (IMU)';
   speedBadge.textContent = `${st.pilot.speedMmS} mm/s`;
   statusLine.textContent = st.pilot.status || '';
 
