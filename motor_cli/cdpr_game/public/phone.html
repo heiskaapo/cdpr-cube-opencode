@@ -510,6 +510,9 @@
         try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
       }
     });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    }
   </script>
 </body>
 </html>

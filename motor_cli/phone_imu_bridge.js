@@ -365,17 +365,38 @@ class PhoneImuBridge {
 
         if (p === '/manifest.webmanifest' && req.method === 'GET') {
           const manifest = {
+            id: '/phone',
             name: 'CDPR Sensor',
             short_name: 'CDPR Sensor',
             start_url: '/phone',
+            scope: '/',
             display: 'standalone',
             background_color: '#070b12',
             theme_color: '#070b12',
             orientation: 'portrait',
-            icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+            icons: [
+              { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+              { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+            ],
           };
-          res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
+          res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'no-cache' });
           res.end(JSON.stringify(manifest));
+          return;
+        }
+
+        if ((p === '/icon-192.png' || p === '/icon-512.png') && req.method === 'GET') {
+          const iconPath = path.join(__dirname, 'pwa', path.basename(p));
+          if (fs.existsSync(iconPath)) {
+            res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=86400' });
+            fs.createReadStream(iconPath).pipe(res);
+          } else { res.writeHead(404); res.end('Not found'); }
+          return;
+        }
+
+        if (p === '/sw.js' && req.method === 'GET') {
+          const sw = "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',(e)=>e.waitUntil(self.clients.claim()));self.addEventListener('fetch',()=>{});";
+          res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Service-Worker-Allowed': '/' });
+          res.end(sw);
           return;
         }
 
