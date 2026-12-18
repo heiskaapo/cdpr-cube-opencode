@@ -180,15 +180,15 @@
     const cableGroup = new THREE.Group();
     scene.add(frameGroup, pulleyGroup, cableGroup);
 
-    // End-effector cradle + phone (matches real 92x190 mm cradle orientation)
+    // End-effector cradle + phone (matches real 190x92 mm cradle, long axis along X / 43.2 cm side)
     const cradle = new THREE.Group();
     const cradleMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.42, metalness: 0.1 });
-    const sL = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.190), cradleMat); sL.position.x = -0.040;
-    const sR = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.190), cradleMat); sR.position.x = 0.040;
-    const bF = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.014), cradleMat); bF.position.z = 0.088;
-    const bB = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.014), cradleMat); bB.position.z = -0.088;
+    const sL = new THREE.Mesh(new THREE.BoxGeometry(0.190, 0.016, 0.012), cradleMat); sL.position.z = -0.040;
+    const sR = new THREE.Mesh(new THREE.BoxGeometry(0.190, 0.016, 0.012), cradleMat); sR.position.z = 0.040;
+    const bF = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.016, 0.092), cradleMat); bF.position.x = 0.088;
+    const bB = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.016, 0.092), cradleMat); bB.position.x = -0.088;
     const phone = new THREE.Mesh(
-      new THREE.BoxGeometry(0.072, 0.008, 0.158),
+      new THREE.BoxGeometry(0.158, 0.008, 0.072),
       new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0284c7, emissiveIntensity: 0.45, roughness: 0.15 })
     );
     phone.position.y = 0.005;
@@ -196,7 +196,7 @@
       new THREE.SphereGeometry(0.0045, 10, 10),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
     );
-    fwdDot.position.set(0, 0.011, -0.070);
+    fwdDot.position.set(0.070, 0.011, 0);
     cradle.add(sL, sR, bF, bB, phone, fwdDot);
     scene.add(cradle);
 
