@@ -24,10 +24,10 @@
     "zBotPer100Mm": 0.0
   },
   "endEffector": {
-    "name": "OnePlus 8 Phone Cradle (long axis along X)",
+    "name": "OnePlus 8 Phone Cradle (long axis along Y / 32 cm)",
     "payloadMassKg": 0.225,
-    "halfXMm": 95.0,
-    "halfYMm": 46.0,
+    "halfXMm": 46.0,
+    "halfYMm": 95.0,
     "halfZMm": 8.0
   },
   "physics": {
@@ -41,10 +41,10 @@
   "homePos": [0, 0, 132.5],
   "homeRotDeg": [0, 0, 0],
   "bounds": {
-    "xMin": -95,
-    "xMax": 95,
-    "yMin": -80,
-    "yMax": 80,
+    "xMin": -55,
+    "xMax": 55,
+    "yMin": -55,
+    "yMax": 55,
     "zMin": 0,
     "zMax": 270,
     "rollMin": -25,
@@ -59,57 +59,57 @@
       "num": 1,
       "label": "Top Front-Left",
       "layer": "TOP",
-      "anchor": [-216.0, -160.0, 270.0],
-      "lug": [-95.0, -46.0, 5.0]
+      "anchor": [-112.5, -160.0, 270.0],
+      "lug": [-46.0, -95.0, 5.0]
     },
     "TOP_FR": {
       "num": 2,
       "label": "Top Front-Right",
       "layer": "TOP",
-      "anchor": [216.0, -160.0, 270.0],
-      "lug": [95.0, -46.0, 5.0]
+      "anchor": [112.5, -160.0, 270.0],
+      "lug": [46.0, -95.0, 5.0]
     },
     "TOP_BR": {
       "num": 3,
       "label": "Top Back-Right",
       "layer": "TOP",
-      "anchor": [216.0, 160.0, 270.0],
-      "lug": [95.0, 46.0, 5.0]
+      "anchor": [112.5, 160.0, 270.0],
+      "lug": [46.0, 95.0, 5.0]
     },
     "TOP_BL": {
       "num": 4,
       "label": "Top Back-Left",
       "layer": "TOP",
-      "anchor": [-216.0, 160.0, 270.0],
-      "lug": [-95.0, 46.0, 5.0]
+      "anchor": [-112.5, 160.0, 270.0],
+      "lug": [-46.0, 95.0, 5.0]
     },
     "BOT_FL": {
       "num": 5,
       "label": "Bottom Front-Left",
       "layer": "BOT",
-      "anchor": [-216.0, -160.0, 0.0],
-      "lug": [-95.0, -46.0, -5.0]
+      "anchor": [-112.5, -160.0, 0.0],
+      "lug": [-46.0, -95.0, -5.0]
     },
     "BOT_FR": {
       "num": 6,
       "label": "Bottom Front-Right",
       "layer": "BOT",
-      "anchor": [216.0, -160.0, 0.0],
-      "lug": [95.0, -46.0, -5.0]
+      "anchor": [112.5, -160.0, 0.0],
+      "lug": [46.0, -95.0, -5.0]
     },
     "BOT_BR": {
       "num": 7,
       "label": "Bottom Back-Right",
       "layer": "BOT",
-      "anchor": [216.0, 160.0, 0.0],
-      "lug": [95.0, 46.0, -5.0]
+      "anchor": [112.5, 160.0, 0.0],
+      "lug": [46.0, 95.0, -5.0]
     },
     "BOT_BL": {
       "num": 8,
       "label": "Bottom Back-Left",
       "layer": "BOT",
-      "anchor": [-216.0, 160.0, 0.0],
-      "lug": [-95.0, 46.0, -5.0]
+      "anchor": [-112.5, 160.0, 0.0],
+      "lug": [-46.0, 95.0, -5.0]
     }
   }
 }

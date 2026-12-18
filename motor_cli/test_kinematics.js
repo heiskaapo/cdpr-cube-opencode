@@ -56,10 +56,10 @@ console.log(`[PASS] Static wrench equilibrium at Home (min=${homeWrench.minTensi
 const hz = homePose.pos[2];
 const testPoses = [
   { pos: [0, 0, hz], rot: [0, 0, 0] },
-  { pos: [60, -30, hz + 30], rot: [0, 0, 0] },
-  { pos: [-70, 45, hz - 35], rot: [0, 0, 0] },
-  { pos: [80, 50, hz + 50], rot: [5, -6, 10] },
-  { pos: [-75, -45, hz - 50], rot: [-8, 7, -12] },
+  { pos: [25, -20, hz + 20], rot: [0, 0, 0] },
+  { pos: [-30, 25, hz - 25], rot: [0, 0, 0] },
+  { pos: [30, 25, hz + 35], rot: [4, -4, 6] },
+  { pos: [-25, -25, hz - 35], rot: [-5, 5, -6] },
 ];
 for (const tp of testPoses) {
   const ik = inverseKinematics(tp, cfg);
@@ -77,8 +77,8 @@ console.log(`[PASS] 6-DOF IK <-> FK round-trip across ${testPoses.length} poses 
 // 5. Workspace feasibility sweep across X/Y/Z grid
 let feasibleCount = 0;
 let totalCount = 0;
-for (let x = -80; x <= 80; x += 40) {
-  for (let y = -40; y <= 40; y += 20) {
+for (let x = -30; x <= 30; x += 15) {
+  for (let y = -30; y <= 30; y += 15) {
     for (let z = cfg.bounds.zMin + 60; z <= cfg.bounds.zMax - 60; z += 37.5) {
       totalCount++;
       const chk = checkPoseFeasible({ pos: [x, y, z], rot: [0, 0, 0] }, cfg);
@@ -101,10 +101,10 @@ for (let i = 0; i < 8; i++) {
 }
 const sync = new StepSynchronizer(cfg, mockMotors, 36000);
 const waypoints = [
-  [80, 0, hz],
-  [80, 50, hz + 50],
-  [-70, 50, hz - 50],
-  [-70, -40, hz + 20],
+  [30, 0, hz],
+  [30, 30, hz + 35],
+  [-30, 30, hz - 35],
+  [-30, -25, hz + 15],
   [0, 0, hz],
 ];
 let cur = homePose.pos.slice();
