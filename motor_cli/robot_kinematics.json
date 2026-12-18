@@ -17,7 +17,7 @@
     "pulleyRadiusMm": 0.0
   },
   "tuning": {
-    "startZMm": 240.0,
+    "startZMm": 169.5,
     "xPer100Mm": 0.0,
     "yPer100Mm": 0.0,
     "zTopPer100Mm": 0.0,
@@ -38,15 +38,15 @@
     "minCableGapMm": 6.0,
     "frameMarginMm": 18.0
   },
-  "homePos": [0, 0, 240],
+  "homePos": [0, 0, 169.5],
   "homeRotDeg": [0, 0, 0],
   "bounds": {
     "xMin": -120,
     "xMax": 120,
-    "yMin": -115,
-    "yMax": 115,
-    "zMin": 110,
-    "zMax": 370,
+    "yMin": -55,
+    "yMax": 55,
+    "zMin": 70,
+    "zMax": 270,
     "rollMin": -25,
     "rollMax": 25,
     "pitchMin": -25,
@@ -59,56 +59,56 @@
       "num": 1,
       "label": "Top Front-Left",
       "layer": "TOP",
-      "anchor": [-216.0, -265.0, 445.5],
+      "anchor": [-216.0, -160.0, 304.5],
       "lug": [-46.0, -95.0, 5.0]
     },
     "TOP_FR": {
       "num": 2,
       "label": "Top Front-Right",
       "layer": "TOP",
-      "anchor": [216.0, -265.0, 445.5],
+      "anchor": [216.0, -160.0, 304.5],
       "lug": [46.0, -95.0, 5.0]
     },
     "TOP_BR": {
       "num": 3,
       "label": "Top Back-Right",
       "layer": "TOP",
-      "anchor": [216.0, 265.0, 445.5],
+      "anchor": [216.0, 160.0, 304.5],
       "lug": [46.0, 95.0, 5.0]
     },
     "TOP_BL": {
       "num": 4,
       "label": "Top Back-Left",
       "layer": "TOP",
-      "anchor": [-216.0, 265.0, 445.5],
+      "anchor": [-216.0, 160.0, 304.5],
       "lug": [-46.0, 95.0, 5.0]
     },
     "BOT_FL": {
       "num": 5,
       "label": "Bottom Front-Left",
       "layer": "BOT",
-      "anchor": [-216.0, -265.0, 34.5],
+      "anchor": [-216.0, -160.0, 34.5],
       "lug": [-46.0, -95.0, -5.0]
     },
     "BOT_FR": {
       "num": 6,
       "label": "Bottom Front-Right",
       "layer": "BOT",
-      "anchor": [216.0, -265.0, 34.5],
+      "anchor": [216.0, -160.0, 34.5],
       "lug": [46.0, -95.0, -5.0]
     },
     "BOT_BR": {
       "num": 7,
       "label": "Bottom Back-Right",
       "layer": "BOT",
-      "anchor": [216.0, 265.0, 34.5],
+      "anchor": [216.0, 160.0, 34.5],
       "lug": [46.0, 95.0, -5.0]
     },
     "BOT_BL": {
       "num": 8,
       "label": "Bottom Back-Left",
       "layer": "BOT",
-      "anchor": [-216.0, 265.0, 34.5],
+      "anchor": [-216.0, 160.0, 34.5],
       "lug": [-46.0, 95.0, -5.0]
     }
   }

@@ -24,14 +24,19 @@ assert.equal(normalizePulleyInput('bot bl'), 'BOT_BL');
 assert.equal(normalizePulleyInput('invalid'), null);
 console.log('[PASS] Pulley input normalization');
 
-// 2. Symmetry at exact geometric center (0, 0, 240)
-const homePose = { pos: [0, 0, 240], rot: [0, 0, 0] };
+// 2. Symmetry at exact geometric center (derived from robot_kinematics.json)
+const homePose = { pos: cfg.homePos.slice(), rot: [0, 0, 0] };
 const homeIk = inverseKinematics(homePose, cfg);
-const expectedHomeLen = Math.hypot(216 - 46, 265 - 95, 445.5 - 245); // sqrt(170^2 + 170^2 + 200.5^2)
+const refP = cfg.pulleys.TOP_FR;
+const expectedHomeLen = Math.hypot(
+  Math.abs(refP.anchor[0]) - Math.abs(refP.lug[0]),
+  Math.abs(refP.anchor[1]) - Math.abs(refP.lug[1]),
+  Math.abs(refP.anchor[2] - (homePose.pos[2] + refP.lug[2]))
+);
 for (const id of PULLEY_ORDER) {
   assert.ok(Math.abs(homeIk[id].lengthMm - expectedHomeLen) < 1e-6, `${id} expected ${expectedHomeLen}, got ${homeIk[id].lengthMm}`);
 }
-console.log(`[PASS] Home cable symmetry: all 8 cables = ${expectedHomeLen.toFixed(3)} mm`);
+console.log(`[PASS] Home cable symmetry: all 8 cables = ${expectedHomeLen.toFixed(3)} mm (home Z=${homePose.pos[2]} mm)`);
 
 // 3. Exact static wrench equilibrium W * t = [0, 0, mg, 0, 0, 0]^T
 const homeWrench = solveWrenchTensions(homePose, cfg);
@@ -47,18 +52,19 @@ for (let row = 0; row < 6; row++) {
 console.log(`[PASS] Static wrench equilibrium at Home (min=${homeWrench.minTension} N, max=${homeWrench.maxTension} N)`);
 
 // 4. IK -> FK round-trip across 3D positions & orientations
+const hz = homePose.pos[2];
 const testPoses = [
-  { pos: [0, 0, 240], rot: [0, 0, 0] },
-  { pos: [60, -40, 280], rot: [0, 0, 0] },
-  { pos: [-80, 75, 190], rot: [0, 0, 0] },
-  { pos: [100, 90, 340], rot: [5, -6, 10] },
-  { pos: [-95, -85, 140], rot: [-8, 7, -12] },
+  { pos: [0, 0, hz], rot: [0, 0, 0] },
+  { pos: [60, -30, hz + 30], rot: [0, 0, 0] },
+  { pos: [-70, 45, hz - 35], rot: [0, 0, 0] },
+  { pos: [80, 50, hz + 50], rot: [5, -6, 10] },
+  { pos: [-75, -45, hz - 50], rot: [-8, 7, -12] },
 ];
 for (const tp of testPoses) {
   const ik = inverseKinematics(tp, cfg);
   const lens = {};
   for (const id of PULLEY_ORDER) lens[id] = ik[id].lengthMm;
-  const fk = forwardKinematics(lens, cfg, { pos: [0, 0, 240], rot: [0, 0, 0] });
+  const fk = forwardKinematics(lens, cfg, { pos: homePose.pos.slice(), rot: [0, 0, 0] });
   assert.ok(fk.rmsErrorMm < 1e-3, `FK RMS error too high: ${fk.rmsErrorMm}`);
   for (let a = 0; a < 3; a++) {
     assert.ok(Math.abs(fk.pos[a] - tp.pos[a]) < 1e-2, `FK pos mismatch axis ${a}`);
@@ -70,9 +76,9 @@ console.log(`[PASS] 6-DOF IK <-> FK round-trip across ${testPoses.length} poses 
 // 5. Workspace feasibility sweep across X/Y/Z grid
 let feasibleCount = 0;
 let totalCount = 0;
-for (let x = -110; x <= 110; x += 55) {
-  for (let y = -100; y <= 100; y += 50) {
-    for (let z = 120; z <= 360; z += 60) {
+for (let x = -80; x <= 80; x += 40) {
+  for (let y = -40; y <= 40; y += 20) {
+    for (let z = cfg.bounds.zMin + 25; z <= cfg.bounds.zMax - 25; z += 37.5) {
       totalCount++;
       const chk = checkPoseFeasible({ pos: [x, y, z], rot: [0, 0, 0] }, cfg);
       if (chk.ok) feasibleCount++;
@@ -80,7 +86,7 @@ for (let x = -110; x <= 110; x += 55) {
   }
 }
 assert.ok(feasibleCount === totalCount, `Expected all ${totalCount} interior grid poses feasible, got ${feasibleCount}`);
-const outOfBounds = checkPoseFeasible({ pos: [200, 0, 240], rot: [0, 0, 0] }, cfg);
+const outOfBounds = checkPoseFeasible({ pos: [200, 0, hz], rot: [0, 0, 0] }, cfg);
 assert.equal(outOfBounds.ok, false, 'Out-of-bounds pose must be rejected');
 console.log(`[PASS] Workspace feasibility sweep: ${feasibleCount}/${totalCount} interior poses taut & collision-free`);
 
@@ -94,13 +100,13 @@ for (let i = 0; i < 8; i++) {
 }
 const sync = new StepSynchronizer(cfg, mockMotors, 36000);
 const waypoints = [
-  [80, 0, 240],
-  [80, 70, 310],
-  [-70, 70, 170],
-  [-70, -60, 260],
-  [0, 0, 240],
+  [80, 0, hz],
+  [80, 50, hz + 50],
+  [-70, 50, hz - 50],
+  [-70, -40, hz + 20],
+  [0, 0, hz],
 ];
-let cur = [0, 0, 240];
+let cur = homePose.pos.slice();
 let seed = 42;
 const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 for (const wp of waypoints) {
@@ -116,11 +122,11 @@ for (const wp of waypoints) {
 }
 // Final settling tick back at home
 sync.integrateElapsed(0.04);
-const finalSettle = sync.computeRatesForPose({ pos: [0, 0, 240], rot: [0, 0, 0] }, 0.04);
+const finalSettle = sync.computeRatesForPose({ pos: homePose.pos.slice(), rot: [0, 0, 0] }, 0.04);
 sync.integrateElapsed(0.04);
 const estLens = sync.getEstimatedLengthsByPulley();
-const fkFinal = forwardKinematics(estLens, cfg, { pos: [0, 0, 240], rot: [0, 0, 0] });
-const returnDriftMm = Math.hypot(fkFinal.pos[0], fkFinal.pos[1], fkFinal.pos[2] - 240);
+const fkFinal = forwardKinematics(estLens, cfg, { pos: homePose.pos.slice(), rot: [0, 0, 0] });
+const returnDriftMm = Math.hypot(fkFinal.pos[0], fkFinal.pos[1], fkFinal.pos[2] - hz);
 assert.ok(returnDriftMm < 0.1, `Expected < 0.1 mm return drift, got ${returnDriftMm.toFixed(4)} mm`);
 console.log(`[PASS] Zero-drift StepSynchronizer 3D closed loop with jitter & mixed 1/8+1/32 MRES: return drift = ${returnDriftMm.toFixed(4)} mm`);
 

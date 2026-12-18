@@ -16,6 +16,7 @@ const {
   computeTensionCorrectionMm,
   StepSynchronizer,
 } = require('./cdpr_kinematics');
+const { PhoneImuBridge } = require('./phone_imu_bridge');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -53,6 +54,7 @@ function parseArgs(argv) {
     sim: false,
     skipMap: false,
     forceMap: false,
+    noPhone: false,
     speed: 30,
     irun: 16,
     ihold: 16,
@@ -65,6 +67,7 @@ function parseArgs(argv) {
     else if (a === '--sim' || a === '--dry-run') opts.sim = true;
     else if (a === '--skip-map') opts.skipMap = true;
     else if (a === '--map' || a === '--remap') opts.forceMap = true;
+    else if (a === '--no-phone' || a === '--no-tunnel') opts.noPhone = true;
     else if ((a === '--port' || a === '--ports') && argv[i + 1]) opts.ports = argv[++i].toUpperCase();
     else if (a.startsWith('--ports=')) opts.ports = a.slice(8).toUpperCase();
     else if (a.startsWith('--speed=')) opts.speed = clamp(Number(a.slice(8)) || 30, 10, 80);
@@ -519,14 +522,14 @@ function viewTransformXY(dx, dy, viewAngleDeg) {
   return [dx * c - dy * s, dx * s + dy * c];
 }
 
-async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, shutdownFn) {
+async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, shutdownFn, phoneBridge) {
   const motorIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
 
   const initTuning = getTuning(kinCfg);
   const startHomePos = [kinCfg.homePos[0], kinCfg.homePos[1], initTuning.startZMm];
 
   const TUNE_PARAMS = [
-    { key: 'startZMm',     label: 'Start Z (Home height)', unit: 'mm',       step: 5,   min: 110, max: 370, target: 'tuning' },
+    { key: 'startZMm',     label: 'Start Z (Home height)', unit: 'mm',       step: 5,   min: 70,  max: 270, target: 'tuning' },
     { key: 'drumRadiusMm', label: 'Spool Drum Radius',     unit: 'mm',       step: 0.2, min: 5,   max: 20,  target: 'spool' },
     { key: 'zTopPer100Mm', label: 'Z-Up TOP Tension Corr', unit: 'mm/100mm', step: 1,   min: -40, max: 60,  target: 'tuning' },
     { key: 'zBotPer100Mm', label: 'Z-Up BOT Tension Corr', unit: 'mm/100mm', step: 1,   min: -40, max: 60,  target: 'tuning' },
@@ -546,6 +549,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     trimmedMm: {},           // motorId -> cumulative manual tension delta (mm, + = tightened)
     tuneOpen: false,         // C = toggle axis tension & start-Z tuning panel
     tuneIdx: 0,
+    showPhoneUrl: false,     // P = expand/collapse phone HTTPS link
     viewAngleDeg: 0,         // 0, 90, 180, 270
     motorsMoving: false,
     allHeld: true,
@@ -626,6 +630,32 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       );
     }
 
+    if (phoneBridge) {
+      const snap = phoneBridge.getSnapshot();
+      const s = snap.latest;
+      out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
+      if (snap.online) {
+        const levelOk = Math.abs(s.roll) < 1.5 && Math.abs(s.pitch) < 1.5;
+        const lvlColor = levelOk ? C.green : C.yellow;
+        out.push(
+          `${C.bold}Phone Gyro:${C.reset} ${C.green}● LIVE ${padL(snap.sampleRateHz, 2)}Hz${C.reset}  ` +
+          `ωx=${C.cyan}${padL(s.rx.toFixed(1), 6)}${C.reset} ` +
+          `ωy=${C.cyan}${padL(s.ry.toFixed(1), 6)}${C.reset} ` +
+          `ωz=${C.cyan}${padL(s.rz.toFixed(1), 6)}${C.reset} °/s  ` +
+          `│ Tilt: R=${lvlColor}${padL(s.roll.toFixed(1), 5)}°${C.reset} ` +
+          `P=${lvlColor}${padL(s.pitch.toFixed(1), 5)}°${C.reset} ` +
+          `Y=${C.dim}${padL(s.alpha.toFixed(0), 3)}°${C.reset}`
+        );
+      } else {
+        const urlShow = snap.tunnelUrl || 'Starting HTTPS tunnel...';
+        out.push(`${C.bold}Phone Gyro:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}Press ${C.cyan}P${C.dim} for phone link · ${urlShow}${C.reset}`);
+      }
+      if (state.showPhoneUrl) {
+        out.push(`  ${C.cyan}HTTPS (phone):${C.reset} ${snap.tunnelUrl || 'starting Cloudflare tunnel (few sec)...'}`);
+        out.push(`  ${C.dim}Local (LAN):   ${snap.localUrl}${C.reset}`);
+      }
+    }
+
     if (state.tuneOpen) {
       out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
       out.push(`${C.cyan}${C.bold}Axis Tension & Geometry Tuning${C.reset} ${C.dim}(saved to robot_kinematics.json; + = tighter reel-in)${C.reset}`);
@@ -642,6 +672,32 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     }
 
     out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
+    if (phoneBridge) {
+      const snap = phoneBridge.getSnapshot();
+      const s = snap.latest;
+      out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
+      if (snap.online) {
+        const levelOk = Math.abs(s.roll) < 1.5 && Math.abs(s.pitch) < 1.5;
+        const lvlColor = levelOk ? C.green : C.yellow;
+        out.push(
+          `${C.bold}Phone Gyro:${C.reset} ${C.green}● LIVE ${padL(snap.sampleRateHz, 2)}Hz${C.reset}  ` +
+          `ωx=${C.cyan}${padL(s.rx.toFixed(1), 6)}${C.reset} ` +
+          `ωy=${C.cyan}${padL(s.ry.toFixed(1), 6)}${C.reset} ` +
+          `ωz=${C.cyan}${padL(s.rz.toFixed(1), 6)}${C.reset} °/s  ` +
+          `│ Tilt: R=${lvlColor}${padL(s.roll.toFixed(1), 5)}°${C.reset} ` +
+          `P=${lvlColor}${padL(s.pitch.toFixed(1), 5)}°${C.reset} ` +
+          `Y=${C.dim}${padL(s.alpha.toFixed(0), 3)}°${C.reset}`
+        );
+      } else {
+        const urlShow = snap.tunnelUrl || 'Starting HTTPS tunnel...';
+        out.push(`${C.bold}Phone Gyro:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}Press ${C.cyan}P${C.dim} for phone link · ${urlShow}${C.reset}`);
+      }
+      if (state.showPhoneUrl) {
+        out.push(`  ${C.cyan}HTTPS (phone):${C.reset} ${snap.tunnelUrl || 'starting Cloudflare tunnel (few sec)...'}`);
+        out.push(`  ${C.dim}Local (LAN):   ${snap.localUrl}${C.reset}`);
+      }
+    }
+
     if (state.tuneOpen) {
       out.push(`${C.bold}Tuning:${C.reset}   ${C.cyan}↑/↓${C.reset}=Select Param  ${C.cyan}←/→ or -/+${C.reset}=Adjust & Save  ${C.cyan}R${C.reset}=Zero Corrections  ${C.cyan}C/Esc/Enter${C.reset}=Done`);
       out.push(`          ${C.dim}Tip: Set Start Z to where you pretensioned (e.g. 120–150 mm if near bottom).${C.reset}`);
@@ -651,7 +707,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       out.push(`          ${C.cyan}1-8${C.reset}=Switch Motor  ${C.cyan}0 / Esc / Tab${C.reset}=Back to Flight  ${C.cyan}H${C.reset}=Zero Home  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
     } else {
       out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}1-8${C.reset}=Trim  ${C.cyan}C${C.reset}=Tune Tension/Z`);
-      out.push(`          ${C.cyan}V${C.reset}=View  ${C.cyan}H${C.reset}=Set Home  ${C.cyan}G${C.reset}=Go Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}L${C.reset}=Lock/Free  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}M${C.reset}=Remap  ${C.cyan}Q${C.reset}=Quit`);
+      out.push(`          ${C.cyan}V${C.reset}=View  ${C.cyan}P${C.reset}=Phone Gyro  ${C.cyan}H${C.reset}=Set Home  ${C.cyan}G${C.reset}=Go Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}L${C.reset}=Lock/Free  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}M${C.reset}=Remap  ${C.cyan}Q${C.reset}=Quit`);
     }
     out.push(`${C.yellow}Status:${C.reset}   ${padR(state.status, 76)}`);
 
@@ -825,6 +881,13 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
           state.motorsMoving = false;
           renderHud();
         }
+      } else if (phoneBridge) {
+        // Refresh HUD at ~5 Hz when phone is live (or ~1 Hz while waiting for tunnel URL)
+        renderCounter++;
+        const online = phoneBridge.connected;
+        if ((online && renderCounter % 5 === 0) || (!online && renderCounter % 25 === 0)) {
+          renderHud();
+        }
       }
       return;
     }
@@ -932,6 +995,19 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         return;
       }
 
+      // P toggles the Phone Gyroscope HTTPS URL panel
+      if (key.toLowerCase() === 'p' && !state.tuneOpen && !state.trimMotorId) {
+        state.showPhoneUrl = !state.showPhoneUrl;
+        if (phoneBridge) {
+          const snap = phoneBridge.getSnapshot();
+          state.status = state.showPhoneUrl
+            ? `Open on phone: ${snap.tunnelUrl || snap.localUrl}`
+            : 'Phone link hidden (gyro stays live in HUD).';
+        }
+        renderHud();
+        return;
+      }
+
       // C toggles Axis Tension & Start-Z Tuning panel
       if (key.toLowerCase() === 'c' && !state.trimMotorId) {
         haltMotionKeepHold();
@@ -944,7 +1020,33 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       }
 
       // Tuning panel key handling
-      if (state.tuneOpen) {
+      if (phoneBridge) {
+      const snap = phoneBridge.getSnapshot();
+      const s = snap.latest;
+      out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
+      if (snap.online) {
+        const levelOk = Math.abs(s.roll) < 1.5 && Math.abs(s.pitch) < 1.5;
+        const lvlColor = levelOk ? C.green : C.yellow;
+        out.push(
+          `${C.bold}Phone Gyro:${C.reset} ${C.green}● LIVE ${padL(snap.sampleRateHz, 2)}Hz${C.reset}  ` +
+          `ωx=${C.cyan}${padL(s.rx.toFixed(1), 6)}${C.reset} ` +
+          `ωy=${C.cyan}${padL(s.ry.toFixed(1), 6)}${C.reset} ` +
+          `ωz=${C.cyan}${padL(s.rz.toFixed(1), 6)}${C.reset} °/s  ` +
+          `│ Tilt: R=${lvlColor}${padL(s.roll.toFixed(1), 5)}°${C.reset} ` +
+          `P=${lvlColor}${padL(s.pitch.toFixed(1), 5)}°${C.reset} ` +
+          `Y=${C.dim}${padL(s.alpha.toFixed(0), 3)}°${C.reset}`
+        );
+      } else {
+        const urlShow = snap.tunnelUrl || 'Starting HTTPS tunnel...';
+        out.push(`${C.bold}Phone Gyro:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}Press ${C.cyan}P${C.dim} for phone link · ${urlShow}${C.reset}`);
+      }
+      if (state.showPhoneUrl) {
+        out.push(`  ${C.cyan}HTTPS (phone):${C.reset} ${snap.tunnelUrl || 'starting Cloudflare tunnel (few sec)...'}`);
+        out.push(`  ${C.dim}Local (LAN):   ${snap.localUrl}${C.reset}`);
+      }
+    }
+
+    if (state.tuneOpen) {
         const kl = key.toLowerCase();
         if (key === '\u001b[A' || kl === 'w') {
           state.tuneIdx = (state.tuneIdx - 1 + TUNE_PARAMS.length) % TUNE_PARAMS.length;
@@ -1331,11 +1433,16 @@ async function main() {
     }
   }
 
+  let phoneBridge = null;
   let shuttingDown = false;
   async function shutdown() {
     if (shuttingDown) return;
     shuttingDown = true;
     process.stdout.write('\x1b[?25h');
+    if (phoneBridge) {
+      phoneBridge.stop();
+      phoneBridge = null;
+    }
     await Promise.all(boards.map(async (b) => {
       try {
         if (!opts.sim) b.client.send('STOP');
@@ -1425,14 +1532,20 @@ async function main() {
       savedCorners.length === motorIdsAll.length &&
       new Set(savedCorners).size === motorIdsAll.length;
 
+    // Start built-in Phone Gyroscope / IMU HTTP + Cloudflare HTTPS tunnel
+    if (!opts.noPhone) {
+      phoneBridge = new PhoneImuBridge();
+      await phoneBridge.start();
+    }
+
     let runWizard = opts.forceMap || (!opts.skipMap && !hasCompleteSavedMap);
     while (true) {
       if (runWizard) {
         const ok = await runPulleyMappingWizard(motors, boardConfig, kinCfg, sync, opts.sim);
         if (!ok) break;
-        sync.resetHome({ pos: kinCfg.homePos, rot: kinCfg.homeRotDeg || [0, 0, 0] });
+        sync.resetHome({ pos: [kinCfg.homePos[0], kinCfg.homePos[1], getTuning(kinCfg).startZMm], rot: kinCfg.homeRotDeg || [0, 0, 0] });
       }
-      const nextAction = await runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, shutdown);
+      const nextAction = await runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, shutdown, phoneBridge);
       if (nextAction === 'remap') {
         runWizard = true;
         continue;
