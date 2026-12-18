@@ -461,7 +461,7 @@
     async function start() {
       if (running) return;
       if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
-        hint.textContent = 'Camera & IMU require HTTPS. Open the Cloudflare HTTPS link or scan the QR code.';
+        hint.textContent = `Origin ${location.origin} isn't trusted yet. In chrome://flags/#unsafely-treat-insecure-origin-as-secure enter EXACTLY ${location.origin} (no trailing /), set Enabled, and tap Relaunch.`;
         return;
       }
       if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
