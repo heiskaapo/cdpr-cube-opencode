@@ -4,10 +4,53 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { spawn } = require('node:child_process');
 
 const PHONE_HTML_PATH = path.join(__dirname, 'spatial_cal', 'public', 'phone.html');
+const QR_JS_PATH = path.join(__dirname, 'spatial_cal', 'public', 'qr.js');
 const DEFAULT_PORT = Number(process.env.CDPR_IMU_PORT || 8789);
+
+let _encodeQrMatrix = null;
+function getQrEncoder() {
+  if (_encodeQrMatrix) return _encodeQrMatrix;
+  const src = fs.readFileSync(QR_JS_PATH, 'utf8').replace(/\bexport\s+function\b/g, 'function');
+  const ctx = { TextEncoder, Uint8Array, Array, Math };
+  vm.createContext(ctx);
+  vm.runInContext(src + '\nthis.__encodeQrMatrix = encodeQrMatrix;', ctx);
+  _encodeQrMatrix = ctx.__encodeQrMatrix;
+  return _encodeQrMatrix;
+}
+
+// Renders a scannable QR code in the terminal using compact Unicode half-blocks
+function renderQrTerminal(text) {
+  const encode = getQrEncoder();
+  const mat = encode(text);
+  const n = mat.length;
+  const q = 2; // quiet zone
+  const size = n + q * 2;
+  const get = (r, c) => {
+    const mr = r - q;
+    const mc = c - q;
+    if (mr < 0 || mc < 0 || mr >= n || mc >= n) return false;
+    return Boolean(mat[mr][mc]);
+  };
+  const lines = [];
+  for (let r = 0; r < size; r += 2) {
+    let line = '  ';
+    for (let c = 0; c < size; c++) {
+      const top = get(r, c);
+      const bot = r + 1 < size ? get(r + 1, c) : false;
+      // Dark terminal friendly: bright white background = quiet/light module, dark = black module
+      if (top && bot) line += ' ';
+      else if (top && !bot) line += '▄';
+      else if (!top && bot) line += '▀';
+      else line += '█';
+    }
+    lines.push(line);
+  }
+  return lines;
+}
 
 function getLanIp() {
   const nets = os.networkInterfaces();
@@ -202,4 +245,4 @@ class PhoneImuBridge {
   }
 }
 
-module.exports = { PhoneImuBridge };
+module.exports = { PhoneImuBridge, renderQrTerminal };

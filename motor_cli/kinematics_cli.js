@@ -16,7 +16,7 @@ const {
   computeTensionCorrectionMm,
   StepSynchronizer,
 } = require('./cdpr_kinematics');
-const { PhoneImuBridge } = require('./phone_imu_bridge');
+const { PhoneImuBridge, renderQrTerminal } = require('./phone_imu_bridge');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -667,8 +667,12 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         out.push(`${C.bold}Phone Gyro:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}${urlShow} · ${C.cyan}P${C.dim}=links${C.reset}`);
       }
       if (state.showPhoneUrl) {
+        const qrTarget = snap.tunnelUrl || snap.localUrl;
         out.push(`  ${C.cyan}HTTPS (phone):${C.reset} ${snap.tunnelUrl || 'starting Cloudflare tunnel (few sec)...'}`);
         out.push(`  ${C.dim}Local (LAN):   ${snap.localUrl}${C.reset}`);
+        try {
+          for (const ql of renderQrTerminal(qrTarget)) out.push(ql);
+        } catch {}
       }
     }
 
