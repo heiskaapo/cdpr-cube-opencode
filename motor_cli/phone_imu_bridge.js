@@ -9,6 +9,8 @@ const { spawn } = require('node:child_process');
 
 const CAM_PHONE_HTML_PATH = path.join(__dirname, 'cdpr_game', 'public', 'phone.html');
 const PHONE_HTML_PATH = path.join(__dirname, 'spatial_cal', 'public', 'phone.html');
+const VIEWER_HTML_PATH = path.join(__dirname, 'spatial_viewer', 'index.html');
+const VENDOR_DIR = path.resolve(__dirname, '..', 'cdpr_sim', 'vendor');
 const QR_JS_PATH = path.join(__dirname, 'spatial_cal', 'public', 'qr.js');
 const DEFAULT_PORT = Number(process.env.CDPR_IMU_PORT || 8789);
 
@@ -204,6 +206,11 @@ class PhoneImuBridge {
     this.camFps = 0;
     this.camWinStart = Date.now();
     this.camWinCount = 0;
+    this.robotState = null;
+  }
+
+  setRobotState(state) {
+    this.robotState = state;
   }
 
   getSnapshot() {
@@ -220,6 +227,7 @@ class PhoneImuBridge {
       localUrl: this.localUrl,
       camViewerUrl: `http://127.0.0.1:${this.port}/cam`,
       latest: this.latest,
+      robot: this.robotState,
     };
   }
 
@@ -252,7 +260,7 @@ class PhoneImuBridge {
     const bin = candidates.find((p) => fs.existsSync(p));
     try {
       if (bin) {
-        const child = spawn(bin, [`--app=${url}`, '--window-size=640,420'], {
+        const child = spawn(bin, [`--app=${url}`, '--window-size=1100,680'], {
           detached: true,
           stdio: 'ignore',
           windowsHide: false,
@@ -291,9 +299,29 @@ class PhoneImuBridge {
           return;
         }
 
-        if (p === '/cam' && req.method === 'GET') {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-          res.end(buildCamViewerHtml());
+        if ((p === '/cam' || p === '/view') && req.method === 'GET') {
+          try {
+            const html = fs.existsSync(VIEWER_HTML_PATH)
+              ? fs.readFileSync(VIEWER_HTML_PATH, 'utf8')
+              : buildCamViewerHtml();
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+            res.end(html);
+          } catch {
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+            res.end(buildCamViewerHtml());
+          }
+          return;
+        }
+
+        if (p.startsWith('/vendor/') && req.method === 'GET') {
+          const file = path.join(VENDOR_DIR, path.basename(p));
+          if (fs.existsSync(file)) {
+            res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'max-age=86400' });
+            fs.createReadStream(file).pipe(res);
+          } else {
+            res.writeHead(404);
+            res.end('Not found');
+          }
           return;
         }
 

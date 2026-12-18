@@ -570,7 +570,24 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
   let lastTickNs = process.hrtime.bigint();
   let renderCounter = 0;
 
+  function pushRobotState() {
+    if (!phoneBridge) return;
+    phoneBridge.setRobotState({
+      pos: state.pos.slice(),
+      bounds: kinCfg.bounds,
+      pulleys: kinCfg.pulleys,
+      trimMotorId: state.trimMotorId,
+      motors: motorIds.map((id) => ({
+        id,
+        pulley: motors[id].pulley,
+        hz: motors[id].lastHz || 0,
+        held: motors[id].held,
+      })),
+    });
+  }
+
   function renderHud() {
+    pushRobotState();
     const ik = inverseKinematics({ pos: state.pos, rot: state.rot }, kinCfg);
     const wrench = state.lastWrench;
     const stepMm = STEP_SIZES_MM[state.stepIdx];
@@ -1496,9 +1513,21 @@ async function main() {
       savedCorners.length === motorIdsAll.length &&
       new Set(savedCorners).size === motorIdsAll.length;
 
-    // Start built-in Phone Gyroscope + Camera HTTP + Cloudflare HTTPS tunnel
+    // Start built-in Phone Gyroscope + Camera + 3D Spatial Viewer HTTP + Cloudflare HTTPS tunnel
     if (!opts.noPhone) {
       phoneBridge = new PhoneImuBridge();
+      phoneBridge.setRobotState({
+        pos: [kinCfg.homePos[0], kinCfg.homePos[1], getTuning(kinCfg).startZMm],
+        bounds: kinCfg.bounds,
+        pulleys: kinCfg.pulleys,
+        trimMotorId: null,
+        motors: Object.keys(motors).map(Number).sort((a, b) => a - b).map((id) => ({
+          id,
+          pulley: motors[id].pulley,
+          hz: 0,
+          held: motors[id].held,
+        })),
+      });
       await phoneBridge.start();
       if (!opts.noCam) {
         phoneBridge.openCameraWindow();

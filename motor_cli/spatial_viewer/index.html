@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CDPR 3D Spatial View</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three.module.min.js"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #070b12; color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #scene { width: 100%; height: 100%; display: block; }
+    .pill {
+      position: fixed; top: 14px; left: 14px;
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 7px 14px; border-radius: 999px;
+      background: rgba(7, 11, 18, 0.72);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      font-size: 12px; font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; }
+    .dot.live { background: #34d399; box-shadow: 0 0 8px #34d399; }
+    .sep { color: rgba(255, 255, 255, 0.2); }
+    .dim { color: #94a3b8; }
+    .val { color: #e2e8f0; font-weight: 600; }
+
+    #camWrap {
+      position: fixed; right: 16px; bottom: 16px;
+      width: 300px; aspect-ratio: 16 / 9;
+      background: rgba(7, 11, 18, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      overflow: hidden;
+      cursor: pointer;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      transition: width 0.2s ease;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #camWrap.expanded { width: min(58vw, 680px); }
+    #stream {
+      width: 100%; height: 100%;
+      object-fit: cover; display: block;
+      opacity: 0; transition: opacity 0.2s ease;
+    }
+    #stream.live { opacity: 1; }
+    #camWait {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 6px; padding: 12px; text-align: center;
+      color: #94a3b8; font-size: 11px;
+    }
+    #camWait.hidden { display: none; }
+    #camUrl {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      color: #38bdf8; font-size: 10px;
+      word-break: break-all; max-width: 92%;
+    }
+    #camBadge {
+      position: absolute; top: 8px; left: 8px;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 8px; border-radius: 999px;
+      background: rgba(7, 11, 18, 0.65);
+      backdrop-filter: blur(6px);
+      font-size: 11px; font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+    .hint {
+      position: fixed; left: 16px; bottom: 16px;
+      font-size: 11px; color: rgba(148, 163, 184, 0.7);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <div class="pill">
+    <span id="dot" class="dot"></span>
+    <span>X <span id="px" class="val">0.0</span></span>
+    <span>Y <span id="py" class="val">0.0</span></span>
+    <span>Z <span id="pz" class="val">169.5</span> <span class="dim">mm</span></span>
+    <span class="sep">│</span>
+    <span id="tilt" class="dim">R 0.0° · P 0.0°</span>
+  </div>
+
+  <div id="camWrap" title="Click to resize camera feed">
+    <img id="stream" alt="Phone Camera" src="/api/cam.mjpg" />
+    <div id="camWait">
+      <div>Phone camera waiting…</div>
+      <div id="camUrl">—</div>
+    </div>
+    <div id="camBadge">
+      <span id="camDot" class="dot"></span>
+      <span id="camFps">Waiting</span>
+    </div>
+  </div>
+
+  <div class="hint">Drag to orbit · Scroll to zoom · Click camera to resize</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from '/vendor/OrbitControls.js';
+
+    const MM = 0.001;
+    let centerZ = 169.5;
+    const cadToThree = (p) => new THREE.Vector3(p[0] * MM, (p[2] - centerZ) * MM, -p[1] * MM);
+
+    const wrap = document.getElementById('scene');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070b12);
+    scene.fog = new THREE.FogExp2(0x070b12, 0.35);
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.01, 20);
+    camera.position.set(0.68, 0.32, 0.62);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    wrap.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0, 0);
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.85));
+    const key = new THREE.DirectionalLight(0xffffff, 1.25);
+    key.position.set(0.9, 1.6, 1.0);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x38bdf8, 0.55);
+    rim.position.set(-1.0, 0.3, -1.0);
+    scene.add(rim);
+
+    const grid = new THREE.GridHelper(1.2, 12, 0x1e293b, 0x0f172a);
+    grid.position.y = -centerZ * MM;
+    scene.add(grid);
+
+    const frameGroup = new THREE.Group();
+    const pulleyGroup = new THREE.Group();
+    const cableGroup = new THREE.Group();
+    scene.add(frameGroup, pulleyGroup, cableGroup);
+
+    // End-effector cradle + phone (matches real 92x190 mm cradle orientation)
+    const cradle = new THREE.Group();
+    const cradleMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.42, metalness: 0.1 });
+    const sL = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.190), cradleMat); sL.position.x = -0.040;
+    const sR = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.190), cradleMat); sR.position.x = 0.040;
+    const bF = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.014), cradleMat); bF.position.z = 0.088;
+    const bB = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.014), cradleMat); bB.position.z = -0.088;
+    const phone = new THREE.Mesh(
+      new THREE.BoxGeometry(0.072, 0.008, 0.158),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0284c7, emissiveIntensity: 0.45, roughness: 0.15 })
+    );
+    phone.position.y = 0.005;
+    const fwdDot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0045, 10, 10),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    fwdDot.position.set(0, 0.011, -0.070);
+    cradle.add(sL, sR, bF, bB, phone, fwdDot);
+    scene.add(cradle);
+
+    // Floor shadow reticle + vertical drop line
+    const floorRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.022, 0.036, 28),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })
+    );
+    floorRing.rotation.x = -Math.PI / 2;
+    floorRing.position.y = -centerZ * MM + 0.002;
+    scene.add(floorRing);
+
+    const dropGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    const dropLine = new THREE.Line(dropGeo, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.25 }));
+    scene.add(dropLine);
+
+    // Flight trail
+    const TRAIL_MAX = 80;
+    const trailPts = [];
+    const trailGeo = new THREE.BufferGeometry();
+    const trailPos = new Float32Array(TRAIL_MAX * 3);
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+    scene.add(new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })));
+
+    let sceneKey = '';
+    const cableMeshes = {};
+    const pulleySpecs = {};
+
+    function rebuildFrame(robot) {
+      const pList = robot.pulleys || {};
+      const ids = Object.keys(pList);
+      if (ids.length === 0) return;
+
+      const xs = ids.map((k) => Math.abs(pList[k].anchor[0]));
+      const ys = ids.map((k) => Math.abs(pList[k].anchor[1]));
+      const zs = ids.map((k) => pList[k].anchor[2]);
+      const maxX = Math.max(...xs), maxY = Math.max(...ys);
+      const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+      centerZ = (minZ + maxZ) / 2;
+      grid.position.y = -centerZ * MM;
+      floorRing.position.y = -centerZ * MM + 0.002;
+
+      frameGroup.clear();
+      pulleyGroup.clear();
+      cableGroup.clear();
+
+      const alu = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.65, roughness: 0.35 });
+      const postH = (maxZ - minZ + 30) * MM;
+      const barW = (maxX * 2 + 20) * MM;
+      const barD = (maxY * 2 + 20) * MM;
+      const r = 0.016;
+
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(r, postH, r), alu);
+          post.position.set(sx * maxX * MM, 0, -sy * maxY * MM);
+          frameGroup.add(post);
+        }
+      }
+      for (const zVal of [minZ, maxZ]) {
+        const y = (zVal - centerZ) * MM;
+        for (const sy of [-1, 1]) {
+          const bx = new THREE.Mesh(new THREE.BoxGeometry(barW, r, r), alu);
+          bx.position.set(0, y, -sy * maxY * MM);
+          frameGroup.add(bx);
+        }
+        for (const sx of [-1, 1]) {
+          const bz = new THREE.Mesh(new THREE.BoxGeometry(r, r, barD), alu);
+          bz.position.set(sx * maxX * MM, y, 0);
+          frameGroup.add(bz);
+        }
+      }
+
+      if (robot.bounds) {
+        const b = robot.bounds;
+        const box = new THREE.EdgesGeometry(new THREE.BoxGeometry(
+          (b.xMax - b.xMin) * MM,
+          (b.zMax - b.zMin) * MM,
+          (b.yMax - b.yMin) * MM
+        ));
+        const wire = new THREE.LineSegments(box, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.16 }));
+        wire.position.copy(cadToThree([(b.xMin + b.xMax) / 2, (b.yMin + b.yMax) / 2, (b.zMin + b.zMax) / 2]));
+        frameGroup.add(wire);
+      }
+
+      const hookMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x14532d, roughness: 0.35 });
+      const hookGeo = new THREE.SphereGeometry(0.0065, 12, 12);
+
+      for (const id of ids) {
+        const spec = pList[id];
+        pulleySpecs[id] = spec;
+        const hook = new THREE.Mesh(hookGeo, hookMat);
+        hook.position.copy(cadToThree(spec.anchor));
+        pulleyGroup.add(hook);
+
+        const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+        const mat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 });
+        const line = new THREE.Line(geo, mat);
+        cableGroup.add(line);
+        cableMeshes[id] = { line, mat, spec };
+      }
+    }
+
+    function updateScene(s) {
+      const robot = s.robot || {};
+      const pList = robot.pulleys || {};
+      const nextKey = JSON.stringify(pList);
+      if (nextKey !== '{}' && nextKey !== sceneKey) {
+        sceneKey = nextKey;
+        rebuildFrame(robot);
+      }
+
+      const pos = Array.isArray(robot.pos) ? robot.pos : [0, 0, centerZ];
+      const liveTilt = s.online && s.latest;
+      const rollDeg = liveTilt ? s.latest.roll : 0;
+      const pitchDeg = liveTilt ? s.latest.pitch : 0;
+
+      const eePos = cadToThree(pos);
+      cradle.position.copy(eePos);
+      // Map CAD roll (about Y) & pitch (about X) into Three.js Y-up
+      cradle.rotation.set(
+        (pitchDeg * Math.PI) / 180,
+        0,
+        (-rollDeg * Math.PI) / 180
+      );
+
+      floorRing.position.x = eePos.x;
+      floorRing.position.z = eePos.z;
+      const dp = dropGeo.attributes.position.array;
+      dp[0] = eePos.x; dp[1] = eePos.y; dp[2] = eePos.z;
+      dp[3] = eePos.x; dp[4] = -centerZ * MM; dp[5] = eePos.z;
+      dropGeo.attributes.position.needsUpdate = true;
+
+      if (trailPts.length === 0 || trailPts[trailPts.length - 1].distanceTo(eePos) > 0.002) {
+        trailPts.push(eePos.clone());
+        if (trailPts.length > TRAIL_MAX) trailPts.shift();
+        for (let i = 0; i < TRAIL_MAX; i++) {
+          const v = trailPts[Math.min(i, trailPts.length - 1)];
+          trailPos[i * 3] = v.x;
+          trailPos[i * 3 + 1] = v.y;
+          trailPos[i * 3 + 2] = v.z;
+        }
+        trailGeo.attributes.position.needsUpdate = true;
+      }
+
+      const motorByPulley = {};
+      for (const m of robot.motors || []) motorByPulley[m.pulley] = m;
+
+      for (const [id, entry] of Object.entries(cableMeshes)) {
+        const a = cadToThree(entry.spec.anchor);
+        const localLug = new THREE.Vector3(
+          entry.spec.lug[0] * MM,
+          entry.spec.lug[2] * MM,
+          -entry.spec.lug[1] * MM
+        ).applyQuaternion(cradle.quaternion).add(eePos);
+        const arr = entry.line.geometry.attributes.position.array;
+        arr[0] = a.x; arr[1] = a.y; arr[2] = a.z;
+        arr[3] = localLug.x; arr[4] = localLug.y; arr[5] = localLug.z;
+        entry.line.geometry.attributes.position.needsUpdate = true;
+
+        const m = motorByPulley[id];
+        if (m && robot.trimMotorId === m.id) entry.mat.color.setHex(0xfacc15);
+        else if (m && Math.abs(m.hz || 0) > 0) entry.mat.color.setHex(0x38bdf8);
+        else entry.mat.color.setHex(0x34d399);
+      }
+
+      document.getElementById('px').textContent = pos[0].toFixed(1);
+      document.getElementById('py').textContent = pos[1].toFixed(1);
+      document.getElementById('pz').textContent = pos[2].toFixed(1);
+      const dot = document.getElementById('dot');
+      const tilt = document.getElementById('tilt');
+      if (liveTilt) {
+        dot.classList.add('live');
+        tilt.textContent = `R ${rollDeg.toFixed(1)}° · P ${pitchDeg.toFixed(1)}°`;
+      } else {
+        dot.classList.remove('live');
+        tilt.textContent = 'No phone tilt';
+      }
+
+      const camDot = document.getElementById('camDot');
+      const camFps = document.getElementById('camFps');
+      const camWait = document.getElementById('camWait');
+      const camUrl = document.getElementById('camUrl');
+      const stream = document.getElementById('stream');
+      camUrl.textContent = s.tunnelUrl || s.localUrl || '—';
+      if (s.camOnline) {
+        camDot.classList.add('live');
+        camFps.textContent = `${s.camFps} FPS`;
+        camWait.classList.add('hidden');
+        stream.classList.add('live');
+      } else {
+        camDot.classList.remove('live');
+        camFps.textContent = 'Waiting';
+      }
+    }
+
+    document.getElementById('camWrap').addEventListener('click', () => {
+      document.getElementById('camWrap').classList.toggle('expanded');
+    });
+    document.getElementById('stream').addEventListener('load', () => {
+      document.getElementById('stream').classList.add('live');
+      document.getElementById('camWait').classList.add('hidden');
+    });
+
+    async function poll() {
+      try {
+        const res = await fetch('/api/status', { cache: 'no-store' });
+        if (res.ok) updateScene(await res.json());
+      } catch {}
+      setTimeout(poll, 80);
+    }
+    poll();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
