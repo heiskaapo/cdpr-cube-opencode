@@ -32,6 +32,8 @@ const BOUNDS = {
   xMin: -120, xMax: 120,
   yMin: -115, yMax: 115,
   zMin: 110,  zMax: 370,
+  rollMin: -25, rollMax: 25,
+  pitchMin: -25, pitchMax: 25,
   yawMin: -30, yawMax: 30,
 };
 
@@ -314,11 +316,11 @@ const pilot = {
   pos: [...CUBE_CENTER],      // mm [x, y, z]
   rot: [0, 0, 0],             // deg [roll, pitch, yaw]
   vel: [0, 0, 0],             // mm/s
-  vyaw: 0,                    // deg/s
-  input: [0, 0, 0, 0],        // [vx, vy, vz, vyaw] in -1..1
+  rotVel: [0, 0, 0],          // deg/s [vroll, vpitch, vyaw]
+  input: [0, 0, 0, 0, 0, 0],  // [vx, vy, vz, vroll, vpitch, vyaw] in -1..1
   lastInputMs: 0,
   speedMmS: 40,
-  yawDegS: 18,
+  rotDegS: 18,
   motorsMoving: false,
   homeAlphaDeg: null,         // optional compass reference saved by Set Home
   status: 'Ready — 8 exact green hooks loaded. Connect motors & phone to tension, home & fly.',
@@ -533,8 +535,8 @@ function sendBoardSpeeds(hzByMotor) {
 
 function stopMotionPreserveHold() {
   pilot.vel = [0, 0, 0];
-  pilot.vyaw = 0;
-  pilot.input = [0, 0, 0, 0];
+  pilot.rotVel = [0, 0, 0];
+  pilot.input = [0, 0, 0, 0, 0, 0];
   if (pilot.motorsMoving) {
     pilot.motorsMoving = false;
     sendBoardSpeeds({});
@@ -591,22 +593,24 @@ async function movePoseSmooth(targetPos, targetRot, durationMs = 700, checkAbort
   broadcast('pose', { pos: pilot.pos, rot: pilot.rot, hz: {} });
 }
 
-// 25 Hz interactive keyboard flight loop
+// 25 Hz interactive 6-DOF keyboard flight loop (X, Y, Z, Roll, Pitch, Yaw)
 setInterval(() => {
   if (tension.running || homing.running) return;
 
   const now = Date.now();
   let targetVel = [0, 0, 0];
-  let targetVyaw = 0;
+  let targetRotVel = [0, 0, 0];
 
   if (now - pilot.lastInputMs < 450) {
-    const [ix, iy, iz, iyaw] = pilot.input;
+    const [ix, iy, iz, iroll, ipitch, iyaw] = pilot.input;
     const mag = Math.hypot(ix, iy, iz);
     if (mag > 0.01) {
       const s = mag > 1 ? 1 / mag : 1;
       targetVel = [ix * s * pilot.speedMmS, iy * s * pilot.speedMmS, iz * s * pilot.speedMmS];
     }
-    if (Math.abs(iyaw) > 0.01) targetVyaw = iyaw * pilot.yawDegS;
+    if (Math.abs(iroll) > 0.01) targetRotVel[0] = iroll * pilot.rotDegS;
+    if (Math.abs(ipitch) > 0.01) targetRotVel[1] = ipitch * pilot.rotDegS;
+    if (Math.abs(iyaw) > 0.01) targetRotVel[2] = iyaw * pilot.rotDegS;
   }
 
   const maxDelta = 220 * DT;
@@ -615,16 +619,19 @@ setInterval(() => {
     if (Math.abs(diff) <= maxDelta) pilot.vel[a] = targetVel[a];
     else pilot.vel[a] += Math.sign(diff) * maxDelta;
   }
-  const yawDiff = targetVyaw - pilot.vyaw;
-  const maxYawDelta = 120 * DT;
-  if (Math.abs(yawDiff) <= maxYawDelta) pilot.vyaw = targetVyaw;
-  else pilot.vyaw += Math.sign(yawDiff) * maxYawDelta;
+  const maxRotDelta = 120 * DT;
+  for (let a = 0; a < 3; a++) {
+    const diff = targetRotVel[a] - pilot.rotVel[a];
+    if (Math.abs(diff) <= maxRotDelta) pilot.rotVel[a] = targetRotVel[a];
+    else pilot.rotVel[a] += Math.sign(diff) * maxRotDelta;
+  }
 
   const linSpeed = Math.hypot(pilot.vel[0], pilot.vel[1], pilot.vel[2]);
-  if (linSpeed < 0.25 && Math.abs(pilot.vyaw) < 0.15) {
+  const rotSpeed = Math.hypot(pilot.rotVel[0], pilot.rotVel[1], pilot.rotVel[2]);
+  if (linSpeed < 0.25 && rotSpeed < 0.15) {
     if (pilot.motorsMoving) {
       pilot.vel = [0, 0, 0];
-      pilot.vyaw = 0;
+      pilot.rotVel = [0, 0, 0];
       pilot.motorsMoving = false;
       sendBoardSpeeds({});
       broadcast('pose', { pos: pilot.pos, rot: pilot.rot, hz: {} });
@@ -640,15 +647,15 @@ setInterval(() => {
     clamp(prevPos[2] + pilot.vel[2] * DT, BOUNDS.zMin, BOUNDS.zMax),
   ];
   const nextRot = [
-    prevRot[0],
-    prevRot[1],
-    clamp(prevRot[2] + pilot.vyaw * DT, BOUNDS.yawMin, BOUNDS.yawMax),
+    clamp(prevRot[0] + pilot.rotVel[0] * DT, BOUNDS.rollMin, BOUNDS.rollMax),
+    clamp(prevRot[1] + pilot.rotVel[1] * DT, BOUNDS.pitchMin, BOUNDS.pitchMax),
+    clamp(prevRot[2] + pilot.rotVel[2] * DT, BOUNDS.yawMin, BOUNDS.yawMax),
   ];
 
   for (let a = 0; a < 3; a++) {
     if (Math.abs(nextPos[a] - prevPos[a]) < 1e-4) pilot.vel[a] = 0;
+    if (Math.abs(nextRot[a] - prevRot[a]) < 1e-4) pilot.rotVel[a] = 0;
   }
-  if (Math.abs(nextRot[2] - prevRot[2]) < 1e-4) pilot.vyaw = 0;
 
   pilot.pos = nextPos;
   pilot.rot = nextRot;
@@ -1536,6 +1543,8 @@ const server = http.createServer(async (req, res) => {
         clamp(Number(body.vx) || 0, -1, 1),
         clamp(Number(body.vy) || 0, -1, 1),
         clamp(Number(body.vz) || 0, -1, 1),
+        clamp(Number(body.vroll) || 0, -1, 1),
+        clamp(Number(body.vpitch) || 0, -1, 1),
         clamp(Number(body.vyaw) || 0, -1, 1),
       ];
       pilot.lastInputMs = Date.now();

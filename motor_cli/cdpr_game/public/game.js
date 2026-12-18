@@ -713,7 +713,8 @@ function applyState(st) {
 }
 
 // ---------------------------------------------------------------------------
-// Keyboard Controls: WASD (X/Y) + E/Q (Z) + Z/C (Yaw) + H (Home & Level)
+// Keyboard Controls:
+//   WASD (X/Y) + E/Q (Z) | ↑/↓ or I/K (Pitch) + ←/→ or U/O or Z/C (Yaw) + J/L (Roll)
 // ---------------------------------------------------------------------------
 const heldKeys = new Set();
 const keyEls = {
@@ -723,36 +724,59 @@ const keyEls = {
   KeyD: document.getElementById('kD'),
   KeyE: document.getElementById('kE'),
   KeyQ: document.getElementById('kQ'),
+  KeyI: document.getElementById('kI'),
+  KeyK: document.getElementById('kK'),
+  KeyJ: document.getElementById('kJ'),
+  KeyL: document.getElementById('kL'),
+  KeyU: document.getElementById('kU'),
+  KeyO: document.getElementById('kO'),
 };
 
 function currentAxes() {
-  const right = (heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0) -
-                (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? 1 : 0);
-  const fwd = (heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0) -
-              (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0);
+  const right = (heldKeys.has('KeyD') ? 1 : 0) - (heldKeys.has('KeyA') ? 1 : 0);
+  const fwd = (heldKeys.has('KeyW') ? 1 : 0) - (heldKeys.has('KeyS') ? 1 : 0);
   const vz = (heldKeys.has('KeyE') || heldKeys.has('PageUp') ? 1 : 0) -
              (heldKeys.has('KeyQ') || heldKeys.has('PageDown') ? 1 : 0);
-  const vyaw = (heldKeys.has('KeyZ') ? 1 : 0) - (heldKeys.has('KeyC') ? 1 : 0);
 
-  // Rotate horizontal WASD into robot XY according to current viewing side (90° default: W/S=X, A/D=Y)
+  // Camera-relative orientation controls:
+  //   Pitch UP/DOWN: I/K or ArrowUp/ArrowDown
+  //   Yaw LEFT/RIGHT: U/O or Z/C or ArrowLeft/ArrowRight
+  //   Roll LEFT/RIGHT: J/L
+  const camPitch = (heldKeys.has('KeyI') || heldKeys.has('ArrowUp') ? 1 : 0) -
+                   (heldKeys.has('KeyK') || heldKeys.has('ArrowDown') ? 1 : 0);
+  const camRoll = (heldKeys.has('KeyL') ? 1 : 0) - (heldKeys.has('KeyJ') ? 1 : 0);
+  const vyaw = (heldKeys.has('KeyU') || heldKeys.has('KeyZ') || heldKeys.has('ArrowLeft') ? 1 : 0) -
+               (heldKeys.has('KeyO') || heldKeys.has('KeyC') || heldKeys.has('ArrowRight') ? 1 : 0);
+
+  // Rotate horizontal WASD + Pitch/Roll into robot frame according to current viewing side
   const rad = (viewYawDeg * Math.PI) / 180;
   const c = Math.round(Math.cos(rad));
   const s = Math.round(Math.sin(rad));
   const vx = right * c + fwd * s;
   const vy = -right * s + fwd * c;
-  return { vx, vy, vz, vyaw };
+  const vroll = camRoll * c - camPitch * s;
+  const vpitch = camRoll * s + camPitch * c;
+  return { vx, vy, vz, vroll, vpitch, vyaw };
 }
 
 function updateKeyCaps() {
   for (const [code, el] of Object.entries(keyEls)) {
-    if (el) el.classList.toggle('down', heldKeys.has(code));
+    if (!el) continue;
+    let down = heldKeys.has(code);
+    if (code === 'KeyI') down = down || heldKeys.has('ArrowUp');
+    if (code === 'KeyK') down = down || heldKeys.has('ArrowDown');
+    if (code === 'KeyU') down = down || heldKeys.has('ArrowLeft') || heldKeys.has('KeyZ');
+    if (code === 'KeyO') down = down || heldKeys.has('ArrowRight') || heldKeys.has('KeyC');
+    el.classList.toggle('down', down);
   }
 }
 
 let lastSentZero = true;
 function sendDriveNow() {
   const axes = currentAxes();
-  const active = axes.vx !== 0 || axes.vy !== 0 || axes.vz !== 0 || axes.vyaw !== 0;
+  const active =
+    axes.vx !== 0 || axes.vy !== 0 || axes.vz !== 0 ||
+    axes.vroll !== 0 || axes.vpitch !== 0 || axes.vyaw !== 0;
   if (!active && lastSentZero) return;
   lastSentZero = !active;
   post('/api/drive', axes).catch(() => {});
@@ -837,7 +861,12 @@ window.addEventListener('keydown', (e) => {
       return;
     }
   }
-  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyZ', 'KeyC', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.code)) {
+  if ([
+    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ',
+    'KeyI', 'KeyJ', 'KeyK', 'KeyL', 'KeyU', 'KeyO',
+    'KeyZ', 'KeyC',
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown',
+  ].includes(e.code)) {
     e.preventDefault();
     heldKeys.add(e.code);
     updateKeyCaps();
