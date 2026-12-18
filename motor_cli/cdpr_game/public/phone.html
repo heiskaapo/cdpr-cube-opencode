@@ -118,9 +118,17 @@
     let imuQueue = [];
     let orient = { alpha: 0, beta: 0, gamma: 0 };
     let imuInflight = false;
-    let camInflight = false;
+    let camInflight = 0;
+    let camSeq = 0;
     let imuHz = 0, imuWinCount = 0, imuWinStart = performance.now();
     let camFps = 0, camWinCount = 0, camWinStart = performance.now();
+    let rtcPc = null;
+    let rtcSender = null;
+    let rtcOfferId = 0;
+    let rtcLive = false;
+    let rtcPollTimer = null;
+    let lastRtcReq = 0;
+    let rtcStarting = false;
 
     window.addEventListener('deviceorientation', (e) => {
       orient.alpha = Number(e.alpha) || 0;
@@ -151,10 +159,116 @@
       const camName = (activeDeviceIdx >= 0 && videoDevices[activeDeviceIdx])
         ? (videoDevices[activeDeviceIdx].label || `Cam ${activeDeviceIdx + 1}`).replace(/camera2\s*/i, '')
         : (facingMode === 'environment' ? 'Rear' : 'Front');
-      hudTag.textContent = `CAM ${camFps} FPS · IMU ${imuHz} Hz`;
+      const modeTag = rtcLive ? 'RTC' : 'MJPEG';
+      hudTag.textContent = `CAM ${camFps} FPS (${modeTag}) · IMU ${imuHz} Hz`;
       if (camFps > 0 || imuHz > 0) {
         dot.classList.add('live');
         statusEl.textContent = `Live · ${camName}`;
+      }
+    }
+
+    function stopWebRtc() {
+      if (rtcPollTimer) { clearInterval(rtcPollTimer); rtcPollTimer = null; }
+      rtcLive = false;
+      rtcSender = null;
+      if (rtcPc) {
+        try { rtcPc.close(); } catch {}
+        rtcPc = null;
+      }
+    }
+
+    async function startWebRtc() {
+      if (!running || !mediaStream || rtcStarting || typeof RTCPeerConnection === 'undefined') return;
+      const track = mediaStream.getVideoTracks()[0];
+      if (!track) return;
+      rtcStarting = true;
+      stopWebRtc();
+      try {
+        const myOfferId = ++rtcOfferId;
+        const pc = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+        });
+        rtcPc = pc;
+        rtcSender = pc.addTrack(track, mediaStream);
+
+        // Prioritize smooth 30-60 FPS over heavy bitrate/resolution stalls
+        try {
+          const params = rtcSender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+          params.encodings[0].maxBitrate = 1800000;
+          params.encodings[0].maxFramerate = 60;
+          params.degradationPreference = 'maintain-framerate';
+          await rtcSender.setParameters(params);
+        } catch {}
+
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate && pc === rtcPc) {
+            fetch('/api/rtc/ice', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ role: 'phone', offerId: myOfferId, candidate: ev.candidate }),
+            }).catch(() => {});
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (pc !== rtcPc) return;
+          const st = pc.connectionState;
+          if (st === 'connected') {
+            rtcLive = true;
+            if (rtcPollTimer) { clearInterval(rtcPollTimer); rtcPollTimer = null; }
+            const tr = mediaStream?.getVideoTracks()?.[0];
+            const fps = Math.round(tr?.getSettings?.().frameRate || 30);
+            camFps = fps;
+            updateBadge();
+          } else if (st === 'failed' || st === 'disconnected' || st === 'closed') {
+            rtcLive = false;
+            updateBadge();
+          }
+        };
+
+        const offer = await pc.createOffer({ offerToReceiveAudio: false, offerToReceiveVideo: false });
+        await pc.setLocalDescription(offer);
+        await fetch('/api/rtc/offer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ offerId: myOfferId, sdp: pc.localDescription }),
+        });
+
+        let appliedAnswer = false;
+        let candIdx = 0;
+        let polls = 0;
+        rtcPollTimer = setInterval(async () => {
+          if (pc !== rtcPc || !running || ++polls > 75) {
+            clearInterval(rtcPollTimer);
+            rtcPollTimer = null;
+            return;
+          }
+          try {
+            const res = await fetch(`/api/rtc/poll?offerId=${myOfferId}&after=${candIdx}`);
+            if (!res.ok) return;
+            const d = await res.json();
+            if (d.answer && !appliedAnswer && pc.signalingState === 'have-local-offer') {
+              appliedAnswer = true;
+              await pc.setRemoteDescription(new RTCSessionDescription(d.answer));
+            }
+            if (Array.isArray(d.candidates) && d.candidates.length > 0 && appliedAnswer) {
+              candIdx = d.nextIdx;
+              for (const c of d.candidates) {
+                try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+              }
+            }
+          } catch {}
+        }, 200);
+      } catch {} finally {
+        rtcStarting = false;
+      }
+    }
+
+    function maybeHandleRtcReq(reqNonce) {
+      if (reqNonce && reqNonce > lastRtcReq) {
+        lastRtcReq = reqNonce;
+        if (running && mediaStream) startWebRtc();
       }
     }
 
@@ -172,6 +286,10 @@
           signal: ctrl.signal,
         });
         if (res.ok) {
+          try {
+            const data = await res.json();
+            maybeHandleRtcReq(data?.rtcReq);
+          } catch {}
           imuWinCount += batch.length;
           const now = performance.now();
           if (now - imuWinStart >= 1000) {
@@ -187,30 +305,36 @@
       }
     }
 
+    // High-speed pipelined MJPEG fallback (runs whenever WebRTC is connecting/unavailable, ~25-30 FPS)
     async function captureFrame() {
-      if (!running || camInflight || !mediaStream || vid.readyState < 2) return;
-      camInflight = true;
+      if (!running || rtcLive || camInflight >= 4 || !mediaStream || vid.readyState < 2) return;
+      camInflight++;
+      const seq = ++camSeq;
       const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 2500);
+      const t = setTimeout(() => ctrl.abort(), 1800);
       try {
-        const vw = vid.videoWidth || 480;
-        const vh = vid.videoHeight || 270;
-        const targetW = 480;
-        const targetH = Math.max(180, Math.round((vh / vw) * targetW));
+        const vw = vid.videoWidth || 640;
+        const vh = vid.videoHeight || 360;
+        const targetW = 384;
+        const targetH = Math.max(160, Math.round((vh / vw) * targetW));
         if (cap.width !== targetW || cap.height !== targetH) {
           cap.width = targetW;
           cap.height = targetH;
         }
         ctx.drawImage(vid, 0, 0, cap.width, cap.height);
-        const blob = await new Promise((r) => cap.toBlob(r, 'image/jpeg', 0.62));
-        if (blob) {
+        const blob = await new Promise((r) => cap.toBlob(r, 'image/jpeg', 0.55));
+        if (blob && !rtcLive) {
           const res = await fetch('/api/cam', {
             method: 'POST',
-            headers: { 'Content-Type': 'image/jpeg' },
+            headers: { 'Content-Type': 'image/jpeg', 'X-Seq': String(seq) },
             body: blob,
             signal: ctrl.signal,
           });
           if (res.ok) {
+            try {
+              const data = await res.json();
+              maybeHandleRtcReq(data?.rtcReq);
+            } catch {}
             camWinCount++;
             const now = performance.now();
             if (now - camWinStart >= 1000) {
@@ -223,7 +347,7 @@
         }
       } catch {} finally {
         clearTimeout(t);
-        camInflight = false;
+        camInflight = Math.max(0, camInflight - 1);
       }
     }
 
@@ -277,11 +401,15 @@
 
     async function openCamera(deviceId = null) {
       await stopCamera();
+      const fpsPref = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30, min: 25, max: 60 } };
       const attempts = [];
       if (deviceId) {
+        attempts.push({ deviceId: { exact: deviceId }, ...fpsPref });
         attempts.push({ deviceId: { exact: deviceId } });
       } else {
+        attempts.push({ facingMode: { exact: facingMode }, ...fpsPref });
         attempts.push({ facingMode: { exact: facingMode } });
+        attempts.push({ facingMode: { ideal: facingMode }, ...fpsPref });
         attempts.push({ facingMode: { ideal: facingMode } });
         attempts.push(true);
       }
@@ -309,8 +437,14 @@
             }
           }
           const activeLabel = (activeDeviceIdx >= 0 && videoDevices[activeDeviceIdx]?.label) || facingMode;
-          hint.textContent = `Active: ${activeLabel} (${videoDevices.length} cam${videoDevices.length === 1 ? '' : 's'} — tap Flip Cam to cycle).`;
+          const actualFps = Math.round(settings.frameRate || 30);
+          hint.textContent = `Active: ${activeLabel} @ ${actualFps}Hz (${videoDevices.length} cam${videoDevices.length === 1 ? '' : 's'} — tap Flip Cam).`;
           btnFlip.textContent = videoDevices.length > 1 ? `Cam ${(activeDeviceIdx >= 0 ? activeDeviceIdx : 0) + 1}/${videoDevices.length}` : 'Flip Cam';
+          if (rtcSender && track) {
+            rtcSender.replaceTrack(track).catch(() => startWebRtc());
+          } else if (running) {
+            startWebRtc();
+          }
           return;
         } catch (err) {
           lastErr = err;
@@ -339,8 +473,9 @@
       await openCamera();
       running = true;
       window.addEventListener('devicemotion', onMotion, true);
-      setInterval(flushImu, 55);
-      setInterval(captureFrame, 85); // ~11-12 FPS smooth low-latency MJPEG
+      setInterval(flushImu, 50);
+      setInterval(captureFrame, 33); // 30 Hz pipelined fallback while WebRTC connects
+      startWebRtc(); // Direct 30-60 FPS WebRTC hardware video stream
       btnStart.textContent = 'Streaming Cockpit';
       btnStart.classList.add('active');
     }

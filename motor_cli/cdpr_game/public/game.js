@@ -294,6 +294,7 @@ const qrBox = document.getElementById('qrBox');
 const qrUrl = document.getElementById('qrUrl');
 const camPip = document.getElementById('camPip');
 const camView = document.getElementById('camView');
+const camVid = document.getElementById('camVid');
 const camImg = document.getElementById('camImg');
 const camPlaceholder = document.getElementById('camPlaceholder');
 const camTag = document.getElementById('camTag');
@@ -318,6 +319,13 @@ let swapSource = null;
 let lastQrText = '';
 let autoCollapsedQr = false;
 let camStreamAttached = false;
+let rtcPc = null;
+let rtcOfferId = 0;
+let rtcLive = false;
+let rtcFps = 0;
+let rtcFrameCount = 0;
+let rtcFpsWinStart = performance.now();
+let rtcRequestedOnce = false;
 let phoneImuActive = false;
 let activeKeyMotor = null; // { id, dir } when holding Digit1..Digit8 (+ optional Shift)
 let reelChain = Promise.resolve();
@@ -655,19 +663,35 @@ function applyState(st) {
     qrUrl.textContent = phoneUrl;
   }
   if (st.phone?.connected) {
-    btnToggleQr.textContent = st.phone.camOnline ? `Cam ${st.phone.camFps}fps` : `IMU ${st.phone.sampleRateHz}Hz`;
+    const shownFps = rtcLive ? (rtcFps || 30) : (st.phone.camFps || 0);
+    btnToggleQr.textContent = (rtcLive || st.phone.camOnline) ? `Cam ${shownFps}fps` : `IMU ${st.phone.sampleRateHz}Hz`;
     if (!autoCollapsedQr) {
       autoCollapsedQr = true;
       qrCard.classList.add('hidden');
     }
+    if (!rtcLive && !rtcRequestedOnce) {
+      rtcRequestedOnce = true;
+      post('/api/rtc/request').catch(() => {});
+    }
   } else {
     btnToggleQr.textContent = 'Phone Cam';
     phoneImuActive = false;
+    rtcRequestedOnce = false;
     imuReadout.textContent = 'IMU · waiting';
   }
-  if (st.phone?.camOnline) {
-    camTag.textContent = `LIVE · ${st.phone.camFps || 12} FPS`;
+  if (rtcLive) {
+    camTag.textContent = `LIVE · ${rtcFps || 30} FPS (RTC)`;
     camPlaceholder.style.display = 'none';
+    camImg.style.display = 'none';
+    camVid.style.display = 'block';
+    if (camStreamAttached) {
+      camStreamAttached = false;
+      camImg.removeAttribute('src');
+    }
+  } else if (st.phone?.camOnline) {
+    camTag.textContent = `LIVE · ${st.phone.camFps || 25} FPS`;
+    camPlaceholder.style.display = 'none';
+    camVid.style.display = 'none';
     camImg.style.display = 'block';
     if (!camStreamAttached) {
       camStreamAttached = true;
@@ -676,6 +700,7 @@ function applyState(st) {
   } else {
     camTag.textContent = 'CAM OFF';
     camPlaceholder.style.display = 'flex';
+    camVid.style.display = 'none';
     camImg.style.display = 'none';
     if (camStreamAttached) {
       camStreamAttached = false;
@@ -854,9 +879,106 @@ setInterval(() => {
   if (heldKeys.size > 0) sendDriveNow();
 }, 90);
 
+// ---------------------------------------------------------------------------
+// Direct 30-60 FPS WebRTC Receiver (auto-falls back to pipelined MJPEG if blocked)
+// ---------------------------------------------------------------------------
+function startRtcFpsCounter() {
+  if (!camVid || typeof camVid.requestVideoFrameCallback !== 'function') return;
+  const onFrame = () => {
+    if (!rtcLive) return;
+    rtcFrameCount++;
+    const now = performance.now();
+    if (now - rtcFpsWinStart >= 1000) {
+      rtcFps = Math.round((rtcFrameCount * 1000) / (now - rtcFpsWinStart));
+      rtcFrameCount = 0;
+      rtcFpsWinStart = now;
+      camTag.textContent = `LIVE · ${rtcFps} FPS (RTC)`;
+      btnToggleQr.textContent = `Cam ${rtcFps}fps`;
+      post('/api/rtc/stats', { connected: true, fps: rtcFps }).catch(() => {});
+    }
+    camVid.requestVideoFrameCallback(onFrame);
+  };
+  camVid.requestVideoFrameCallback(onFrame);
+}
+
+function closeDesktopRtc() {
+  rtcLive = false;
+  rtcFps = 0;
+  if (rtcPc) {
+    try { rtcPc.close(); } catch {}
+    rtcPc = null;
+  }
+  if (camVid) camVid.srcObject = null;
+  post('/api/rtc/stats', { connected: false, fps: 0 }).catch(() => {});
+}
+
+async function handleRtcOffer(offerId, sdp) {
+  if (!sdp || typeof RTCPeerConnection === 'undefined') return;
+  closeDesktopRtc();
+  rtcOfferId = offerId;
+  const pc = new RTCPeerConnection({
+    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  });
+  rtcPc = pc;
+
+  pc.onicecandidate = (ev) => {
+    if (ev.candidate && pc === rtcPc) {
+      post('/api/rtc/ice', { role: 'pc', offerId, candidate: ev.candidate }).catch(() => {});
+    }
+  };
+
+  pc.ontrack = (ev) => {
+    if (pc !== rtcPc) return;
+    const stream = ev.streams && ev.streams[0] ? ev.streams[0] : new MediaStream([ev.track]);
+    camVid.srcObject = stream;
+    camVid.muted = true;
+    camVid.play().catch(() => {});
+    rtcLive = true;
+    rtcFrameCount = 0;
+    rtcFpsWinStart = performance.now();
+    camPlaceholder.style.display = 'none';
+    camImg.style.display = 'none';
+    camVid.style.display = 'block';
+    if (camStreamAttached) {
+      camStreamAttached = false;
+      camImg.removeAttribute('src');
+    }
+    camTag.textContent = 'LIVE · 30 FPS (RTC)';
+    post('/api/rtc/stats', { connected: true, fps: 30 }).catch(() => {});
+    startRtcFpsCounter();
+  };
+
+  pc.onconnectionstatechange = () => {
+    if (pc !== rtcPc) return;
+    if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
+      closeDesktopRtc();
+      if (appState) applyState(appState);
+    }
+  };
+
+  try {
+    await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await post('/api/rtc/answer', { offerId, sdp: pc.localDescription });
+  } catch {
+    closeDesktopRtc();
+  }
+}
+
 // SSE events
 const es = new EventSource('/api/events');
 es.addEventListener('state', (e) => applyState(JSON.parse(e.data)));
+es.addEventListener('rtc_offer', (e) => {
+  const d = JSON.parse(e.data);
+  handleRtcOffer(d.offerId, d.sdp);
+});
+es.addEventListener('rtc_ice', (e) => {
+  const d = JSON.parse(e.data);
+  if (rtcPc && d.offerId === rtcOfferId && d.candidate) {
+    rtcPc.addIceCandidate(new RTCIceCandidate(d.candidate)).catch(() => {});
+  }
+});
 es.addEventListener('pose', (e) => {
   const d = JSON.parse(e.data);
   if (Array.isArray(d.pos)) livePosMm = d.pos;

@@ -285,6 +285,18 @@ const phone = {
   camWinStart: Date.now(),
   camWinCount: 0,
   latestJpeg: null,
+  lastCamSeq: 0,
+  rtcFps: 0,
+  rtcConnected: false,
+};
+
+const rtc = {
+  offerId: 0,
+  offer: null,
+  answer: null,
+  phoneCandidates: [],
+  pcCandidates: [],
+  requestNonce: 0,
 };
 
 const rig = {
@@ -415,7 +427,7 @@ function getMotorListForUi() {
 function publicState() {
   const now = Date.now();
   const imuOnline = phone.lastSeenMs > 0 && (now - phone.lastSeenMs) < 4500;
-  const camOnline = phone.lastCamMs > 0 && (now - phone.lastCamMs) < 4500;
+  const camOnline = (phone.lastCamMs > 0 && (now - phone.lastCamMs) < 4500) || phone.rtcConnected;
   phone.connected = imuOnline || camOnline;
   phone.camOnline = camOnline;
   return {
@@ -426,8 +438,9 @@ function publicState() {
       connected: phone.connected,
       imuOnline,
       camOnline,
+      rtcConnected: phone.rtcConnected,
       sampleRateHz: imuOnline ? phone.sampleRateHz : 0,
-      camFps: camOnline ? phone.camFps : 0,
+      camFps: phone.rtcConnected ? (phone.rtcFps || 30) : (camOnline ? phone.camFps : 0),
       latest: phone.latest,
       horizon: imuOnline ? getLiveHorizonDeg() : null,
     },
@@ -1406,13 +1419,83 @@ const server = http.createServer(async (req, res) => {
     phone.connected = true;
     if (!wasOnline) pushState();
     broadcast('imu', { latest: phone.latest, rateHz: phone.sampleRateHz, horizon: getLiveHorizonDeg() });
-    return sendJson(res, { ok: true, pos: pilot.pos, connected: rig.connected });
+    return sendJson(res, { ok: true, pos: pilot.pos, connected: rig.connected, rtcReq: rtc.requestNonce });
+  }
+
+  if (p === '/api/rtc/request' && req.method === 'POST') {
+    rtc.requestNonce++;
+    return sendJson(res, { ok: true, rtcReq: rtc.requestNonce, offerId: rtc.offerId, offer: rtc.offer });
+  }
+
+  if (p === '/api/rtc/offer' && req.method === 'POST') {
+    const body = await readBody(req);
+    rtc.offerId = Number(body.offerId) || (rtc.offerId + 1);
+    rtc.offer = body.sdp || null;
+    rtc.answer = null;
+    rtc.phoneCandidates = [];
+    rtc.pcCandidates = [];
+    broadcast('rtc_offer', { offerId: rtc.offerId, sdp: rtc.offer });
+    return sendJson(res, { ok: true, offerId: rtc.offerId });
+  }
+
+  if (p === '/api/rtc/answer' && req.method === 'POST') {
+    const body = await readBody(req);
+    if (Number(body.offerId) === rtc.offerId) {
+      rtc.answer = body.sdp || null;
+    }
+    return sendJson(res, { ok: true });
+  }
+
+  if (p === '/api/rtc/ice' && req.method === 'POST') {
+    const body = await readBody(req);
+    if (Number(body.offerId) === rtc.offerId && body.candidate) {
+      if (body.role === 'phone') {
+        rtc.phoneCandidates.push(body.candidate);
+        broadcast('rtc_ice', { offerId: rtc.offerId, candidate: body.candidate });
+      } else {
+        rtc.pcCandidates.push(body.candidate);
+      }
+    }
+    return sendJson(res, { ok: true });
+  }
+
+  if (p === '/api/rtc/poll' && req.method === 'GET') {
+    const offerId = Number(url.searchParams.get('offerId') || 0);
+    const after = Number(url.searchParams.get('after') || 0);
+    if (offerId !== rtc.offerId) {
+      return sendJson(res, { answer: null, candidates: [], nextIdx: 0, rtcReq: rtc.requestNonce });
+    }
+    return sendJson(res, {
+      answer: rtc.answer,
+      candidates: rtc.pcCandidates.slice(after),
+      nextIdx: rtc.pcCandidates.length,
+      rtcReq: rtc.requestNonce,
+    });
+  }
+
+  if (p === '/api/rtc/stats' && req.method === 'POST') {
+    const body = await readBody(req);
+    const wasConn = phone.rtcConnected;
+    phone.rtcConnected = Boolean(body.connected);
+    phone.rtcFps = Math.max(0, Math.round(Number(body.fps) || 0));
+    if (phone.rtcConnected) {
+      phone.lastCamMs = Date.now();
+      phone.camOnline = true;
+      phone.connected = true;
+    }
+    if (wasConn !== phone.rtcConnected) pushState();
+    return sendJson(res, { ok: true });
   }
 
   if (p === '/api/cam' && req.method === 'POST') {
     try {
+      const seq = Number(req.headers['x-seq'] || 0);
       const buf = await readRawBuffer(req, 512 * 1024);
       if (buf.length > 200) {
+        if (seq > 0 && seq <= phone.lastCamSeq && (phone.lastCamSeq - seq) < 1000) {
+          return sendJson(res, { ok: true, dropped: true, fps: phone.camFps });
+        }
+        if (seq > 0) phone.lastCamSeq = seq;
         const now = Date.now();
         const wasCam = phone.camOnline;
         phone.latestJpeg = buf;
@@ -1428,7 +1511,7 @@ const server = http.createServer(async (req, res) => {
         pushMjpegFrame(buf);
         if (!wasCam) pushState();
       }
-      return sendJson(res, { ok: true, fps: phone.camFps });
+      return sendJson(res, { ok: true, fps: phone.camFps, rtcReq: rtc.requestNonce });
     } catch (err) {
       return sendJson(res, { error: err.message }, 400);
     }
@@ -1602,7 +1685,7 @@ const server = http.createServer(async (req, res) => {
 setInterval(() => {
   const now = Date.now();
   const imuOnline = phone.lastSeenMs > 0 && (now - phone.lastSeenMs) < 4500;
-  const camOnline = phone.lastCamMs > 0 && (now - phone.lastCamMs) < 4500;
+  const camOnline = (phone.lastCamMs > 0 && (now - phone.lastCamMs) < 4500) || phone.rtcConnected;
   const anyNow = imuOnline || camOnline;
   if (anyNow !== phone.connected || camOnline !== phone.camOnline) {
     phone.connected = anyNow;
