@@ -630,32 +630,6 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       );
     }
 
-    if (phoneBridge) {
-      const snap = phoneBridge.getSnapshot();
-      const s = snap.latest;
-      out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
-      if (snap.online) {
-        const levelOk = Math.abs(s.roll) < 1.5 && Math.abs(s.pitch) < 1.5;
-        const lvlColor = levelOk ? C.green : C.yellow;
-        out.push(
-          `${C.bold}Phone Gyro:${C.reset} ${C.green}● LIVE ${padL(snap.sampleRateHz, 2)}Hz${C.reset}  ` +
-          `ωx=${C.cyan}${padL(s.rx.toFixed(1), 6)}${C.reset} ` +
-          `ωy=${C.cyan}${padL(s.ry.toFixed(1), 6)}${C.reset} ` +
-          `ωz=${C.cyan}${padL(s.rz.toFixed(1), 6)}${C.reset} °/s  ` +
-          `│ Tilt: R=${lvlColor}${padL(s.roll.toFixed(1), 5)}°${C.reset} ` +
-          `P=${lvlColor}${padL(s.pitch.toFixed(1), 5)}°${C.reset} ` +
-          `Y=${C.dim}${padL(s.alpha.toFixed(0), 3)}°${C.reset}`
-        );
-      } else {
-        const urlShow = snap.tunnelUrl || 'Starting HTTPS tunnel...';
-        out.push(`${C.bold}Phone Gyro:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}Press ${C.cyan}P${C.dim} for phone link · ${urlShow}${C.reset}`);
-      }
-      if (state.showPhoneUrl) {
-        out.push(`  ${C.cyan}HTTPS (phone):${C.reset} ${snap.tunnelUrl || 'starting Cloudflare tunnel (few sec)...'}`);
-        out.push(`  ${C.dim}Local (LAN):   ${snap.localUrl}${C.reset}`);
-      }
-    }
-
     if (state.tuneOpen) {
       out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
       out.push(`${C.cyan}${C.bold}Axis Tension & Geometry Tuning${C.reset} ${C.dim}(saved to robot_kinematics.json; + = tighter reel-in)${C.reset}`);
@@ -689,8 +663,8 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
           `Y=${C.dim}${padL(s.alpha.toFixed(0), 3)}°${C.reset}`
         );
       } else {
-        const urlShow = snap.tunnelUrl || 'Starting HTTPS tunnel...';
-        out.push(`${C.bold}Phone Gyro:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}Press ${C.cyan}P${C.dim} for phone link · ${urlShow}${C.reset}`);
+        const urlShow = snap.tunnelUrl ? `${snap.tunnelUrl}  (WLAN: ${snap.localUrl})` : `WLAN: ${snap.localUrl} (starting HTTPS...)`;
+        out.push(`${C.bold}Phone Gyro:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}${urlShow} · ${C.cyan}P${C.dim}=links${C.reset}`);
       }
       if (state.showPhoneUrl) {
         out.push(`  ${C.cyan}HTTPS (phone):${C.reset} ${snap.tunnelUrl || 'starting Cloudflare tunnel (few sec)...'}`);
@@ -1020,33 +994,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       }
 
       // Tuning panel key handling
-      if (phoneBridge) {
-      const snap = phoneBridge.getSnapshot();
-      const s = snap.latest;
-      out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
-      if (snap.online) {
-        const levelOk = Math.abs(s.roll) < 1.5 && Math.abs(s.pitch) < 1.5;
-        const lvlColor = levelOk ? C.green : C.yellow;
-        out.push(
-          `${C.bold}Phone Gyro:${C.reset} ${C.green}● LIVE ${padL(snap.sampleRateHz, 2)}Hz${C.reset}  ` +
-          `ωx=${C.cyan}${padL(s.rx.toFixed(1), 6)}${C.reset} ` +
-          `ωy=${C.cyan}${padL(s.ry.toFixed(1), 6)}${C.reset} ` +
-          `ωz=${C.cyan}${padL(s.rz.toFixed(1), 6)}${C.reset} °/s  ` +
-          `│ Tilt: R=${lvlColor}${padL(s.roll.toFixed(1), 5)}°${C.reset} ` +
-          `P=${lvlColor}${padL(s.pitch.toFixed(1), 5)}°${C.reset} ` +
-          `Y=${C.dim}${padL(s.alpha.toFixed(0), 3)}°${C.reset}`
-        );
-      } else {
-        const urlShow = snap.tunnelUrl || 'Starting HTTPS tunnel...';
-        out.push(`${C.bold}Phone Gyro:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}Press ${C.cyan}P${C.dim} for phone link · ${urlShow}${C.reset}`);
-      }
-      if (state.showPhoneUrl) {
-        out.push(`  ${C.cyan}HTTPS (phone):${C.reset} ${snap.tunnelUrl || 'starting Cloudflare tunnel (few sec)...'}`);
-        out.push(`  ${C.dim}Local (LAN):   ${snap.localUrl}${C.reset}`);
-      }
-    }
-
-    if (state.tuneOpen) {
+      if (state.tuneOpen) {
         const kl = key.toLowerCase();
         if (key === '\u001b[A' || kl === 'w') {
           state.tuneIdx = (state.tuneIdx - 1 + TUNE_PARAMS.length) % TUNE_PARAMS.length;

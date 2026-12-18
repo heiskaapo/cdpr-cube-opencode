@@ -11,12 +11,17 @@ const DEFAULT_PORT = Number(process.env.CDPR_IMU_PORT || 8789);
 
 function getLanIp() {
   const nets = os.networkInterfaces();
-  for (const list of Object.values(nets)) {
+  const candidates = [];
+  for (const [name, list] of Object.entries(nets)) {
     for (const n of list || []) {
-      if (n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.')) return n.address;
+      if (n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.')) {
+        const isWifi = /wi-?fi|wlan|wireless/i.test(name);
+        candidates.push({ name, address: n.address, priority: isWifi ? 0 : 1 });
+      }
     }
   }
-  return '127.0.0.1';
+  candidates.sort((a, b) => a.priority - b.priority);
+  return candidates.length > 0 ? candidates[0].address : '127.0.0.1';
 }
 
 function tiltFromGravity(gx, gy, gz) {
