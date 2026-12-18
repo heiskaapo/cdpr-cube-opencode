@@ -55,8 +55,8 @@ scene.background = new THREE.Color(0x070b12);
 scene.fog = new THREE.FogExp2(0x070b12, 0.32);
 
 const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.02, 20);
-// Default side-view perspective (90 deg: looking from -X toward +X so W/S = X, A/D = Y)
-camera.position.set(-0.78, 0.34, 0.62);
+// Default side-view perspective (270 deg: looking from +X toward -X so W/S = -X/+X, A/D = -Y/+Y)
+camera.position.set(0.78, 0.34, -0.62);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -286,6 +286,7 @@ const scoreVal = document.getElementById('scoreVal');
 const streakVal = document.getElementById('streakVal');
 const distVal = document.getElementById('distVal');
 const btnRingMode = document.getElementById('btnRingMode');
+const btnRecord = document.getElementById('btnRecord');
 const btnToggleDrawer = document.getElementById('btnToggleDrawer');
 const btnToggleQr = document.getElementById('btnToggleQr');
 const qrCard = document.getElementById('qrCard');
@@ -324,7 +325,7 @@ const imuTargetQuat = new THREE.Quaternion();
 const smoothImuAcc = new THREE.Vector3();
 
 let ringMode = true;
-let viewYawDeg = 90; // 90 deg side perspective by default: W/S -> X, A/D -> Y (press V to rotate 90 deg)
+let viewYawDeg = 270; // 270 deg side perspective by default: W/S -> -X/+X, A/D -> -Y/+Y (press V to rotate 90 deg)
 let score = 0;
 let streak = 0;
 let targetPosMm = [70, 50, 290];
@@ -355,8 +356,160 @@ async function post(url, body = {}) {
   return res.json();
 }
 
-btnToggleDrawer.addEventListener('click', () => drawer.classList.toggle('hidden'));
-btnToggleQr.addEventListener('click', () => qrCard.classList.toggle('hidden'));
+btnToggleDrawer.addEventListener('click', (e) => { e.currentTarget.blur(); drawer.classList.toggle('hidden'); });
+btnToggleQr.addEventListener('click', (e) => { e.currentTarget.blur(); qrCard.classList.toggle('hidden'); });
+btnRecord.addEventListener('click', (e) => { e.currentTarget.blur(); toggleScreenRecording(); });
+
+// ---------------------------------------------------------------------------
+// Whole-Page Screen Capture Recording (Press R to Start / Stop & Save)
+// ---------------------------------------------------------------------------
+let recStream = null;
+let mediaRecorder = null;
+let recChunks = [];
+let recStartedAt = 0;
+let recTimerId = null;
+let recStarting = false;
+
+function formatRecTime(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(s / 60);
+  return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function updateRecButton(recording) {
+  if (!btnRecord) return;
+  if (recording) {
+    btnRecord.classList.add('rec-active');
+    btnRecord.innerHTML = `<span class="rec-dot"></span>REC ${formatRecTime(Date.now() - recStartedAt)}`;
+  } else {
+    btnRecord.classList.remove('rec-active');
+    btnRecord.textContent = 'Rec (R)';
+  }
+}
+
+function pickRecorderMime() {
+  const candidates = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+    'video/mp4',
+  ];
+  for (const type of candidates) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(type)) return type;
+  }
+  return '';
+}
+
+function cleanupRecTimer() {
+  if (recTimerId) {
+    clearInterval(recTimerId);
+    recTimerId = null;
+  }
+}
+
+function stopScreenRecording() {
+  cleanupRecTimer();
+  const mr = mediaRecorder;
+  const st = recStream;
+  mediaRecorder = null;
+  recStream = null;
+  updateRecButton(false);
+  if (mr && mr.state !== 'inactive') {
+    try { mr.stop(); } catch {}
+  }
+  if (st) {
+    for (const track of st.getTracks()) {
+      try { track.stop(); } catch {}
+    }
+  }
+}
+
+async function startScreenRecording() {
+  if (recStarting || mediaRecorder) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    statusLine.textContent = 'Screen capture requires http://127.0.0.1:8785 or HTTPS';
+    return;
+  }
+  recStarting = true;
+  try {
+    statusLine.textContent = 'Select this tab to start whole-page recording...';
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        frameRate: { ideal: 30, max: 60 },
+        displaySurface: 'browser',
+      },
+      audio: false,
+      preferCurrentTab: true,
+      selfBrowserSurface: 'include',
+      surfaceSwitching: 'exclude',
+    });
+
+    recStream = stream;
+    recChunks = [];
+    const mimeType = pickRecorderMime();
+    const opts = mimeType ? { mimeType, videoBitsPerSecond: 6_000_000 } : { videoBitsPerSecond: 6_000_000 };
+    const mr = new MediaRecorder(stream, opts);
+    mediaRecorder = mr;
+
+    mr.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) recChunks.push(ev.data);
+    };
+    mr.onstop = () => {
+      cleanupRecTimer();
+      updateRecButton(false);
+      if (recChunks.length > 0) {
+        const finalType = mr.mimeType || mimeType || 'video/webm';
+        const ext = finalType.includes('mp4') ? 'mp4' : 'webm';
+        const blob = new Blob(recChunks, { type: finalType });
+        recChunks = [];
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const fname = `cdpr-capture-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext}`;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        const mb = (blob.size / (1024 * 1024)).toFixed(1);
+        statusLine.textContent = `Saved screen capture: ${fname} (${mb} MB)`;
+      }
+    };
+
+    const [vTrack] = stream.getVideoTracks();
+    if (vTrack) {
+      vTrack.addEventListener('ended', () => {
+        if (mediaRecorder) stopScreenRecording();
+      });
+    }
+
+    mr.start(250);
+    recStartedAt = Date.now();
+    updateRecButton(true);
+    recTimerId = setInterval(() => updateRecButton(true), 500);
+    statusLine.textContent = 'Recording whole page... press R again to stop & save';
+  } catch (err) {
+    cleanupRecTimer();
+    updateRecButton(false);
+    if (err && err.name === 'NotAllowedError') {
+      statusLine.textContent = 'Screen capture cancelled';
+    } else {
+      statusLine.textContent = `Screen capture error: ${err?.message || err}`;
+    }
+  } finally {
+    recStarting = false;
+  }
+}
+
+function toggleScreenRecording() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    stopScreenRecording();
+  } else {
+    startScreenRecording();
+  }
+}
 camView.addEventListener('click', () => {
   camPip.classList.toggle('expanded');
   camExpandHint.textContent = camPip.classList.contains('expanded') ? 'Click to shrink' : 'Click to expand';
@@ -644,6 +797,11 @@ window.addEventListener('keydown', (e) => {
     }
     if (e.code === 'KeyH') { post('/api/home-level', { recenter: true }); return; }
     if (e.code === 'KeyT') { drawer.classList.toggle('hidden'); return; }
+    if (e.code === 'KeyR' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      toggleScreenRecording();
+      return;
+    }
     if (e.code === 'KeyV') {
       viewYawDeg = (viewYawDeg + 90) % 360;
       const camAngles = { 0: [0.55, 0.34, 0.85], 90: [-0.78, 0.34, 0.62], 180: [-0.55, 0.34, -0.85], 270: [0.78, 0.34, -0.62] };

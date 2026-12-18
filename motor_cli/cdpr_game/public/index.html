@@ -207,6 +207,16 @@
     button.btn.danger {
       background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.52); color: #fca5a5; font-weight: 600;
     }
+    button.btn.rec-active {
+      background: rgba(239,68,68,0.24); border-color: rgba(239,68,68,0.75); color: #fecaca; font-weight: 600;
+      box-shadow: 0 0 14px rgba(239,68,68,0.35);
+    }
+    .rec-dot {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: #ef4444; margin-right: 6px; vertical-align: middle;
+      animation: recPulse 1s ease-in-out infinite;
+    }
+    @keyframes recPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 
     .tag3d {
       position: absolute; transform: translate(-50%, -50%);
@@ -239,6 +249,7 @@
 
   <div class="top-right">
     <div class="tr-btns">
+      <button id="btnRecord" class="btn glass" title="Record whole-page screen capture (R)">Rec (R)</button>
       <button id="btnToggleQr" class="btn glass">Phone Cam</button>
       <button id="btnToggleDrawer" class="btn glass">Tension &amp; Homing</button>
     </div>
@@ -276,7 +287,7 @@
     <div class="key-legend">
       <div><strong>W/A/S/D</strong> Move X/Y · <strong>E/Q</strong> Up/Down · <strong>Z/C</strong> Yaw</div>
       <div><strong>1–8</strong> Spin M1–M8 IN · <strong>Shift + 1–8</strong> Spin OUT</div>
-      <div><strong>H</strong> Home &amp; Level · <strong>V</strong> Rotate View 90° · <strong>- / +</strong> Speed · <strong>Space</strong> Freeze</div>
+      <div><strong>H</strong> Home &amp; Level · <strong>V</strong> Rotate View 90° · <strong>R</strong> Record · <strong>- / +</strong> Speed · <strong>Space</strong> Freeze</div>
     </div>
   </div>
 
