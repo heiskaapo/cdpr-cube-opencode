@@ -1024,13 +1024,31 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         return;
       }
 
+      // U copies the active phone HTTPS URL (or WLAN URL fallback) straight to the clipboard
+      if (key.toLowerCase() === 'u' && !state.tuneOpen && !state.trimMotorId) {
+        if (phoneBridge) {
+          const snap = phoneBridge.getSnapshot();
+          const url = snap.tunnelUrl || snap.localUrl;
+          try {
+            execFileSync('clip.exe', { input: url, stdio: ['pipe', 'ignore', 'ignore'], timeout: 2000 });
+            state.status = `Copied to clipboard: ${url}`;
+          } catch (err) {
+            state.status = `URL: ${url} (clipboard error: ${err.message})`;
+          }
+        } else {
+          state.status = 'Phone bridge is disabled (--no-phone).';
+        }
+        renderHud();
+        return;
+      }
+
       // P toggles the Phone Gyroscope HTTPS URL panel
       if (key.toLowerCase() === 'p' && !state.tuneOpen && !state.trimMotorId) {
         state.showPhoneUrl = !state.showPhoneUrl;
         if (phoneBridge) {
           const snap = phoneBridge.getSnapshot();
           state.status = state.showPhoneUrl
-            ? `Open on phone: ${snap.tunnelUrl || snap.localUrl}`
+            ? `Press U to copy: ${snap.tunnelUrl || snap.localUrl}`
             : 'Phone link hidden (gyro stays live in HUD).';
         }
         renderHud();
