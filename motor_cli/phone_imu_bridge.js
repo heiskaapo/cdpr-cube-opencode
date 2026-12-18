@@ -11,6 +11,7 @@ const CAM_PHONE_HTML_PATH = path.join(__dirname, 'cdpr_game', 'public', 'phone.h
 const PHONE_HTML_PATH = path.join(__dirname, 'spatial_cal', 'public', 'phone.html');
 const VIEWER_HTML_PATH = path.join(__dirname, 'spatial_viewer', 'index.html');
 const HOMING_TARGET_PATH = path.join(__dirname, 'homing_target.json');
+const HOMING_FRAME_PATH = path.join(__dirname, 'homing_frame.jpg');
 const VENDOR_DIR = path.resolve(__dirname, '..', 'cdpr_sim', 'vendor');
 const QR_JS_PATH = path.join(__dirname, 'spatial_cal', 'public', 'qr.js');
 const DEFAULT_PORT = Number(process.env.CDPR_IMU_PORT || 8789);
@@ -508,7 +509,25 @@ class PhoneImuBridge {
           return;
         }
 
+        if (p === '/api/vision/home-frame.jpg' && req.method === 'GET') {
+          if (fs.existsSync(HOMING_FRAME_PATH)) {
+            res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' });
+            fs.createReadStream(HOMING_FRAME_PATH).pipe(res);
+          } else {
+            res.writeHead(404);
+            res.end('No saved homing frame');
+          }
+          return;
+        }
+
         if (p === '/api/vision/save-home' && req.method === 'POST') {
+          let frameSaved = false;
+          if (this.latestJpeg && this.latestJpeg.length > 200) {
+            try {
+              fs.writeFileSync(HOMING_FRAME_PATH, this.latestJpeg);
+              frameSaved = true;
+            } catch {}
+          }
           const target = {
             savedAt: new Date().toISOString(),
             // Lock target beam straight horizontal (0.0 deg, zero taper) while preserving
@@ -520,8 +539,10 @@ class PhoneImuBridge {
             botEdgeY: Number(this.vision.botEdgeY.toFixed(4)),
             widthPx: Number(this.vision.widthPx.toFixed(1)),
             taperPx: 0.0,
+            measuredTaperPx: Number(this.vision.taperPx.toFixed(2)),
             beamRealWidthMm: 30.0,
             heightMm: this.robotState?.pos ? this.robotState.pos[2] : 132.5,
+            frameFile: frameSaved ? path.basename(HOMING_FRAME_PATH) : null,
             gyroOffset: {
               roll: Number((this.latest.roll || 0).toFixed(2)),
               pitch: Number((this.latest.pitch || 0).toFixed(2)),
@@ -532,7 +553,7 @@ class PhoneImuBridge {
           this.homingTarget = target;
           try { saveHomingTarget(target); } catch {}
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true, target }));
+          res.end(JSON.stringify({ ok: true, frameSaved, target }));
           return;
         }
 
@@ -614,4 +635,4 @@ class PhoneImuBridge {
   }
 }
 
-module.exports = { PhoneImuBridge, renderQrTerminal, HOMING_TARGET_PATH, loadHomingTarget, saveHomingTarget };
+module.exports = { PhoneImuBridge, renderQrTerminal, HOMING_TARGET_PATH, HOMING_FRAME_PATH, loadHomingTarget, saveHomingTarget };

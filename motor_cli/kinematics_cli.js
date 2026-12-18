@@ -16,7 +16,7 @@ const {
   computeTensionCorrectionMm,
   StepSynchronizer,
 } = require('./cdpr_kinematics');
-const { PhoneImuBridge, renderQrTerminal, saveHomingTarget } = require('./phone_imu_bridge');
+const { PhoneImuBridge, renderQrTerminal, HOMING_FRAME_PATH, saveHomingTarget } = require('./phone_imu_bridge');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -551,6 +551,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     trimmedMm: {},           // motorId -> cumulative manual tension delta (mm, + = tightened)
     tuneOpen: false,         // C = toggle axis tension & start-Z tuning panel
     tuneIdx: 0,
+    homingStage: 0,          // 0 = idle, 1 = Roll+Yaw auto-leveled -> waiting for manual pitch + 2nd H press
     showPhoneUrl: false,     // P = expand/collapse phone HTTPS link
     viewAngleDeg: 0,         // 0, 90, 180, 270
     motorsMoving: false,
@@ -753,17 +754,19 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     renderHud();
   }
 
-  async function moveSmoothTo(targetPos, durationMs = 600, label = 'Moving') {
-    const check = checkPoseFeasible({ pos: targetPos, rot: state.rot }, kinCfg);
+  async function moveSmoothTo(targetPos, durationMs = 600, label = 'Moving', targetRot = null) {
+    const rotGoal = Array.isArray(targetRot) ? targetRot.slice() : state.rot.slice();
+    const check = checkPoseFeasible({ pos: targetPos, rot: rotGoal }, kinCfg);
     if (!check.ok) {
       state.status = `Blocked (${check.reason})`;
       renderHud();
-      return;
+      return false;
     }
 
     state.busy = true;
     state.abortMove = false;
     const p0 = state.pos.slice();
+    const r0 = state.rot.slice();
     const steps = Math.max(4, Math.round(durationMs / LOOP_MS));
     let prevNs = process.hrtime.bigint();
 
@@ -780,8 +783,14 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         p0[1] + (targetPos[1] - p0[1]) * u,
         p0[2] + (targetPos[2] - p0[2]) * u,
       ];
+      const nextRot = [
+        r0[0] + (rotGoal[0] - r0[0]) * u,
+        r0[1] + (rotGoal[1] - r0[1]) * u,
+        r0[2] + (rotGoal[2] - r0[2]) * u,
+      ];
       state.pos = nextPos;
-      const res = sync.computeRatesForPose({ pos: nextPos, rot: state.rot }, DT);
+      state.rot = nextRot;
+      const res = sync.computeRatesForPose({ pos: nextPos, rot: nextRot }, DT);
       state.lastErrorsMm = res.errorsMm;
       sendBoardSpeeds(boards, motors, res.hzByMotor, opts.sim);
       state.motorsMoving = res.anyNonZero;
@@ -812,6 +821,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       state.status = `Arrived at (${state.pos.map((v) => v.toFixed(1)).join(', ')}) mm.`;
     }
     renderHud();
+    return !state.abortMove;
   }
 
   // Try advancing to candidate pose; if blocked on one axis, slide cleanly along allowed axes
@@ -1247,9 +1257,57 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         return;
       }
 
+      // Manual pitch trim (I = pitch up +1.5°, K = pitch down -1.5°) for Stage 2 leveling
+      if ((k === 'i' || k === 'k') && !state.busy) {
+        if (!state.allHeld) {
+          state.status = 'Motors are RELEASED — press L to LOCK before adjusting pitch.';
+          renderHud();
+          return;
+        }
+        const dp = k === 'i' ? 1.5 : -1.5;
+        const nextPitch = clamp(state.rot[1] + dp, kinCfg.bounds.pitchMin, kinCfg.bounds.pitchMax);
+        const nextRot = [state.rot[0], nextPitch, state.rot[2]];
+        await moveSmoothTo(state.pos.slice(), 200, `Pitch ${nextPitch >= 0 ? '+' : ''}${nextPitch.toFixed(1)}°`, nextRot);
+        if (state.homingStage === 1) {
+          state.status = `Pitch -> ${nextPitch.toFixed(1)}°. Adjust with I/K, then press H again to save leveled frame.`;
+          renderHud();
+        }
+        return;
+      }
+
       if (k === 'h') {
         haltMotionKeepHold();
         const tz = getTuning(kinCfg).startZMm;
+
+        // Stage 1: Auto-level Roll & Yaw from live 30mm beam (leaving Pitch for manual adjust)
+        if (state.homingStage === 0 && phoneBridge && phoneBridge.getVisionSnapshot().ok && state.allHeld) {
+          state.homingStage = 1;
+          for (let iter = 1; iter <= 14; iter++) {
+            if (state.abortMove) break;
+            const v = phoneBridge.getVisionSnapshot();
+            if (!v.ok) break;
+            const errRoll = v.angleDeg;      // want 0.0 deg straight horizontal
+            const errYawPx = v.taperPx;      // want 0.0 px zero perspective taper
+            if (Math.abs(errRoll) < 0.7 && Math.abs(errYawPx) < 2.5) break;
+            const dRoll = clamp(-errRoll * 0.55, -2.5, 2.5);
+            const dYaw = clamp(-errYawPx * 0.25, -2.5, 2.5);
+            const nextRot = [
+              clamp(state.rot[0] + dRoll, kinCfg.bounds.rollMin, kinCfg.bounds.rollMax),
+              state.rot[1], // keep Pitch untouched!
+              clamp(state.rot[2] + dYaw, kinCfg.bounds.yawMin, kinCfg.bounds.yawMax),
+            ];
+            const ok = await moveSmoothTo(state.pos.slice(), 220, `Level Roll/Yaw #${iter}`, nextRot);
+            if (!ok) break;
+            await sleep(160);
+          }
+          const vEnd = phoneBridge.getVisionSnapshot();
+          state.status = `Roll/Yaw leveled (${vEnd.angleDeg >= 0 ? '+' : ''}${vEnd.angleDeg.toFixed(1)}°). Adjust Pitch (I/K), then press H to save frame.`;
+          renderHud();
+          return;
+        }
+
+        // Stage 2 (or no camera beam): Save leveled camera JPEG + target + gyro zero & reset Home
+        state.homingStage = 0;
         state.pos = [kinCfg.homePos[0], kinCfg.homePos[1], tz];
         state.rot = (kinCfg.homeRotDeg || [0, 0, 0]).slice();
         state.trimmedMm = {};
@@ -1257,11 +1315,17 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         state.lastErrorsMm = {};
         state.lastWrench = checkPoseFeasible({ pos: state.pos, rot: state.rot }, kinCfg).wrench;
 
-        // Also save straight 0-deg beam edges & gyro zero offset when phone/vision is live
         let extra = '';
         if (phoneBridge) {
           const snap = phoneBridge.getSnapshot();
-          if (snap.vision?.ok || snap.online) {
+          let frameSaved = false;
+          if (phoneBridge.latestJpeg && phoneBridge.latestJpeg.length > 200) {
+            try {
+              fs.writeFileSync(HOMING_FRAME_PATH, phoneBridge.latestJpeg);
+              frameSaved = true;
+            } catch {}
+          }
+          if (snap.vision?.ok || snap.online || frameSaved) {
             const target = {
               savedAt: new Date().toISOString(),
               angleDeg: 0.0,
@@ -1271,8 +1335,10 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
               botEdgeY: Number((snap.vision.botEdgeY || 0.6).toFixed(4)),
               widthPx: Number((snap.vision.widthPx || 0).toFixed(1)),
               taperPx: 0.0,
+              measuredTaperPx: Number((snap.vision.taperPx || 0).toFixed(2)),
               beamRealWidthMm: 30.0,
               heightMm: tz,
+              frameFile: frameSaved ? path.basename(HOMING_FRAME_PATH) : null,
               gyroOffset: {
                 roll: Number((snap.latest.roll || 0).toFixed(2)),
                 pitch: Number((snap.latest.pitch || 0).toFixed(2)),
@@ -1282,10 +1348,10 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
             };
             phoneBridge.homingTarget = target;
             try { saveHomingTarget(target); } catch {}
-            extra = snap.vision?.ok ? ' + saved beam & gyro zero' : ' + saved gyro zero';
+            extra = frameSaved ? ' + saved homing_frame.jpg, beam & gyro zero' : ' + saved beam & gyro zero';
           }
         }
-        state.status = `Home zeroed at (${state.pos.join(', ')}) mm${extra}.`;
+        state.status = `HOME SAVED at (${state.pos.join(', ')}) mm${extra}.`;
         renderHud();
         return;
       }
@@ -1297,31 +1363,50 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
           return;
         }
         if (!state.busy) {
+          state.homingStage = 0;
           const tz = getTuning(kinCfg).startZMm;
-          await moveSmoothTo([kinCfg.homePos[0], kinCfg.homePos[1], tz], 900, 'Homing');
+          await moveSmoothTo([kinCfg.homePos[0], kinCfg.homePos[1], tz], 900, 'Homing', [0, 0, 0]);
 
-          // Closed-loop visual Z fine-align if saved beam target & live camera tracker are active
+          // Closed-loop ALL-axis visual + gyro leveling (Roll, Yaw, Pitch & Z simultaneously)
           if (phoneBridge && !state.abortMove) {
             const tgt = phoneBridge.homingTarget;
             if (tgt && tgt.widthPx > 0) {
+              const gOff = tgt.gyroOffset || { roll: 0, pitch: 0 };
               for (let iter = 1; iter <= 18; iter++) {
                 if (state.abortMove) break;
-                const v = phoneBridge.getVisionSnapshot();
+                const snap = phoneBridge.getSnapshot();
+                const v = snap.vision;
                 if (!v.ok) {
                   state.status = 'Homed kinematically (camera beam not visible for fine align).';
                   renderHud();
                   break;
                 }
-                const errY = v.centerY - tgt.centerY; // >0 means beam appears too low -> move UP (+Z)
-                if (Math.abs(errY) < 0.015) {
-                  state.status = `HOMED ✓ Visual beam aligned (${(errY * 100).toFixed(1)}% err, ${v.angleDeg >= 0 ? '+' : ''}${v.angleDeg.toFixed(1)}°).`;
+                const errY = v.centerY - tgt.centerY;
+                const errRoll = v.angleDeg;
+                const errYawPx = v.taperPx;
+                const errPitch = snap.online ? (snap.latest.pitch - (gOff.pitch || 0)) : 0;
+
+                if (
+                  Math.abs(errY) < 0.015 &&
+                  Math.abs(errRoll) < 0.8 &&
+                  Math.abs(errYawPx) < 3.0 &&
+                  Math.abs(errPitch) < 1.2
+                ) {
+                  state.status = `HOMED ✓ R=${errRoll.toFixed(1)}° P=${errPitch.toFixed(1)}° Y=${errYawPx.toFixed(1)}px Z=${state.pos[2].toFixed(1)}mm`;
                   renderHud();
                   break;
                 }
-                const stepZ = clamp(errY * 60.0, -3.0, 3.0);
-                const nextZ = clamp(state.pos[2] + stepZ, kinCfg.bounds.zMin + 10, kinCfg.bounds.zMax - 15);
-                if (Math.abs(nextZ - state.pos[2]) < 0.15) break;
-                await moveSmoothTo([state.pos[0], state.pos[1], nextZ], 220, `Visual Align #${iter}`);
+                const nextZ = clamp(
+                  state.pos[2] + clamp(errY * 55.0, -3.0, 3.0),
+                  kinCfg.bounds.zMin + 10,
+                  kinCfg.bounds.zMax - 15
+                );
+                const nextRot = [
+                  clamp(state.rot[0] + clamp(-errRoll * 0.5, -2.0, 2.0), kinCfg.bounds.rollMin, kinCfg.bounds.rollMax),
+                  clamp(state.rot[1] + clamp(-errPitch * 0.45, -2.0, 2.0), kinCfg.bounds.pitchMin, kinCfg.bounds.pitchMax),
+                  clamp(state.rot[2] + clamp(-errYawPx * 0.22, -2.0, 2.0), kinCfg.bounds.yawMin, kinCfg.bounds.yawMax),
+                ];
+                await moveSmoothTo([state.pos[0], state.pos[1], nextZ], 220, `Auto-Level All #${iter}`, nextRot);
                 await sleep(160);
               }
             }
