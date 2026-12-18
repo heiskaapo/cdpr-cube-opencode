@@ -21,6 +21,7 @@ const LOOP_MS = 40; // 25 Hz precision IK control loop
 const DT = LOOP_MS / 1000;
 const DEFAULT_FULL_STEPS = 200;
 const STEP_SIZES_MM = [2, 5, 10, 15, 20, 30];
+const TRIM_SIZES_MM = [1, 2, 5, 10, 20];
 
 const DEFAULT_PULLEY_BY_MOTOR = [
   null,
@@ -48,6 +49,7 @@ function parseArgs(argv) {
     check: false,
     sim: false,
     skipMap: false,
+    forceMap: false,
     speed: 30,
     irun: 16,
     ihold: 16,
@@ -59,6 +61,7 @@ function parseArgs(argv) {
     else if (a === '--check') opts.check = true;
     else if (a === '--sim' || a === '--dry-run') opts.sim = true;
     else if (a === '--skip-map') opts.skipMap = true;
+    else if (a === '--map' || a === '--remap') opts.forceMap = true;
     else if ((a === '--port' || a === '--ports') && argv[i + 1]) opts.ports = argv[++i].toUpperCase();
     else if (a.startsWith('--ports=')) opts.ports = a.slice(8).toUpperCase();
     else if (a.startsWith('--speed=')) opts.speed = clamp(Number(a.slice(8)) || 30, 10, 80);
@@ -307,7 +310,7 @@ async function nudgeMotorMm(m, sync, mmSigned, simMode) {
   // mmSigned > 0 => reel IN (shorten cable); mmSigned < 0 => reel OUT (lengthen cable)
   const spm = sync.stepsPerMm(m.id);
   const steps = Math.round(Math.abs(mmSigned) * spm);
-  const durationMs = 280;
+  const durationMs = clamp(Math.round(Math.abs(mmSigned) * 55), 140, 700);
   const hzMag = clamp(Math.round(steps / (durationMs / 1000)), 180, Math.min(MAX_RATE_HZ, 18000));
   const signedHz = (mmSigned >= 0 ? 1 : -1) * hzMag * m.reelDir;
   if (simMode) {
@@ -523,6 +526,9 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     mode: 'SMOOTH',          // SMOOTH | STEP
     speedMmS: opts.speed,    // mm/s in SMOOTH mode
     stepIdx: 2,              // STEP_SIZES_MM[2] = 10 mm in STEP mode
+    trimMotorId: null,       // null = normal 3D flight; 1..8 = individual cable tensioning
+    trimStepIdx: 2,          // TRIM_SIZES_MM[2] = 5 mm
+    trimmedMm: {},           // motorId -> cumulative manual tension delta (mm, + = tightened)
     viewAngleDeg: 0,         // 0, 90, 180, 270
     motorsMoving: false,
     allHeld: true,
@@ -533,7 +539,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     keyRepeatCount: 0,
     lastErrorsMm: {},
     lastWrench: checkPoseFeasible({ pos: kinCfg.homePos, rot: [0, 0, 0] }, kinCfg).wrench,
-    status: 'READY — W/A/S/D = XY, ↑/↓ = Z Up/Down, H = Set Home here, Space = Freeze.',
+    status: 'READY — W/A/S/D = XY, ↑/↓ = Z, 1-8 = Tension individual cable, Space = Freeze.',
     reenterWizard: false,
   };
 
@@ -545,12 +551,15 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     const ik = inverseKinematics({ pos: state.pos, rot: state.rot }, kinCfg);
     const wrench = state.lastWrench;
     const stepMm = STEP_SIZES_MM[state.stepIdx];
+    const trimMm = TRIM_SIZES_MM[state.trimStepIdx];
     const connBadge = opts.sim
       ? `${C.yellow}${C.bold}SIMULATION${C.reset}`
       : (state.allHeld ? `${C.green}${C.bold}LIVE · 8/8 LOCKED${C.reset}` : `${C.red}${C.bold}LIVE · RELEASED${C.reset}`);
-    const modeBadge = state.mode === 'SMOOTH'
-      ? `${C.cyan}SMOOTH (${state.speedMmS} mm/s)${C.reset}`
-      : `${C.yellow}EXACT STEP (${stepMm} mm)${C.reset}`;
+    const modeBadge = state.trimMotorId
+      ? `${C.yellow}${C.bold}TENSION M${state.trimMotorId} ${motors[state.trimMotorId].pulley} (${trimMm} mm)${C.reset}`
+      : (state.mode === 'SMOOTH'
+        ? `${C.cyan}SMOOTH (${state.speedMmS} mm/s)${C.reset}`
+        : `${C.yellow}EXACT STEP (${stepMm} mm)${C.reset}`);
     const tensionBadge = wrench && wrench.feasible
       ? `${C.green}TAUT (${wrench.minTension.toFixed(1)}..${wrench.maxTension.toFixed(1)} N)${C.reset}`
       : `${C.red}LIMIT${C.reset}`;
@@ -572,31 +581,68 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     }
 
     out.push('');
-    out.push(`${C.bold}Motor  Pulley   Port   MRES   L (mm)    ΔL (mm)   Err(mm)   Rate(Hz)   T (N)   Hold${C.reset}`);
+    out.push(`${C.bold}  Motor  Pulley   Port   MRES   L (mm)    ΔL (mm)   Trim(mm)  Rate(Hz)   T (N)   Hold${C.reset}`);
     for (const id of motorIds) {
       const m = motors[id];
       const len = ik[m.pulley].lengthMm;
       const dLen = len - sync.homeLengths[id];
-      const err = state.lastErrorsMm[id] || 0;
+      const trim = state.trimmedMm[id] || 0;
       const hz = m.lastHz || 0;
       const tVal = wrench?.tensionsByPulley?.[m.pulley];
       const tStr = Number.isFinite(tVal) ? padL(tVal.toFixed(1), 5) : '  ---';
       const hzColor = hz !== 0 ? C.cyan : C.dim;
       const holdStr = m.held ? `${C.green}LOCK${C.reset}` : `${C.red}FREE${C.reset}`;
+      const selected = state.trimMotorId === id;
+      const marker = selected ? `${C.yellow}${C.bold}▸${C.reset}` : ' ';
+      const idStr = selected ? `${C.yellow}${C.bold}${padR('M' + id, 5)}${C.reset}` : padR('M' + id, 5);
+      const pulleyStr = selected ? `${C.yellow}${C.bold}${padR(m.pulley, 7)}${C.reset}` : `${C.bold}${padR(m.pulley, 7)}${C.reset}`;
+      const trimStr = trim === 0 ? `${C.dim}${padL('0.0', 7)}${C.reset}` : `${trim > 0 ? C.green : C.yellow}${padL((trim > 0 ? '+' : '') + trim.toFixed(1), 7)}${C.reset}`;
       out.push(
-        `${padR('M' + id, 5)}  ${C.bold}${padR(m.pulley, 7)}${C.reset}  ${padR(m.board.port, 5)}  ` +
+        `${marker} ${idStr}  ${pulleyStr}  ${padR(m.board.port, 5)}  ` +
         `${padR('1/' + m.mres, 5)}  ${padL(len.toFixed(1), 7)}   ` +
         `${padL((dLen >= 0 ? '+' : '') + dLen.toFixed(1), 7)}   ` +
-        `${padL(err.toFixed(2), 7)}   ${hzColor}${padL(hz, 8)}${C.reset}   ${tStr}   ${holdStr}`
+        `${trimStr}   ${hzColor}${padL(hz, 8)}${C.reset}   ${tStr}   ${holdStr}`
       );
     }
 
     out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
-    out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}V${C.reset}=Rotate View`);
-    out.push(`          ${C.cyan}H${C.reset}=Set Home  ${C.cyan}G${C.reset}=Go Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}L${C.reset}=Lock/Free  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}M${C.reset}=Remap  ${C.cyan}Q${C.reset}=Quit`);
+    if (state.trimMotorId) {
+      const m = motors[state.trimMotorId];
+      out.push(`${C.bold}Tension:${C.reset}  ${C.cyan}T / ↑ / +${C.reset}=Tighten (${trimMm} mm)  ${C.cyan}↓ / -${C.reset}=Loosen  ${C.cyan}←/→${C.reset}=Trim Step  ${C.cyan}F${C.reset}=Flip Dir (${m.reelDir > 0 ? '+IN' : '-IN'})`);
+      out.push(`          ${C.cyan}1-8${C.reset}=Switch Motor  ${C.cyan}0 / Esc / Tab${C.reset}=Back to Flight  ${C.cyan}H${C.reset}=Zero Home  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
+    } else {
+      out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}1-8${C.reset}=Tension Cable`);
+      out.push(`          ${C.cyan}V${C.reset}=View  ${C.cyan}H${C.reset}=Set Home  ${C.cyan}G${C.reset}=Go Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}L${C.reset}=Lock/Free  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}M${C.reset}=Remap  ${C.cyan}Q${C.reset}=Quit`);
+    }
     out.push(`${C.yellow}Status:${C.reset}   ${padR(state.status, 76)}`);
 
     process.stdout.write(out.map((l) => l + '\x1b[K').join('\n') + '\x1b[J');
+  }
+
+  async function trimSingleMotor(id, mmSigned) {
+    if (state.busy) return;
+    if (!state.allHeld) {
+      state.status = 'Motors are RELEASED — press L to LOCK holding torque before tensioning.';
+      renderHud();
+      return;
+    }
+    const m = motors[id];
+    if (!m) return;
+    state.busy = true;
+    const action = mmSigned >= 0 ? 'Tightening' : 'Loosening';
+    state.status = `${action} M${id} (${m.pulley}) by ${Math.abs(mmSigned).toFixed(1)} mm...`;
+    renderHud();
+    try {
+      await nudgeMotorMm(m, sync, mmSigned, opts.sim);
+      state.trimmedMm[id] = (state.trimmedMm[id] || 0) + mmSigned;
+      state.status = `${mmSigned >= 0 ? 'Tightened' : 'Loosened'} M${id} (${m.pulley}) -> total trim ${(state.trimmedMm[id] >= 0 ? '+' : '') + state.trimmedMm[id].toFixed(1)} mm. (H=re-zero Home)`;
+    } catch (err) {
+      state.status = `Trim error on M${id}: ${err.message}`;
+    } finally {
+      lastTickNs = process.hrtime.bigint();
+      state.busy = false;
+      renderHud();
+    }
   }
 
   function haltMotionKeepHold(msg) {
@@ -824,6 +870,102 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         cleanupAndResolve('quit');
         return;
       }
+
+      // Number keys 1..8 select an individual cable for tensioning; 0 returns to normal flight
+      if (/^[1-8]$/.test(key)) {
+        const id = Number(key);
+        if (motors[id]) {
+          haltMotionKeepHold();
+          state.trimMotorId = id;
+          state.status = `TENSION M${id} (${motors[id].pulley}) selected — T/↑/+ tighten, ↓/- loosen, ←/→ step, 0/Esc exit.`;
+          renderHud();
+        }
+        return;
+      }
+      if (key === '0' && state.trimMotorId) {
+        state.trimMotorId = null;
+        state.status = 'Exited tension mode — W/A/S/D = XY, ↑/↓ = Z.';
+        renderHud();
+        return;
+      }
+
+      // Individual cable tension mode key handling
+      if (state.trimMotorId) {
+        const id = state.trimMotorId;
+        const m = motors[id];
+        const trimMm = TRIM_SIZES_MM[state.trimStepIdx];
+        const kl = key.toLowerCase();
+        if (key === '\u001b[A' || kl === 't' || key === '+' || key === '=') {
+          trimSingleMotor(id, +trimMm);
+          return;
+        }
+        if (key === '\u001b[B' || key === '-' || key === '_') {
+          trimSingleMotor(id, -trimMm);
+          return;
+        }
+        if (key === '\u001b[C') {
+          state.trimStepIdx = clamp(state.trimStepIdx + 1, 0, TRIM_SIZES_MM.length - 1);
+          state.status = `Trim step -> ${TRIM_SIZES_MM[state.trimStepIdx]} mm`;
+          renderHud();
+          return;
+        }
+        if (key === '\u001b[D') {
+          state.trimStepIdx = clamp(state.trimStepIdx - 1, 0, TRIM_SIZES_MM.length - 1);
+          state.status = `Trim step -> ${TRIM_SIZES_MM[state.trimStepIdx]} mm`;
+          renderHud();
+          return;
+        }
+        if (kl === 'f') {
+          m.reelDir = -m.reelDir;
+          if (m.cfg) m.cfg.reelDir = m.reelDir;
+          try { saveBoardConfig(boardConfig); } catch {}
+          state.status = `Flipped M${id} (${m.pulley}) reel-in direction -> ${m.reelDir > 0 ? '+IN' : '-IN'} (saved).`;
+          renderHud();
+          return;
+        }
+        if (key === '\t' || key === '\u001b' || key === '\r' || key === '\n') {
+          state.trimMotorId = null;
+          state.status = 'Exited tension mode — W/A/S/D = XY, ↑/↓ = Z.';
+          renderHud();
+          return;
+        }
+        if (kl === 'h') {
+          haltMotionKeepHold();
+          state.pos = kinCfg.homePos.slice();
+          state.rot = (kinCfg.homeRotDeg || [0, 0, 0]).slice();
+          state.trimmedMm = {};
+          sync.resetHome({ pos: state.pos, rot: state.rot });
+          state.lastErrorsMm = {};
+          state.lastWrench = checkPoseFeasible({ pos: state.pos, rot: state.rot }, kinCfg).wrench;
+          state.status = `Home zeroed at (${state.pos.join(', ')}) mm — trims & accumulators reset.`;
+          renderHud();
+          return;
+        }
+        if (kl === 'x') {
+          haltMotionKeepHold();
+          for (const b of boards) {
+            if (!opts.sim) b.client.send('STOP');
+          }
+          for (const mo of Object.values(motors)) mo.held = false;
+          state.allHeld = false;
+          state.trimMotorId = null;
+          state.status = 'E-STOP RELEASED — all 8 motors FREE.';
+          renderHud();
+          return;
+        }
+        if (kl === 'q') {
+          haltMotionKeepHold('Stopping & exiting...');
+          cleanupAndResolve('quit');
+          return;
+        }
+        if (kl === 'm') {
+          haltMotionKeepHold('Opening pulley mapping wizard...');
+          cleanupAndResolve('remap');
+          return;
+        }
+        return;
+      }
+
       if (key === '\u001b[A') { triggerMoveInput(0, 0, +1); return; } // Up arrow -> +Z
       if (key === '\u001b[B') { triggerMoveInput(0, 0, -1); return; } // Down arrow -> -Z
       if (key === '\u001b[C') { // Right arrow -> speed / step up
@@ -903,6 +1045,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         haltMotionKeepHold();
         state.pos = kinCfg.homePos.slice();
         state.rot = (kinCfg.homeRotDeg || [0, 0, 0]).slice();
+        state.trimmedMm = {};
         sync.resetHome({ pos: state.pos, rot: state.rot });
         state.lastErrorsMm = {};
         state.lastWrench = checkPoseFeasible({ pos: state.pos, rot: state.rot }, kinCfg).wrench;
@@ -976,10 +1119,11 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
-    console.log('Usage: node kinematics_cli.js [--ports=COM7,COM13,COM11,COM14] [--skip-map] [--sim] [--check] [--speed=30]');
+    console.log('Usage: cdpr [--ports=COM7,COM13,COM11,COM14] [--map] [--skip-map] [--sim] [--check] [--speed=30]');
     console.log('');
-    console.log('  Step 1: Interactive motor-by-motor pulley routing wizard (with live cable wiggle test).');
-    console.log('  Step 2: Exact zero-drift 8-cable kinematics controller (WASD = XY, Up/Down = Z).');
+    console.log('  Uses the saved motor-to-pulley mapping from boards.json automatically.');
+    console.log('  Pass --map (or press M inside the app) to re-run the pulley routing wizard.');
+    console.log('  Press 1-8 inside the app to tension/loosen any individual cable.');
     return;
   }
 
@@ -1150,8 +1294,17 @@ async function main() {
       return;
     }
 
-    // Interactive lifecycle: Pulley Wizard -> WASD/Arrow Flight (can press M anytime to remap)
-    let runWizard = !opts.skipMap;
+    // Automatically reuse the saved pulley mapping from boards.json when all connected
+    // motors have valid, unique corners. Pass --map (or press M in the HUD) to remap.
+    const motorIdsAll = Object.keys(motors).map(Number);
+    const savedCorners = motorIdsAll
+      .map((id) => motors[id].cfg?.corner)
+      .filter((c) => c && kinCfg.pulleys[c]);
+    const hasCompleteSavedMap =
+      savedCorners.length === motorIdsAll.length &&
+      new Set(savedCorners).size === motorIdsAll.length;
+
+    let runWizard = opts.forceMap || (!opts.skipMap && !hasCompleteSavedMap);
     while (true) {
       if (runWizard) {
         const ok = await runPulleyMappingWizard(motors, boardConfig, kinCfg, sync, opts.sim);

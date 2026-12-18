@@ -5,8 +5,24 @@
       "serial": "4250304B38353816",
       "fallbackPort": "COM7",
       "motors": [
-        { "ch": 1, "fullSteps": 200, "reelDir": 1,  "dirVerified": true, "fixedMres": null, "sgThresh": 80, "corner": "TOP_FR" },
-        { "ch": 2, "fullSteps": 200, "reelDir": -1, "dirVerified": true, "fixedMres": null, "sgThresh": 80, "corner": "BOT_FR" }
+        {
+          "ch": 1,
+          "fullSteps": 200,
+          "reelDir": 1,
+          "dirVerified": true,
+          "fixedMres": null,
+          "sgThresh": 80,
+          "corner": "TOP_FL"
+        },
+        {
+          "ch": 2,
+          "fullSteps": 200,
+          "reelDir": -1,
+          "dirVerified": true,
+          "fixedMres": null,
+          "sgThresh": 80,
+          "corner": "BOT_FL"
+        }
       ]
     },
     {
@@ -14,8 +30,24 @@
       "serial": "4250304B38353815",
       "fallbackPort": "COM13",
       "motors": [
-        { "ch": 1, "fullSteps": 200, "reelDir": 1, "dirVerified": true, "fixedMres": 8,  "sgThresh": null, "corner": "TOP_BR" },
-        { "ch": 2, "fullSteps": 200, "reelDir": 1, "dirVerified": true, "fixedMres": 32, "sgThresh": null, "corner": "BOT_BR" }
+        {
+          "ch": 1,
+          "fullSteps": 200,
+          "reelDir": 1,
+          "dirVerified": true,
+          "fixedMres": 8,
+          "sgThresh": null,
+          "corner": "BOT_FR"
+        },
+        {
+          "ch": 2,
+          "fullSteps": 200,
+          "reelDir": -1,
+          "dirVerified": true,
+          "fixedMres": 32,
+          "sgThresh": null,
+          "corner": "TOP_FR"
+        }
       ]
     },
     {
@@ -23,8 +55,24 @@
       "serial": "4250304B38353817",
       "fallbackPort": "COM11",
       "motors": [
-        { "ch": 1, "fullSteps": 200, "reelDir": -1, "dirVerified": true, "fixedMres": null, "sgThresh": 70, "corner": "TOP_BL" },
-        { "ch": 2, "fullSteps": 200, "reelDir": 1,  "dirVerified": true, "fixedMres": null, "sgThresh": 80, "corner": "BOT_BL" }
+        {
+          "ch": 1,
+          "fullSteps": 200,
+          "reelDir": -1,
+          "dirVerified": true,
+          "fixedMres": null,
+          "sgThresh": 70,
+          "corner": "BOT_BR"
+        },
+        {
+          "ch": 2,
+          "fullSteps": 200,
+          "reelDir": 1,
+          "dirVerified": true,
+          "fixedMres": null,
+          "sgThresh": 80,
+          "corner": "TOP_BR"
+        }
       ]
     },
     {
@@ -32,8 +80,24 @@
       "serial": "7&1A6ECBB5&0&4",
       "fallbackPort": "COM14",
       "motors": [
-        { "ch": 1, "fullSteps": 200, "reelDir": 1, "dirVerified": true, "fixedMres": null, "sgThresh": 80, "corner": "TOP_FL" },
-        { "ch": 2, "fullSteps": 200, "reelDir": 1, "dirVerified": true, "fixedMres": null, "sgThresh": 80, "corner": "BOT_FL" }
+        {
+          "ch": 1,
+          "fullSteps": 200,
+          "reelDir": 1,
+          "dirVerified": true,
+          "fixedMres": null,
+          "sgThresh": 80,
+          "corner": "BOT_BL"
+        },
+        {
+          "ch": 2,
+          "fullSteps": 200,
+          "reelDir": 1,
+          "dirVerified": true,
+          "fixedMres": null,
+          "sgThresh": 80,
+          "corner": "TOP_BL"
+        }
       ]
     }
   ]
