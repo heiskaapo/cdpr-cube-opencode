@@ -317,6 +317,8 @@ let lastQrText = '';
 let autoCollapsedQr = false;
 let camStreamAttached = false;
 let phoneImuActive = false;
+let activeKeyMotor = null; // { id, dir } when holding Digit1..Digit8 (+ optional Shift)
+let reelChain = Promise.resolve();
 const imuTargetQuat = new THREE.Quaternion();
 const smoothImuAcc = new THREE.Vector3();
 
@@ -569,19 +571,68 @@ function sendDriveNow() {
   post('/api/drive', axes).catch(() => {});
 }
 
+function sendReelQueued(motorId, dir) {
+  reelChain = reelChain
+    .then(() => post('/api/tension/reel', { motorId, dir }))
+    .catch(() => {});
+  return reelChain;
+}
+
+function stopActiveKeyMotor() {
+  if (!activeKeyMotor) return;
+  const { id } = activeKeyMotor;
+  activeKeyMotor = null;
+  sendReelQueued(id, 0);
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   if (e.code === 'Space') {
     e.preventDefault();
     heldKeys.clear();
     updateKeyCaps();
+    activeKeyMotor = null;
     post('/api/rig/estop', { release: false });
     return;
   }
+
+  // Number keys 1..8 = spin M1..M8 IN while held; Shift + 1..8 = spin OUT while held
+  // Uses e.code (Digit1..Digit8) so Shift works identically on Nordic/Finnish and US layouts!
+  const dm = /^Digit([1-8])$/.exec(e.code);
+  if (dm) {
+    e.preventDefault();
+    const id = Number(dm[1]);
+    const dir = e.shiftKey ? -1 : 1;
+    if (!activeKeyMotor || activeKeyMotor.id !== id || activeKeyMotor.dir !== dir) {
+      if (activeKeyMotor && activeKeyMotor.id !== id) {
+        sendReelQueued(activeKeyMotor.id, 0);
+      }
+      activeKeyMotor = { id, dir };
+      sendReelQueued(id, dir);
+    }
+    return;
+  }
+
+  // If Shift is pressed while already holding a motor number key, flip its spin direction live to OUT
+  if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && activeKeyMotor && activeKeyMotor.dir !== -1) {
+    activeKeyMotor.dir = -1;
+    sendReelQueued(activeKeyMotor.id, -1);
+    return;
+  }
+
   if (!e.repeat) {
-    if (e.code === 'Digit1') { post('/api/speed', { speedMmS: 20 }); return; }
-    if (e.code === 'Digit2') { post('/api/speed', { speedMmS: 40 }); return; }
-    if (e.code === 'Digit3') { post('/api/speed', { speedMmS: 65 }); return; }
+    if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
+      const cur = appState?.pilot?.speedMmS || 40;
+      const next = cur > 40 ? 40 : 20;
+      post('/api/speed', { speedMmS: next });
+      return;
+    }
+    if (e.code === 'Equal' || e.code === 'NumpadAdd') {
+      const cur = appState?.pilot?.speedMmS || 40;
+      const next = cur < 40 ? 40 : 65;
+      post('/api/speed', { speedMmS: next });
+      return;
+    }
     if (e.code === 'KeyH') { post('/api/home-level', { recenter: true }); return; }
     if (e.code === 'KeyT') { drawer.classList.toggle('hidden'); return; }
   }
@@ -594,6 +645,20 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  const dm = /^Digit([1-8])$/.exec(e.code);
+  if (dm) {
+    const id = Number(dm[1]);
+    if (activeKeyMotor && activeKeyMotor.id === id) {
+      stopActiveKeyMotor();
+    }
+    return;
+  }
+  // If Shift is released while still holding a number key, flip back to IN cleanly
+  if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && activeKeyMotor && activeKeyMotor.dir !== 1) {
+    activeKeyMotor.dir = 1;
+    sendReelQueued(activeKeyMotor.id, 1);
+    return;
+  }
   if (heldKeys.delete(e.code)) {
     updateKeyCaps();
     sendDriveNow();
@@ -601,6 +666,7 @@ window.addEventListener('keyup', (e) => {
 });
 
 window.addEventListener('blur', () => {
+  stopActiveKeyMotor();
   if (heldKeys.size > 0) {
     heldKeys.clear();
     updateKeyCaps();
