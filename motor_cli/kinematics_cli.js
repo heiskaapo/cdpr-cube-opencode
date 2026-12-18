@@ -26,6 +26,65 @@ const {
 } = require('./phone_imu_bridge');
 const { runUnifiedAutoCalibrate } = require('./auto_calibrate');
 
+// Lightweight HTTP client used when persistent `cdpr-hub` is already running on :8789
+// so restarting/updating `cdpr` NEVER drops your phone camera or gyroscope stream!
+class RemotePhoneBridge {
+  constructor(baseUrl = 'http://127.0.0.1:8789') {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.latestSnap = {
+      online: false, sampleRateHz: 0, camOnline: false, camFps: 0,
+      tunnelUrl: null, localUrl: `${this.baseUrl}/phone`, camViewerUrl: `${this.baseUrl}/cam`,
+      latest: { roll: 0, pitch: 0, alpha: 0, ax: 0, ay: 0, az: 9.81, rx: 0, ry: 0, rz: 0 },
+      vision: { ok: false, fresh: false, angleDeg: 0, centerY: 0.5, topEdgeY: 0.4, botEdgeY: 0.6, widthPx: 0, taperPx: 0, confidence: 0, cross: { ok: false, x: 0.5, y: 0.5, area: 0 }, target: null },
+    };
+    this.connected = false;
+    this.homingTarget = null;
+    this.latestJpeg = null;
+    this._timer = setInterval(() => this._poll(), 120);
+  }
+  async _poll() {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/status`);
+      if (!res.ok) return;
+      const s = await res.json();
+      this.latestSnap = s;
+      this.connected = Boolean(s.online);
+      if (s.vision && s.vision.target) this.homingTarget = s.vision.target;
+    } catch {}
+  }
+  getSnapshot() { return this.latestSnap; }
+  getVisionSnapshot() { return this.latestSnap.vision || { ok: false }; }
+  setRobotState(state) {
+    fetch(`${this.baseUrl}/api/robot`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) }).catch(() => {});
+  }
+  setCalibrationState(cal) {
+    fetch(`${this.baseUrl}/api/calibration`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cal) }).catch(() => {});
+  }
+  openCameraWindow() {
+    const url = `${this.baseUrl}/cam`;
+    try {
+      spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    } catch {}
+  }
+  stop() {
+    clearInterval(this._timer);
+    // Deliberately do NOT stop `cdpr-hub` — keep phone stream alive!
+  }
+}
+
+async function isHubRunning(baseUrl = 'http://127.0.0.1:8789') {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 500);
+  try {
+    const res = await fetch(`${baseUrl}/api/status`, { signal: ctrl.signal });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
 const MAX_RATE_HZ = 36000;
@@ -1660,9 +1719,18 @@ async function main() {
       savedCorners.length === motorIdsAll.length &&
       new Set(savedCorners).size === motorIdsAll.length;
 
-    // Start built-in Phone Gyroscope + Camera + 3D Spatial Viewer HTTP + Cloudflare HTTPS tunnel
+    // Reuse persistent `cdpr-hub` if already running (NEVER drops the phone stream!);
+    // otherwise start a local embedded PhoneImuBridge.
     if (!opts.noPhone) {
-      phoneBridge = new PhoneImuBridge();
+      const hubUrl = process.env.CDPR_HUB_URL || 'http://127.0.0.1:8789';
+      const hubUp = await isHubRunning(hubUrl);
+      if (hubUp) {
+        phoneBridge = new RemotePhoneBridge(hubUrl);
+        await phoneBridge._poll();
+      } else {
+        phoneBridge = new PhoneImuBridge();
+        await phoneBridge.start();
+      }
       phoneBridge.setRobotState({
         pos: [kinCfg.homePos[0], kinCfg.homePos[1], getTuning(kinCfg).startZMm],
         bounds: kinCfg.bounds,
@@ -1675,8 +1743,7 @@ async function main() {
           held: motors[id].held,
         })),
       });
-      await phoneBridge.start();
-      if (!opts.noCam) {
+      if (!opts.noCam && !hubUp) {
         phoneBridge.openCameraWindow();
       }
     }

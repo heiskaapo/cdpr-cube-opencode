@@ -619,6 +619,40 @@ class PhoneImuBridge {
           return;
         }
 
+        if (p === '/api/calibration' && req.method === 'POST') {
+          let body = '';
+          req.on('data', (chunk) => { body += chunk; if (body.length > 65536) req.destroy(); });
+          req.on('end', () => {
+            try {
+              const d = JSON.parse(body || '{}');
+              this.setCalibrationState(d);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true }));
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'bad json' }));
+            }
+          });
+          return;
+        }
+
+        if (p === '/api/robot' && req.method === 'POST') {
+          let body = '';
+          req.on('data', (chunk) => { body += chunk; if (body.length > 65536) req.destroy(); });
+          req.on('end', () => {
+            try {
+              const d = JSON.parse(body || '{}');
+              this.setRobotState(d);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true }));
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'bad json' }));
+            }
+          });
+          return;
+        }
+
         if (p === '/api/status' && req.method === 'GET') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(this.getSnapshot()));
