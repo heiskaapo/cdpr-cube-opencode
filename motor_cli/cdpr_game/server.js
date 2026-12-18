@@ -261,7 +261,7 @@ class XiaoClient {
 // ---------------------------------------------------------------------------
 const sseClients = new Set();
 const mjpegClients = new Set();
-let tunnelUrl = null;
+let tunnelUrl = process.env.TUNNEL_URL || null;
 let tunnelProc = null;
 
 const phone = {
@@ -336,11 +336,19 @@ function broadcast(event, data) {
   }
 }
 
+function tiltFromGravity(gx, gy, gz) {
+  const roll = (Math.atan2(gx, Math.hypot(gy, gz)) * 180) / Math.PI;
+  const pitch = (Math.atan2(gy, Math.hypot(gx, gz)) * 180) / Math.PI;
+  return { roll, pitch };
+}
+
 function getLiveHorizonDeg() {
   const s = phone.latest;
-  const gMag = Math.hypot(s.gx || 0, s.gy || 0, s.gz || 9.81) || 9.81;
-  const roll = (Math.atan2(s.gx || 0, s.gz || 9.81) * 180) / Math.PI;
-  const pitch = (Math.atan2(s.gy || 0, s.gz || 9.81) * 180) / Math.PI;
+  const gx = s.gx || 0;
+  const gy = s.gy || 0;
+  const gz = s.gz || 9.81;
+  const gMag = Math.hypot(gx, gy, gz) || 9.81;
+  const { roll, pitch } = tiltFromGravity(gx, gy, gz);
   return {
     roll: Number(roll.toFixed(1)),
     pitch: Number(pitch.toFixed(1)),
@@ -448,6 +456,7 @@ function publicState() {
     homing: {
       running: homing.running,
       stage: homing.stage,
+      imuJac: homing.imuJac,
     },
     motors: getMotorListForUi(),
     bounds: BOUNDS,
@@ -982,10 +991,72 @@ async function readAveragedTilt(windowMs = 240) {
   gx /= samples.length;
   gy /= samples.length;
   gz /= samples.length;
-  const roll = (Math.atan2(gx, gz) * 180) / Math.PI;
-  const pitch = (Math.atan2(gy, gz) * 180) / Math.PI;
+  const { roll, pitch } = tiltFromGravity(gx, gy, gz);
   const yaw = ((Math.atan2(sinA, cosA) * 180) / Math.PI + 360) % 360;
   return { roll, pitch, yaw };
+}
+
+function solveDampedStep(J, rollErr, pitchErr, lambda = 0.15) {
+  // Solve (J^T J + lambda * I) * [dR, dP]^T = J^T * [-rollErr, -pitchErr]^T
+  // Never blows up even when det(J) is small!
+  const a11 = J.j11 * J.j11 + J.j21 * J.j21 + lambda;
+  const a12 = J.j11 * J.j12 + J.j21 * J.j22;
+  const a22 = J.j12 * J.j12 + J.j22 * J.j22 + lambda;
+  const b1 = -(J.j11 * rollErr + J.j21 * pitchErr);
+  const b2 = -(J.j12 * rollErr + J.j22 * pitchErr);
+  const d = a11 * a22 - a12 * a12;
+  if (Math.abs(d) < 1e-6) return { dR: 0, dP: 0 };
+  return {
+    dR: (a22 * b1 - a12 * b2) / d,
+    dP: (-a12 * b1 + a11 * b2) / d,
+  };
+}
+
+async function probeImuJacobian(baseTilt) {
+  const probeDeg = 5.0; // Large enough (~3-5 mm cable motion) to clear slack & backlash cleanly
+  const pSave = pilot.pos.slice();
+  const rSave = pilot.rot.slice();
+
+  pilot.status = `Homing: probing roll axis (+${probeDeg}°)...`;
+  pushState();
+  await movePoseSmooth(pSave, [rSave[0] + probeDeg, rSave[1], rSave[2]], 520, () => homing.abort);
+  if (homing.abort) return null;
+  await sleep(220);
+  const tRoll = await readAveragedTilt(240);
+  await movePoseSmooth(pSave, rSave, 520, () => homing.abort);
+  if (homing.abort) return null;
+  await sleep(220);
+  const midTilt = await readAveragedTilt(220);
+
+  pilot.status = `Homing: probing pitch axis (+${probeDeg}°)...`;
+  pushState();
+  await movePoseSmooth(pSave, [rSave[0], rSave[1] + probeDeg, rSave[2]], 520, () => homing.abort);
+  if (homing.abort) return null;
+  await sleep(220);
+  const tPitch = await readAveragedTilt(240);
+  await movePoseSmooth(pSave, rSave, 520, () => homing.abort);
+  if (homing.abort) return null;
+  await sleep(220);
+
+  const j11 = (tRoll.roll - baseTilt.roll) / probeDeg;
+  const j21 = (tRoll.pitch - baseTilt.pitch) / probeDeg;
+  const j12 = (tPitch.roll - midTilt.roll) / probeDeg;
+  const j22 = (tPitch.pitch - midTilt.pitch) / probeDeg;
+  const n1 = Math.hypot(j11, j21);
+  const n2 = Math.hypot(j12, j22);
+  const det = j11 * j22 - j12 * j21;
+  const sinAngle = (n1 > 1e-4 && n2 > 1e-4) ? Math.abs(det) / (n1 * n2) : 0;
+
+  console.log(
+    `[HOMING] Probe J=[[${j11.toFixed(2)}, ${j12.toFixed(2)}], [${j21.toFixed(2)}, ${j22.toFixed(2)}]] ` +
+    `n1=${n1.toFixed(2)} n2=${n2.toFixed(2)} det=${det.toFixed(2)} sin=${sinAngle.toFixed(2)}`
+  );
+
+  // Physical rigid body check: both axes must respond (>= 0.2 deg/deg) and be reasonably independent
+  if (n1 >= 0.2 && n2 >= 0.2 && Math.abs(det) >= 0.12 && sinAngle >= 0.3) {
+    return { j11, j12, j21, j22, det };
+  }
+  return null;
 }
 
 async function runHomeAndLevel(opts = {}) {
@@ -1012,7 +1083,7 @@ async function runHomeAndLevel(opts = {}) {
         const dur = clamp(Math.round(Math.max(dist / 35, yawErr / 15) * 1000), 450, 4000);
         pilot.status = `Homing: moving smoothly to center (0, 0, 240 mm) & yaw 0°...`;
         pushState();
-        await movePoseSmooth([...CUBE_CENTER], [0, 0, 0], dur, () => homing.abort);
+        await movePoseSmooth([...CUBE_CENTER], [pilot.rot[0], pilot.rot[1], 0], dur, () => homing.abort);
       }
     }
 
@@ -1022,7 +1093,7 @@ async function runHomeAndLevel(opts = {}) {
       return;
     }
 
-    // Step 2: Closed-loop Horizon Leveling via phone IMU gravity
+    // Step 2: Closed-loop Horizon Leveling via phone IMU gravity (with strict monotonicity & rollback!)
     const imuLive = phone.lastSeenMs > 0 && (Date.now() - phone.lastSeenMs) < 4500;
     if (!imuLive) {
       homing.stage = 'done';
@@ -1036,67 +1107,113 @@ async function runHomeAndLevel(opts = {}) {
     await sleep(220);
     let tilt = await readAveragedTilt(240);
 
-    // Auto-identify 2x2 mapping from cradle (dRoll, dPitch) -> phone (dImuRoll, dImuPitch)
+    let reprobedThisRun = false;
     if (!homing.imuJac && (Math.abs(tilt.roll) >= 0.8 || Math.abs(tilt.pitch) >= 0.8)) {
-      pilot.status = 'Homing: sensing phone orientation in cradle (2.5° gentle probe)...';
-      pushState();
-      const baseTilt = tilt;
-      const pSave = pilot.pos.slice();
-      const rSave = pilot.rot.slice();
-
-      // Probe +2.5 deg cradle roll
-      await movePoseSmooth(pSave, [rSave[0] + 2.5, rSave[1], rSave[2]], 420, () => homing.abort);
-      await sleep(180);
-      const tRoll = await readAveragedTilt(220);
-      await movePoseSmooth(pSave, rSave, 420, () => homing.abort);
-      await sleep(180);
-
-      // Probe +2.5 deg cradle pitch
-      await movePoseSmooth(pSave, [rSave[0], rSave[1] + 2.5, rSave[2]], 420, () => homing.abort);
-      await sleep(180);
-      const tPitch = await readAveragedTilt(220);
-      await movePoseSmooth(pSave, rSave, 420, () => homing.abort);
-      await sleep(180);
-
-      const j11 = (tRoll.roll - baseTilt.roll) / 2.5;
-      const j21 = (tRoll.pitch - baseTilt.pitch) / 2.5;
-      const j12 = (tPitch.roll - baseTilt.roll) / 2.5;
-      const j22 = (tPitch.pitch - baseTilt.pitch) / 2.5;
-      const det = j11 * j22 - j12 * j21;
-      if (Math.abs(det) > 0.08) {
-        homing.imuJac = { j11, j12, j21, j22, det };
-      } else {
-        // Fallback identity if probe was damped by slack
-        homing.imuJac = { j11: 1, j12: 0, j21: 0, j22: 1, det: 1 };
-      }
-      tilt = await readAveragedTilt(220);
+      homing.imuJac = await probeImuJacobian(tilt);
+      reprobedThisRun = true;
+      if (!homing.abort) tilt = await readAveragedTilt(240);
     }
 
-    // Closed-loop horizon leveling iterations (target < 0.8 deg on BOTH roll & pitch!)
-    for (let iter = 1; iter <= 10; iter++) {
+    // Closed-loop leveling with HARD divergence rollback — impossible to run away!
+    let stoppedUnsafely = false;
+    let stallCount = 0;
+    let gainScale = 0.8;
+
+    for (let iter = 1; iter <= 18; iter++) {
       if (homing.abort) break;
+      const errBefore = Math.hypot(tilt.roll, tilt.pitch);
       if (Math.abs(tilt.roll) < 0.8 && Math.abs(tilt.pitch) < 0.8) break;
 
-      const J = homing.imuJac || { j11: 1, j12: 0, j21: 0, j22: 1, det: 1 };
-      // Solve J * [dCradleRoll, dCradlePitch] = [-tilt.roll, -tilt.pitch] with gentle 0.75 damping gain
-      const gain = 0.75;
-      const rawDR = (-tilt.roll * J.j22 + tilt.pitch * J.j12) / J.det;
-      const rawDP = (tilt.roll * J.j21 - tilt.pitch * J.j11) / J.det;
-      const dR = clamp(rawDR * gain, -3.5, 3.5);
-      const dP = clamp(rawDP * gain, -3.5, 3.5);
+      if (!homing.imuJac) {
+        if (!reprobedThisRun) {
+          homing.imuJac = await probeImuJacobian(tilt);
+          reprobedThisRun = true;
+          if (!homing.abort) tilt = await readAveragedTilt(240);
+        }
+        if (!homing.imuJac) {
+          stoppedUnsafely = true;
+          break;
+        }
+      }
 
-      pilot.status = `Leveling horizon (${iter}/10): roll ${tilt.roll.toFixed(1)}°, pitch ${tilt.pitch.toFixed(1)}°...`;
+      const J = homing.imuJac;
+      const { dR: rawDR, dP: rawDP } = solveDampedStep(J, tilt.roll, tilt.pitch, 0.15);
+      const maxStep = errBefore > 15 ? 8.0 : 4.0;
+      const stepMag = Math.hypot(rawDR * gainScale, rawDP * gainScale);
+      const scale = stepMag > maxStep ? maxStep / stepMag : 1.0;
+      const dR = rawDR * gainScale * scale;
+      const dP = rawDP * gainScale * scale;
+
+      if (Math.hypot(dR, dP) < 0.25) break;
+
+      pilot.status = `Leveling (${iter}/18): roll ${tilt.roll.toFixed(1)}°, pitch ${tilt.pitch.toFixed(1)}°...`;
       pushState();
 
       const curP = pilot.pos.slice();
-      const curR = pilot.rot.slice();
-      await movePoseSmooth(curP, [curR[0] + dR, curR[1] + dP, curR[2]], 480, () => homing.abort);
-      await sleep(200);
-      tilt = await readAveragedTilt(220);
+      const prevR = pilot.rot.slice();
+      const durMs = clamp(Math.round(Math.hypot(dR, dP) * 95), 380, 800);
+      await movePoseSmooth(curP, [prevR[0] + dR, prevR[1] + dP, prevR[2]], durMs, () => homing.abort);
+      if (homing.abort) break;
+      await sleep(220);
+      const nextTilt = await readAveragedTilt(240);
+      const errAfter = Math.hypot(nextTilt.roll, nextTilt.pitch);
+
+      console.log(
+        `[HOMING] iter=${iter} cmd=(${dR.toFixed(1)}, ${dP.toFixed(1)}) ` +
+        `tilt=(${tilt.roll.toFixed(1)}, ${tilt.pitch.toFixed(1)}) -> (${nextTilt.roll.toFixed(1)}, ${nextTilt.pitch.toFixed(1)}) ` +
+        `err ${errBefore.toFixed(1)} -> ${errAfter.toFixed(1)}`
+      );
+
+      // HARD MONOTONICITY GUARD: if tilt got worse, UNDO immediately & re-probe once!
+      if (errAfter > errBefore + 0.6) {
+        pilot.status = `Tilt worsened (${errBefore.toFixed(1)}° -> ${errAfter.toFixed(1)}°) — rolling back safely...`;
+        pushState();
+        await movePoseSmooth(curP, prevR, durMs, () => homing.abort);
+        await sleep(220);
+        tilt = await readAveragedTilt(240);
+        homing.imuJac = null;
+        if (!reprobedThisRun && !homing.abort) {
+          homing.imuJac = await probeImuJacobian(tilt);
+          reprobedThisRun = true;
+          gainScale = 0.65;
+          if (!homing.abort) tilt = await readAveragedTilt(240);
+          continue;
+        }
+        stoppedUnsafely = true;
+        break;
+      }
+
+      // Online gentle Broyden Jacobian refinement as cradle geometry moves toward level
+      const cmdNorm2 = dR * dR + dP * dP;
+      if (cmdNorm2 >= 2.25) {
+        const obsDRoll = nextTilt.roll - tilt.roll;
+        const obsDPitch = nextTilt.pitch - tilt.pitch;
+        const predDRoll = J.j11 * dR + J.j12 * dP;
+        const predDPitch = J.j21 * dR + J.j22 * dP;
+        const alpha = 0.3;
+        const nj11 = J.j11 + alpha * ((obsDRoll - predDRoll) * dR) / cmdNorm2;
+        const nj12 = J.j12 + alpha * ((obsDRoll - predDRoll) * dP) / cmdNorm2;
+        const nj21 = J.j21 + alpha * ((obsDPitch - predDPitch) * dR) / cmdNorm2;
+        const nj22 = J.j22 + alpha * ((obsDPitch - predDPitch) * dP) / cmdNorm2;
+        const ndet = nj11 * nj22 - nj12 * nj21;
+        if (Math.abs(ndet) >= 0.12) {
+          homing.imuJac = { j11: nj11, j12: nj12, j21: nj21, j22: nj22, det: ndet };
+        }
+      }
+
+      if (errBefore - errAfter < 0.25) {
+        stallCount++;
+        gainScale = Math.max(0.45, gainScale * 0.75);
+        tilt = nextTilt;
+        if (stallCount >= 3) break;
+      } else {
+        stallCount = 0;
+        tilt = nextTilt;
+      }
     }
 
     // Optional compass-assisted yaw alignment if user previously saved a parallel robot heading
-    if (!homing.abort && pilot.homeAlphaDeg !== null) {
+    if (!homing.abort && !stoppedUnsafely && pilot.homeAlphaDeg !== null) {
       const yawDiff = wrapDeg180(pilot.homeAlphaDeg - tilt.yaw);
       if (Math.abs(yawDiff) > 2.5 && Math.abs(yawDiff) < 35) {
         pilot.status = `Aligning yaw (${yawDiff.toFixed(1)}° toward saved parallel axis)...`;
@@ -1108,19 +1225,25 @@ async function runHomeAndLevel(opts = {}) {
       }
     }
 
-    // Zero virtual roll/pitch/yaw once levelled at home so future flight stays level & parallel!
-    if (recenter && !homing.abort) {
-      pilot.pos = [...CUBE_CENTER];
+    const levelNow = Math.abs(tilt.roll) < 2.0 && Math.abs(tilt.pitch) < 2.0;
+
+    // Only zero virtual roll/pitch when the cradle actually reached level!
+    if (!homing.abort && levelNow) {
+      if (recenter) pilot.pos = [...CUBE_CENTER];
       pilot.rot = [0, 0, 0];
-    } else if (!homing.abort) {
-      pilot.rot[0] = 0;
-      pilot.rot[1] = 0;
+    } else if (!homing.abort && recenter) {
+      pilot.pos = [...CUBE_CENTER];
     }
 
-    homing.stage = 'done';
-    pilot.status = homing.abort
-      ? 'Homing cancelled.'
-      : `Homed & levelled! Horizon: roll ${tilt.roll.toFixed(1)}°, pitch ${tilt.pitch.toFixed(1)}° at center (0, 0, 240 mm).`;
+    homing.stage = levelNow ? 'done' : 'error';
+    if (homing.abort) {
+      pilot.status = 'Homing cancelled.';
+    } else if (levelNow) {
+      pilot.status = `Homed & levelled! Horizon: roll ${tilt.roll.toFixed(1)}°, pitch ${tilt.pitch.toFixed(1)}° at center (0, 0, 240 mm).`;
+    } else {
+      homing.imuJac = null;
+      pilot.status = `Stopped safely (not level: roll ${tilt.roll.toFixed(1)}°, pitch ${tilt.pitch.toFixed(1)}°) — check cable slack or M3/M4 tension.`;
+    }
   } catch (err) {
     homing.stage = 'error';
     pilot.status = `Homing error: ${err.message}`;
