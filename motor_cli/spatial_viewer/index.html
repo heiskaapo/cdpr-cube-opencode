@@ -91,7 +91,7 @@
     <span id="dot" class="dot"></span>
     <span>X <span id="px" class="val">0.0</span></span>
     <span>Y <span id="py" class="val">0.0</span></span>
-    <span>Z <span id="pz" class="val">169.5</span> <span class="dim">mm</span></span>
+    <span>Z <span id="pz" class="val">135.0</span> <span class="dim">mm</span></span>
     <span class="sep">│</span>
     <span id="tilt" class="dim">R 0.0° · P 0.0°</span>
   </div>
@@ -115,7 +115,7 @@
     import { OrbitControls } from '/vendor/OrbitControls.js';
 
     const MM = 0.001;
-    let centerZ = 169.5;
+    let centerZ = 135.0;
     const cadToThree = (p) => new THREE.Vector3(p[0] * MM, (p[2] - centerZ) * MM, -p[1] * MM);
 
     const wrap = document.getElementById('scene');

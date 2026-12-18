@@ -78,7 +78,7 @@ let feasibleCount = 0;
 let totalCount = 0;
 for (let x = -80; x <= 80; x += 40) {
   for (let y = -40; y <= 40; y += 20) {
-    for (let z = cfg.bounds.zMin + 25; z <= cfg.bounds.zMax - 25; z += 37.5) {
+    for (let z = cfg.bounds.zMin + 60; z <= cfg.bounds.zMax - 60; z += 37.5) {
       totalCount++;
       const chk = checkPoseFeasible({ pos: [x, y, z], rot: [0, 0, 0] }, cfg);
       if (chk.ok) feasibleCount++;

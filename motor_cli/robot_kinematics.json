@@ -1,7 +1,7 @@
 {
   "name": "CDPR Cube 3030 (8-Cable Exact Geometry)",
   "units": "mm",
-  "coordinateFrame": "Z-up; XY centered in 500x500 mm inner opening; Z=0 bottom of lower 3030 rail",
+  "coordinateFrame": "Z-up; XY centered between loops; Z=0 bottom pulley loop plane, Z=270 top pulley loop plane",
   "frame": {
     "railMm": 30.0,
     "innerWidthMm": 500.0,
@@ -9,15 +9,15 @@
     "outerWidthMm": 560.0,
     "outerDepthMm": 560.0,
     "outerHeightMm": 480.0,
-    "botRailTopZMm": 30.0,
-    "topRailBotZMm": 450.0
+    "botRailTopZMm": -4.5,
+    "topRailBotZMm": 274.5
   },
   "spool": {
     "drumRadiusMm": 10.0,
     "pulleyRadiusMm": 0.0
   },
   "tuning": {
-    "startZMm": 169.5,
+    "startZMm": 135.0,
     "xPer100Mm": 0.0,
     "yPer100Mm": 0.0,
     "zTopPer100Mm": 0.0,
@@ -38,14 +38,14 @@
     "minCableGapMm": 6.0,
     "frameMarginMm": 18.0
   },
-  "homePos": [0, 0, 169.5],
+  "homePos": [0, 0, 135.0],
   "homeRotDeg": [0, 0, 0],
   "bounds": {
     "xMin": -120,
     "xMax": 120,
     "yMin": -55,
     "yMax": 55,
-    "zMin": 70,
+    "zMin": 0,
     "zMax": 270,
     "rollMin": -25,
     "rollMax": 25,
@@ -59,56 +59,56 @@
       "num": 1,
       "label": "Top Front-Left",
       "layer": "TOP",
-      "anchor": [-216.0, -160.0, 304.5],
+      "anchor": [-216.0, -160.0, 270.0],
       "lug": [-46.0, -95.0, 5.0]
     },
     "TOP_FR": {
       "num": 2,
       "label": "Top Front-Right",
       "layer": "TOP",
-      "anchor": [216.0, -160.0, 304.5],
+      "anchor": [216.0, -160.0, 270.0],
       "lug": [46.0, -95.0, 5.0]
     },
     "TOP_BR": {
       "num": 3,
       "label": "Top Back-Right",
       "layer": "TOP",
-      "anchor": [216.0, 160.0, 304.5],
+      "anchor": [216.0, 160.0, 270.0],
       "lug": [46.0, 95.0, 5.0]
     },
     "TOP_BL": {
       "num": 4,
       "label": "Top Back-Left",
       "layer": "TOP",
-      "anchor": [-216.0, 160.0, 304.5],
+      "anchor": [-216.0, 160.0, 270.0],
       "lug": [-46.0, 95.0, 5.0]
     },
     "BOT_FL": {
       "num": 5,
       "label": "Bottom Front-Left",
       "layer": "BOT",
-      "anchor": [-216.0, -160.0, 34.5],
+      "anchor": [-216.0, -160.0, 0.0],
       "lug": [-46.0, -95.0, -5.0]
     },
     "BOT_FR": {
       "num": 6,
       "label": "Bottom Front-Right",
       "layer": "BOT",
-      "anchor": [216.0, -160.0, 34.5],
+      "anchor": [216.0, -160.0, 0.0],
       "lug": [46.0, -95.0, -5.0]
     },
     "BOT_BR": {
       "num": 7,
       "label": "Bottom Back-Right",
       "layer": "BOT",
-      "anchor": [216.0, 160.0, 34.5],
+      "anchor": [216.0, 160.0, 0.0],
       "lug": [46.0, 95.0, -5.0]
     },
     "BOT_BL": {
       "num": 8,
       "label": "Bottom Back-Left",
       "layer": "BOT",
-      "anchor": [-216.0, 160.0, 34.5],
+      "anchor": [-216.0, 160.0, 0.0],
       "lug": [-46.0, 95.0, -5.0]
     }
   }

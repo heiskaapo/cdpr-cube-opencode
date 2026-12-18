@@ -531,7 +531,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
   const startHomePos = [kinCfg.homePos[0], kinCfg.homePos[1], initTuning.startZMm];
 
   const TUNE_PARAMS = [
-    { key: 'startZMm',     label: 'Start Z (Home height)', unit: 'mm',       step: 5,   min: 70,  max: 270, target: 'tuning' },
+    { key: 'startZMm',     label: 'Start Z (Home height)', unit: 'mm',       step: 5,   min: 0,   max: 270, target: 'tuning' },
     { key: 'drumRadiusMm', label: 'Spool Drum Radius',     unit: 'mm',       step: 0.2, min: 5,   max: 20,  target: 'spool' },
     { key: 'zTopPer100Mm', label: 'Z-Up TOP Tension Corr', unit: 'mm/100mm', step: 1,   min: -40, max: 60,  target: 'tuning' },
     { key: 'zBotPer100Mm', label: 'Z-Up BOT Tension Corr', unit: 'mm/100mm', step: 1,   min: -40, max: 60,  target: 'tuning' },
