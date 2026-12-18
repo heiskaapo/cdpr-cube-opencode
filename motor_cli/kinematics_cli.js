@@ -16,7 +16,7 @@ const {
   computeTensionCorrectionMm,
   StepSynchronizer,
 } = require('./cdpr_kinematics');
-const { PhoneImuBridge, renderQrTerminal } = require('./phone_imu_bridge');
+const { PhoneImuBridge, renderQrTerminal, saveHomingTarget } = require('./phone_imu_bridge');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -670,16 +670,20 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       const s = snap.latest;
       out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
       if (snap.online || snap.camOnline) {
-        const levelOk = Math.abs(s.roll) < 1.5 && Math.abs(s.pitch) < 1.5;
+        const off = snap.vision?.target?.gyroOffset || { roll: 0, pitch: 0 };
+        const zr = s.roll - (off.roll || 0);
+        const zp = s.pitch - (off.pitch || 0);
+        const levelOk = Math.abs(zr) < 1.5 && Math.abs(zp) < 1.5;
         const lvlColor = levelOk ? C.green : C.yellow;
         const camTag = snap.camOnline ? `${C.green}${snap.camFps}fps${C.reset}` : `${C.dim}no cam${C.reset}`;
+        const beamTag = snap.vision?.ok
+          ? ` ${C.cyan}beam ${snap.vision.widthPx.toFixed(0)}px ${snap.vision.angleDeg >= 0 ? '+' : ''}${snap.vision.angleDeg.toFixed(1)}°${C.reset}`
+          : '';
         out.push(
           `${C.bold}Phone:${C.reset} ${C.green}● LIVE ${padL(snap.sampleRateHz, 2)}Hz${C.reset} (${camTag})  ` +
-          `ωx=${C.cyan}${padL(s.rx.toFixed(1), 6)}${C.reset} ` +
-          `ωy=${C.cyan}${padL(s.ry.toFixed(1), 6)}${C.reset} ` +
-          `ωz=${C.cyan}${padL(s.rz.toFixed(1), 6)}${C.reset} °/s  ` +
-          `│ R=${lvlColor}${padL(s.roll.toFixed(1), 5)}°${C.reset} ` +
-          `P=${lvlColor}${padL(s.pitch.toFixed(1), 5)}°${C.reset}`
+          `ω=(${padL(s.rx.toFixed(0), 3)},${padL(s.ry.toFixed(0), 3)},${padL(s.rz.toFixed(0), 3)})  ` +
+          `R=${lvlColor}${padL(zr.toFixed(1), 5)}°${C.reset} ` +
+          `P=${lvlColor}${padL(zp.toFixed(1), 5)}°${C.reset}${beamTag}`
         );
       } else {
         const urlShow = snap.tunnelUrl ? `${snap.tunnelUrl}  (WLAN: ${snap.localUrl})` : `WLAN: ${snap.localUrl} (starting HTTPS...)`;
@@ -1252,7 +1256,36 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         sync.resetHome({ pos: state.pos, rot: state.rot });
         state.lastErrorsMm = {};
         state.lastWrench = checkPoseFeasible({ pos: state.pos, rot: state.rot }, kinCfg).wrench;
-        state.status = `Home zeroed at (${state.pos.join(', ')}) mm — all 8 cable accumulators reset.`;
+
+        // Also save straight 0-deg beam edges & gyro zero offset when phone/vision is live
+        let extra = '';
+        if (phoneBridge) {
+          const snap = phoneBridge.getSnapshot();
+          if (snap.vision?.ok || snap.online) {
+            const target = {
+              savedAt: new Date().toISOString(),
+              angleDeg: 0.0,
+              measuredAngleDeg: Number((snap.vision.angleDeg || 0).toFixed(2)),
+              centerY: Number((snap.vision.centerY || 0.5).toFixed(4)),
+              topEdgeY: Number((snap.vision.topEdgeY || 0.4).toFixed(4)),
+              botEdgeY: Number((snap.vision.botEdgeY || 0.6).toFixed(4)),
+              widthPx: Number((snap.vision.widthPx || 0).toFixed(1)),
+              taperPx: 0.0,
+              beamRealWidthMm: 30.0,
+              heightMm: tz,
+              gyroOffset: {
+                roll: Number((snap.latest.roll || 0).toFixed(2)),
+                pitch: Number((snap.latest.pitch || 0).toFixed(2)),
+                yaw: Number((snap.latest.alpha || 0).toFixed(1)),
+              },
+              pos: state.pos.slice(),
+            };
+            phoneBridge.homingTarget = target;
+            try { saveHomingTarget(target); } catch {}
+            extra = snap.vision?.ok ? ' + saved beam & gyro zero' : ' + saved gyro zero';
+          }
+        }
+        state.status = `Home zeroed at (${state.pos.join(', ')}) mm${extra}.`;
         renderHud();
         return;
       }
@@ -1265,7 +1298,34 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         }
         if (!state.busy) {
           const tz = getTuning(kinCfg).startZMm;
-          moveSmoothTo([kinCfg.homePos[0], kinCfg.homePos[1], tz], 900, 'Returning Home');
+          await moveSmoothTo([kinCfg.homePos[0], kinCfg.homePos[1], tz], 900, 'Homing');
+
+          // Closed-loop visual Z fine-align if saved beam target & live camera tracker are active
+          if (phoneBridge && !state.abortMove) {
+            const tgt = phoneBridge.homingTarget;
+            if (tgt && tgt.widthPx > 0) {
+              for (let iter = 1; iter <= 18; iter++) {
+                if (state.abortMove) break;
+                const v = phoneBridge.getVisionSnapshot();
+                if (!v.ok) {
+                  state.status = 'Homed kinematically (camera beam not visible for fine align).';
+                  renderHud();
+                  break;
+                }
+                const errY = v.centerY - tgt.centerY; // >0 means beam appears too low -> move UP (+Z)
+                if (Math.abs(errY) < 0.015) {
+                  state.status = `HOMED ✓ Visual beam aligned (${(errY * 100).toFixed(1)}% err, ${v.angleDeg >= 0 ? '+' : ''}${v.angleDeg.toFixed(1)}°).`;
+                  renderHud();
+                  break;
+                }
+                const stepZ = clamp(errY * 60.0, -3.0, 3.0);
+                const nextZ = clamp(state.pos[2] + stepZ, kinCfg.bounds.zMin + 10, kinCfg.bounds.zMax - 15);
+                if (Math.abs(nextZ - state.pos[2]) < 0.15) break;
+                await moveSmoothTo([state.pos[0], state.pos[1], nextZ], 220, `Visual Align #${iter}`);
+                await sleep(160);
+              }
+            }
+          }
         }
         return;
       }
