@@ -282,22 +282,77 @@
         frameGroup.add(wire);
       }
 
-      const hookMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x14532d, roughness: 0.35 });
-      const hookGeo = new THREE.SphereGeometry(0.0065, 12, 12);
+    const hookMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x14532d, roughness: 0.35 });
+    const hookGeo = new THREE.SphereGeometry(0.0065, 12, 12);
 
-      for (const id of ids) {
-        const spec = pList[id];
-        pulleySpecs[id] = spec;
-        const hook = new THREE.Mesh(hookGeo, hookMat);
-        hook.position.copy(cadToThree(spec.anchor));
-        pulleyGroup.add(hook);
+    function makeLabelSprite(text, color = '#e2e8f0') {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 64;
+      const ctx = c.getContext('2d');
+      ctx.font = 'bold 28px ui-monospace, SFMono-Regular, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(7, 11, 18, 0.72)';
+      ctx.beginPath();
+      ctx.roundRect(10, 8, 236, 48, 12);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.fillText(text, 128, 33);
+      const tex = new THREE.CanvasTexture(c);
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+      const sp = new THREE.Sprite(mat);
+      sp.scale.set(0.095, 0.024, 1);
+      return { sp, tex, c, ctx };
+    }
 
-        const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-        const mat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 });
-        const line = new THREE.Line(geo, mat);
-        cableGroup.add(line);
-        cableMeshes[id] = { line, mat, spec };
-      }
+    function updateLabelSprite(entry, text, color = '#e2e8f0') {
+      if (entry.lastText === text && entry.lastColor === color) return;
+      entry.lastText = text;
+      entry.lastColor = color;
+      const { ctx, c, tex } = entry;
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.font = 'bold 28px ui-monospace, SFMono-Regular, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(7, 11, 18, 0.76)';
+      ctx.beginPath();
+      ctx.roundRect(10, 8, 236, 48, 12);
+      ctx.fill();
+      ctx.strokeStyle = color === '#facc15' ? 'rgba(250, 204, 21, 0.65)' : 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.fillText(text, 128, 33);
+      tex.needsUpdate = true;
+    }
+
+    for (const id of ids) {
+      const spec = pList[id];
+      pulleySpecs[id] = spec;
+      const anchorPos = cadToThree(spec.anchor);
+      const hook = new THREE.Mesh(hookGeo, hookMat);
+      hook.position.copy(anchorPos);
+      pulleyGroup.add(hook);
+
+      const lbl = makeLabelSprite(id);
+      const outDir = new THREE.Vector3(
+        Math.sign(spec.anchor[0]) * 0.026,
+        spec.layer === 'TOP' ? 0.024 : -0.024,
+        -Math.sign(spec.anchor[1]) * 0.020
+      );
+      lbl.sp.position.copy(anchorPos).add(outDir);
+      pulleyGroup.add(lbl.sp);
+
+      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+      const mat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 });
+      const line = new THREE.Line(geo, mat);
+      cableGroup.add(line);
+      cableMeshes[id] = { line, mat, spec, lbl };
+    }
     }
 
     function updateScene(s) {
@@ -358,9 +413,16 @@
         entry.line.geometry.attributes.position.needsUpdate = true;
 
         const m = motorByPulley[id];
-        if (m && robot.trimMotorId === m.id) entry.mat.color.setHex(0xfacc15);
-        else if (m && Math.abs(m.hz || 0) > 0) entry.mat.color.setHex(0x38bdf8);
+        const isTrim = Boolean(m && robot.trimMotorId === m.id);
+        const isMoving = Boolean(m && Math.abs(m.hz || 0) > 0);
+        if (isTrim) entry.mat.color.setHex(0xfacc15);
+        else if (isMoving) entry.mat.color.setHex(0x38bdf8);
         else entry.mat.color.setHex(0x34d399);
+        if (entry.lbl) {
+          const text = m ? `M${m.id} ${id}` : id;
+          const color = isTrim ? '#facc15' : (isMoving ? '#38bdf8' : '#e2e8f0');
+          updateLabelSprite(entry.lbl, text, color);
+        }
       }
 
       document.getElementById('px').textContent = pos[0].toFixed(1);
