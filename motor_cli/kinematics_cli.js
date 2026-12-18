@@ -709,7 +709,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       out.push(`          ${C.cyan}1-8${C.reset}=Switch Motor  ${C.cyan}0 / Esc / Tab${C.reset}=Back to Flight  ${C.cyan}H${C.reset}=Zero Home  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
     } else {
       out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}1-8${C.reset}=Trim  ${C.cyan}C${C.reset}=Tune Tension/Z`);
-      out.push(`          ${C.cyan}V${C.reset}=View  ${C.cyan}P${C.reset}=Phone QR  ${C.cyan}O${C.reset}=Cam Win  ${C.cyan}H${C.reset}=Set Home  ${C.cyan}G${C.reset}=Go Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}L${C.reset}=Lock  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}M${C.reset}=Remap  ${C.cyan}Q${C.reset}=Quit`);
+      out.push(`          ${C.cyan}I/K${C.reset}=Pitch  ${C.cyan}V${C.reset}=View  ${C.cyan}P${C.reset}=QR  ${C.cyan}O${C.reset}=Cam  ${C.cyan}H${C.reset}=Level/Save  ${C.cyan}G${C.reset}=Auto-Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
     }
     out.push(`${C.yellow}Status:${C.reset}   ${padR(state.status, 76)}`);
 
@@ -1269,7 +1269,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         const nextRot = [state.rot[0], nextPitch, state.rot[2]];
         await moveSmoothTo(state.pos.slice(), 200, `Pitch ${nextPitch >= 0 ? '+' : ''}${nextPitch.toFixed(1)}°`, nextRot);
         if (state.homingStage === 1) {
-          state.status = `Pitch -> ${nextPitch.toFixed(1)}°. Adjust with I/K, then press H again to save leveled frame.`;
+          state.status = `Pitch -> ${nextPitch.toFixed(1)}° (all locked). Use I/K to level, then press H to save frame.`;
           renderHud();
         }
         return;
