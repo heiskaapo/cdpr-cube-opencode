@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CDPR Learned Reeling Data</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #070b12; color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 20px 24px 40px;
+      min-height: 100vh;
+    }
+    header {
+      display: flex; align-items: baseline; justify-content: space-between;
+      margin-bottom: 18px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 12px;
+    }
+    h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+    .meta { font-size: 12px; color: #94a3b8; font-variant-numeric: tabular-nums; display: flex; gap: 14px; align-items: center; }
+    .meta a { color: #38bdf8; text-decoration: none; border: 1px solid rgba(56,189,248,0.3); padding: 4px 10px; border-radius: 999px; font-size: 11px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .card {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 14px; padding: 14px 16px;
+    }
+    .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 10px; font-weight: 600; }
+    svg.chart { width: 100%; height: 180px; display: block; }
+    .legend { display: flex; gap: 14px; font-size: 11px; color: #94a3b8; margin-top: 6px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+    th { text-align: right; color: #64748b; font-weight: 600; font-size: 10px; text-transform: uppercase; padding: 4px 6px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    th:first-child, th:nth-child(2), td:first-child, td:nth-child(2) { text-align: left; }
+    td { text-align: right; padding: 6px 6px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+    .zoneRow { display: grid; grid-template-columns: 74px 1fr 44px; align-items: center; gap: 10px; margin-bottom: 7px; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .barBg { height: 8px; border-radius: 999px; background: rgba(255,255,255,0.07); overflow: hidden; }
+    .barFill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #34d399, #facc15, #f87171); transition: width 0.25s ease; }
+    .empty { color: #64748b; font-size: 12px; padding: 24px 0; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CDPR Reeling Learning Data</h1>
+    <div class="meta">
+      <span id="metaText">Loading…</span>
+      <a href="/cam">← 3D View</a>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Spool Reeling Evolution (mm / 100 mm)</h2>
+      <svg id="histSvg" class="chart" viewBox="0 0 420 180"></svg>
+      <div class="legend">
+        <span><span class="dot" style="background:#38bdf8"></span>TOP Z corr</span>
+        <span><span class="dot" style="background:#34d399"></span>BOT Z corr</span>
+        <span><span class="dot" style="background:#facc15"></span>Avg bias (mm)</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Where Cables Go Loose (Slack Rate by Zone)</h2>
+      <div id="zones"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Learned Per-Motor Reeling Corrections &amp; Reaction</h2>
+    <div id="motorTable"></div>
+  </div>
+
+  <script>
+    const fmt = (v, d = 2) => (v >= 0 ? '+' : '') + Number(v || 0).toFixed(d);
+
+    function drawHistory(history) {
+      const svg = document.getElementById('histSvg');
+      if (!history || history.length < 2) {
+        svg.innerHTML = `<text x="210" y="95" fill="#64748b" font-size="12" text-anchor="middle">Run cdpr-learn to record box evolution…</text>`;
+        return;
+      }
+      const W = 420, H = 180, padL = 36, padR = 12, padT = 12, padB = 22;
+      const vals = history.flatMap((h) => [h.avgCorrZTop || 0, h.avgCorrZBot || 0, h.avgBiasMm || 0]);
+      const minV = Math.min(-2, ...vals), maxV = Math.max(2, ...vals);
+      const span = Math.max(1, maxV - minV);
+      const mapX = (i) => padL + (i / (history.length - 1)) * (W - padL - padR);
+      const mapY = (v) => padT + (1 - (v - minV) / span) * (H - padT - padB);
+      const pathFor = (key) => history.map((h, i) => `${i === 0 ? 'M' : 'L'}${mapX(i).toFixed(1)},${mapY(h[key] || 0).toFixed(1)}`).join(' ');
+      const y0 = mapY(0);
+
+      svg.innerHTML = `
+        <line x1="${padL}" y1="${y0}" x2="${W - padR}" y2="${y0}" stroke="rgba(255,255,255,0.16)" stroke-dasharray="4 4"/>
+        <text x="4" y="${padT + 8}" fill="#64748b" font-size="10">${maxV.toFixed(1)}</text>
+        <text x="4" y="${y0 + 3}" fill="#94a3b8" font-size="10">0</text>
+        <text x="4" y="${H - padB}" fill="#64748b" font-size="10">${minV.toFixed(1)}</text>
+        <text x="${W / 2}" y="${H - 4}" fill="#64748b" font-size="10" text-anchor="middle">Completed boxes (1 → ${history.length})</text>
+        <path d="${pathFor('avgCorrZTop')}" fill="none" stroke="#38bdf8" stroke-width="2"/>
+        <path d="${pathFor('avgCorrZBot')}" fill="none" stroke="#34d399" stroke-width="2"/>
+        <path d="${pathFor('avgBiasMm')}" fill="none" stroke="#facc15" stroke-width="2"/>
+      `;
+    }
+
+    function renderZones(ax) {
+      const wrap = document.getElementById('zones');
+      if (!ax) { wrap.innerHTML = '<div class="empty">No zone data yet</div>'; return; }
+      const rows = [
+        ['Z Low', ax.zLow], ['Z Mid', ax.zMid], ['Z High', ax.zHigh],
+        ['X Left', ax.xLeft], ['X Right', ax.xRight],
+        ['Y Front', ax.yFront], ['Y Back', ax.yBack],
+      ];
+      wrap.innerHTML = rows.map(([lbl, b]) => {
+        const pct = Math.round(((b && b.slackRate) || 0) * 100);
+        return `<div class="zoneRow"><span>${lbl}</span><div class="barBg"><div class="barFill" style="width:${pct}%"></div></div><span style="text-align:right;color:${pct > 25 ? '#f87171' : '#cbd5e1'}">${pct}%</span></div>`;
+      }).join('');
+    }
+
+    function renderMotors(pm) {
+      const wrap = document.getElementById('motorTable');
+      const ids = Object.keys(pm || {}).map(Number).sort((a, b) => a - b);
+      if (ids.length === 0) { wrap.innerHTML = '<div class="empty">No motor samples yet</div>'; return; }
+      wrap.innerHTML = `
+        <table>
+          <thead><tr>
+            <th>Motor</th><th>Pulley</th><th>Samples</th><th>Avg Score</th>
+            <th>Slack#</th><th>Bias (mm)</th><th>CorrX</th><th>CorrY</th><th>CorrZ</th>
+            <th>ΔTop</th><th>ΔBot</th>
+          </tr></thead>
+          <tbody>
+            ${ids.map((id) => {
+              const m = pm[id];
+              return `<tr>
+                <td><b>M${id}</b></td>
+                <td>${m.pulley}</td>
+                <td>${m.samples}</td>
+                <td>${Number(m.avgScore || 0).toFixed(2)}</td>
+                <td style="color:${m.slackCount > 0 ? '#facc15' : '#64748b'}">${m.slackCount}</td>
+                <td style="color:#facc15">${fmt(m.biasMm)}</td>
+                <td>${fmt(m.corrXPer100Mm, 1)}</td>
+                <td>${fmt(m.corrYPer100Mm, 1)}</td>
+                <td style="color:#38bdf8">${fmt(m.corrZPer100Mm, 1)}</td>
+                <td>${fmt(m.totalReelingDeltaAtTopMm, 2)}</td>
+                <td>${fmt(m.totalReelingDeltaAtBotMm, 2)}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch('/api/learning/summary', { cache: 'no-store' });
+        const s = await res.json();
+        document.getElementById('metaText').textContent =
+          `Pass ${s.passCount || 0} · ${s.boxesCompleted || 0} boxes · ${s.cornersVisited || 0} corners`;
+        drawHistory(s.history || []);
+        renderZones(s.axisStats);
+        renderMotors(s.perMotor);
+      } catch {}
+    }
+    refresh();
+    setInterval(refresh, 1500);
+  </script>
+</body>
+</html>

@@ -116,8 +116,14 @@
       border: 1px solid rgba(255, 255, 255, 0.10);
       font-size: 11px; font-variant-numeric: tabular-nums;
       display: flex; flex-direction: column; gap: 7px;
-      pointer-events: none;
+      pointer-events: auto;
     }
+    #calLink {
+      color: #38bdf8; text-decoration: none; font-size: 10px;
+      border: 1px solid rgba(56, 189, 248, 0.28); padding: 2px 7px; border-radius: 999px;
+      align-self: flex-start;
+    }
+    #calLink:hover { background: rgba(56, 189, 248, 0.16); }
     #calHead { display: flex; justify-content: space-between; align-items: center; }
     #calTitle { font-weight: 600; color: #e2e8f0; text-transform: uppercase; letter-spacing: 0.04em; font-size: 10px; }
     #calPct { color: #38bdf8; font-weight: 600; font-size: 10px; }
@@ -167,6 +173,7 @@
     <div id="calMsg">Press H in cdpr to auto-tension, probe, center &amp; level.</div>
     <div id="calMotors"></div>
     <div id="calNote"></div>
+    <a id="calLink" href="/learn" target="_blank">Reeling Data ↗</a>
   </div>
 
   <div class="hint">Drag to orbit · Scroll to zoom · Click camera to resize</div>
@@ -211,7 +218,9 @@
     const frameGroup = new THREE.Group();
     const pulleyGroup = new THREE.Group();
     const cableGroup = new THREE.Group();
-    scene.add(frameGroup, pulleyGroup, cableGroup);
+    const learnBoxGroup = new THREE.Group();
+    scene.add(frameGroup, pulleyGroup, cableGroup, learnBoxGroup);
+    let lastLearnBoxKey = '';
 
     // End-effector cradle + phone (matches real 92x190 mm cradle, long axis along Y / 32 cm side)
     const cradle = new THREE.Group();
@@ -399,6 +408,34 @@
 
       const pos = Array.isArray(robot.pos) ? robot.pos : [0, 0, centerZ];
       const liveTilt = s.online && s.latest;
+
+      // Render active expanding-box wireframe & current corner target dot during `cdpr-learn`
+      const ab = robot.activeBox;
+      const abKey = ab ? JSON.stringify([ab.dimsMm, ab.cornerIdx]) : '';
+      if (abKey !== lastLearnBoxKey) {
+        lastLearnBoxKey = abKey;
+        learnBoxGroup.clear();
+        if (ab && Array.isArray(ab.dimsMm) && Array.isArray(ab.center)) {
+          const [dx, dy, dz] = ab.dimsMm;
+          const bGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(dx * MM, dz * MM, dy * MM));
+          const bLine = new THREE.LineSegments(bGeo, new THREE.LineBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.7 }));
+          bLine.position.copy(cadToThree(ab.center));
+          learnBoxGroup.add(bLine);
+          const signs = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,1,1],[1,1,1],[1,-1,1],[-1,-1,1]][ab.cornerIdx];
+          if (signs) {
+            const dot = new THREE.Mesh(
+              new THREE.SphereGeometry(0.007, 12, 12),
+              new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+            );
+            dot.position.copy(cadToThree([
+              ab.center[0] + signs[0] * dx / 2,
+              ab.center[1] + signs[1] * dy / 2,
+              ab.center[2] + signs[2] * dz / 2,
+            ]));
+            learnBoxGroup.add(dot);
+          }
+        }
+      }
       const rollDeg = liveTilt ? s.latest.roll : 0;
       const pitchDeg = liveTilt ? s.latest.pitch : 0;
 

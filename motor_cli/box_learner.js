@@ -6,24 +6,20 @@
  * Connects to the persistent phone hub (`http://127.0.0.1:8789`) — NEVER drops
  * your phone camera or gyroscope connection!
  *
- * Behavior (exact expanding-box protocol):
- *   - Uses the phone cradle geometric center as the tracking point.
- *   - Same aspect ratio as the real robot hook-bounded workspace.
- *   - Visits and stops at all 8 corners of each box.
- *   - Grows the box by +10 mm (+1 cm) in width, length, and height each step.
- *   - After finishing the largest physically feasible box, increases the starting
- *     box size by +1 mm (+0.1 cm) on each side and repeats +10 mm steps endlessly
- *     until stopped (Q / Ctrl+C).
- *   - At every corner, records ONLY phone gyroscope, accelerometer, and camera beam
- *     measurements (NO motor StallGuard/tension data) to classify each cable's
- *     looseness / tightness and learn improved spool-reeling corrections.
- *
- * Output files (append-only, easy to plot or visualize later):
- *   - motor_cli/learning_data.jsonl   (1 JSON line per visited corner)
- *   - motor_cli/learning_summary.json (running statistics & suggested corrections)
- *
- * Usage:
- *   cdpr-learn [--sim] [--hub=http://127.0.0.1:8789] [--max-boxes=N] [--probe-mm=1.5]
+ * Key upgrades:
+ *   - Uses `sensor_math.js`:
+ *       * Exact +10 mm (+1 cm) per-axis box growth across the FULL hook-bounded
+ *         envelope (continues Z up to ~190 mm after X/Y hit ~90 mm!)
+ *       * After completing the largest feasible box, shifts starting box +1 mm
+ *         (+0.1 cm) per side (+2 mm full span) endlessly until stopped
+ *       * Multi-sample fresh-sequence burst averaging (`imuSeq` / `visSeq`)
+ *       * Signed empirical Jacobian (`dRoll, dPitch, dAcc, dAngle, dCenterY, dCrossX`)
+ *       * Online 4-feature ridge-regression reeling correction learner per motor
+ *   - Purely gyroscope + accelerometer + camera beam/`+` mark feedback
+ *     (ZERO motor StallGuard/tension feedback used!)
+ *   - Live ANSI HUD with Space=Pause, L=Apply Learned Corr, D=Open /learn Charts, Q=Quit
+ *   - Safe auto-pause if live phone sensor stream drops
+ *   - Streams `activeBox` & live progress to 3D viewer and `/learn` dashboard
  */
 
 const fs = require('node:fs');
@@ -33,9 +29,17 @@ const {
   clamp,
   loadKinematicsConfig,
   inverseKinematics,
-  checkPoseFeasible,
   StepSynchronizer,
 } = require('./cdpr_kinematics');
+const {
+  median,
+  readSensorSnapshot,
+  averageSnapshots,
+  sensorDelta,
+  reactionScore,
+  buildPassBoxSequence,
+  ReelingModelLearner,
+} = require('./sensor_math');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -45,21 +49,30 @@ const MAX_RATE_HZ = 36000;
 const LOOP_MS = 40;
 const DT = LOOP_MS / 1000;
 
+const C = {
+  reset: '\x1b[0m', bold: '\x1b[1m', dim: '\x1b[2m',
+  red: '\x1b[31m', green: '\x1b[32m', yellow: '\x1b[33m', cyan: '\x1b[36m',
+};
+
 function parseArgs(argv) {
   const opts = {
     hub: process.env.CDPR_HUB_URL || 'http://127.0.0.1:8789',
     sim: false,
     maxBoxes: 0,      // 0 = endless!
     probeMm: 1.5,     // gentle gyro+vision micro-probe
-    startMm: 20.0,    // initial box side length (2 cm)
-    stepMm: 10.0,     // +1 cm per box in X, Y, Z
-    startIncMm: 1.0,  // +0.1 cm (+1 mm) per side on starting box after each full pass
+    startMm: 20.0,    // starting box full size (2 cm)
+    stepMm: 10.0,     // +1 cm per box in width, length, height
+    startIncMm: 1.0,  // +0.1 cm (+1 mm) per side after each full pass
     settleMs: 220,
+    applyCorr: false, // live learned compensation (toggle with L key)
+    fresh: false,     // ignore existing learning_data.jsonl log
     help: false,
   };
   for (const a of argv) {
     if (a === '-h' || a === '--help') opts.help = true;
     else if (a === '--sim' || a === '--dry-run') opts.sim = true;
+    else if (a === '--apply-corr') opts.applyCorr = true;
+    else if (a === '--fresh') opts.fresh = true;
     else if (a.startsWith('--hub=')) opts.hub = a.slice(6).replace(/\/+$/, '');
     else if (a.startsWith('--max-boxes=')) opts.maxBoxes = Math.max(0, Number(a.slice(12)) || 0);
     else if (a.startsWith('--probe-mm=')) opts.probeMm = clamp(Number(a.slice(11)) || 1.5, 0.5, 4.0);
@@ -70,20 +83,14 @@ function parseArgs(argv) {
   return opts;
 }
 
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-function median(arr) {
-  if (!arr.length) return 0;
-  const s = arr.slice().sort((a, b) => a - b);
-  const m = s.length >> 1;
-  return s.length & 1 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const padR = (s, n) => { const str = String(s); return str.length >= n ? str.slice(0, n) : str + ' '.repeat(n - str.length); };
+const padL = (s, n) => { const str = String(s); return str.length >= n ? str.slice(0, n) : ' '.repeat(n - str.length) + str; };
+const fmtS = (v, d = 2) => (v >= 0 ? '+' : '') + Number(v || 0).toFixed(d);
 
 async function fetchJson(url, opts = {}) {
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 1500);
+  const t = setTimeout(() => ctrl.abort(), 1200);
   try {
     const res = await fetch(url, { ...opts, signal: ctrl.signal });
     if (!res.ok) return null;
@@ -96,75 +103,28 @@ async function fetchJson(url, opts = {}) {
 }
 
 function postJson(url, data) {
-  fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  }).catch(() => {});
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).catch(() => {});
 }
 
-// Compute the 8 corners of a box centered at cradle geometric center `center`
-// with full dimensions `[dx, dy, dz]` (mm)
-function getBoxCorners(center, dx, dy, dz) {
-  const hx = dx / 2, hy = dy / 2, hz = dz / 2;
-  const [cx, cy, cz] = center;
-  // Ordered cleanly to minimize travel between consecutive corners (Gray-code loop)
-  const signs = [
-    [-1, -1, -1], [+1, -1, -1], [+1, +1, -1], [-1, +1, -1],
-    [-1, +1, +1], [+1, +1, +1], [+1, -1, +1], [-1, -1, +1],
-  ];
-  return signs.map(([sx, sy, sz], i) => ({
-    idx: i,
-    label: `${sz < 0 ? 'B' : 'T'}${sy < 0 ? 'F' : 'B'}${sx < 0 ? 'L' : 'R'}`,
-    pos: [cx + sx * hx, cy + sy * hy, cz + sz * hz],
-  }));
-}
-
-function boxAllCornersFeasible(center, dx, dy, dz, kinCfg) {
-  const corners = getBoxCorners(center, dx, dy, dz);
-  return corners.every((c) => checkPoseFeasible({ pos: c.pos, rot: [0, 0, 0] }, kinCfg).ok);
-}
-
-// Compute scalar gyro+vision response magnitude (NO motor StallGuard/tension data!)
-function sensorReactionScore(before, after) {
-  let score = 0;
-  if (before.imuOk && after.imuOk) {
-    score += Math.abs(after.roll - before.roll) * 1.4;
-    score += Math.abs(after.pitch - before.pitch) * 1.4;
-    score += Math.hypot(after.ax - before.ax, after.ay - before.ay, after.az - before.az) * 0.5;
-  }
-  if (before.visOk && after.visOk) {
-    score += Math.abs(after.angleDeg - before.angleDeg) * 1.2;
-    score += Math.abs(after.centerY - before.centerY) * 90.0;
-    if (before.crossOk && after.crossOk) {
-      score += Math.abs(after.crossX - before.crossX) * 60.0;
+// Capture a low-noise sensor reading averaged across `samples` fresh hub polls
+async function captureSensorBurst(hubUrl, minAfterSeq = null, samples = 3, gapMs = 45, simFn = null) {
+  if (simFn) return simFn();
+  const collected = [];
+  const deadline = Date.now() + Math.max(450, samples * gapMs * 3);
+  while (collected.length < samples && Date.now() < deadline) {
+    const raw = await fetchJson(`${hubUrl}/api/status`);
+    if (raw) {
+      const s = readSensorSnapshot(raw);
+      const isFresh = minAfterSeq === null
+        || (s.imuOk && s.imuSeq > minAfterSeq.imuSeq)
+        || (s.visOk && s.visSeq > minAfterSeq.visSeq);
+      if (isFresh || collected.length === 0) {
+        collected.push(s);
+      }
     }
+    if (collected.length < samples) await sleep(gapMs);
   }
-  return Number(score.toFixed(3));
-}
-
-function readSensor(snap) {
-  if (!snap) {
-    return { imuOk: false, roll: 0, pitch: 0, yaw: 0, ax: 0, ay: 0, az: 0, visOk: false, angleDeg: 0, centerY: 0.5, widthPx: 0, taperPx: 0, crossOk: false, crossX: 0.5 };
-  }
-  const v = snap.vision || {};
-  const c = v.cross || {};
-  return {
-    imuOk: Boolean(snap.online),
-    roll: Number(snap.latest?.roll) || 0,
-    pitch: Number(snap.latest?.pitch) || 0,
-    yaw: Number(snap.latest?.alpha) || 0,
-    ax: Number(snap.latest?.ax) || 0,
-    ay: Number(snap.latest?.ay) || 0,
-    az: Number(snap.latest?.az) || 0,
-    visOk: Boolean(v.ok),
-    angleDeg: Number(v.angleDeg) || 0,
-    centerY: Number(v.centerY) || 0.5,
-    widthPx: Number(v.widthPx) || 0,
-    taperPx: Number(v.taperPx) || 0,
-    crossOk: Boolean(c.ok),
-    crossX: Number(c.x) || 0.5,
-  };
+  return averageSnapshots(collected);
 }
 
 function detectXiaoDevices(boardMap) {
@@ -173,9 +133,7 @@ function detectXiaoDevices(boardMap) {
     'Select-Object @{N=\'Name\';E={$_.Name}},@{N=\'Id\';E={$_.DeviceID}}; ' +
     'if ($p) { $p | ConvertTo-Json -Compress } else { \'[]\' }';
   const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 10000,
+    encoding: 'utf8', windowsHide: true, timeout: 10000,
   });
   const parsed = JSON.parse(raw.trim() || '[]');
   const list = Array.isArray(parsed) ? parsed : [parsed];
@@ -252,54 +210,58 @@ class XiaoClient {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
-    console.log('Usage: cdpr-learn [--sim] [--hub=http://127.0.0.1:8789] [--max-boxes=N] [--probe-mm=1.5]');
-    console.log('Endless expanding-box learner using ONLY phone gyroscope + visual beam data.');
-    console.log('Saves every corner to motor_cli/learning_data.jsonl & learning_summary.json.');
+    console.log('Usage: cdpr-learn [--sim] [--hub=http://127.0.0.1:8789] [--max-boxes=N] [--probe-mm=1.5] [--apply-corr] [--fresh]');
+    console.log('');
+    console.log('Endless expanding-box learner (gyro + accel + camera beam/+ mark ONLY; NO motor tension feedback).');
+    console.log('Controls: Space=Pause/Resume  L=Apply Learned Corr  H=Center  D=Open /learn Charts  X=E-Stop  Q=Quit');
     return;
   }
 
   const kinCfg = loadKinematicsConfig();
   const boardConfig = JSON.parse(fs.readFileSync(BOARDS_CONFIG, 'utf8'));
-  const center = [0, 0, (kinCfg.pulleys.BOT_FR.anchor[2] + kinCfg.pulleys.TOP_FR.anchor[2]) / 2]; // exact cradle geometric center
+  const center = [0, 0, (kinCfg.pulleys.BOT_FR.anchor[2] + kinCfg.pulleys.TOP_FR.anchor[2]) / 2];
 
-  // Connect to hardware (sequential COM14-first opener!) unless --sim
   let boards = [];
   const motors = {};
   if (opts.sim) {
     boards = boardConfig.boards.map((b, bi) => ({
-      index: Number(b.board || bi + 1),
-      port: `SIM${bi + 1}`,
-      serial: b.serial || `SIM${bi + 1}`,
-      cfgEntry: b,
-      client: { send() {}, close: async () => {}, closeNow() {} },
-      motorIds: [bi * 2 + 1, bi * 2 + 2],
+      index: Number(b.board || bi + 1), port: `SIM${bi + 1}`, serial: b.serial || `SIM${bi + 1}`,
+      cfgEntry: b, client: { send() {}, close: async () => {}, closeNow() {} }, motorIds: [bi * 2 + 1, bi * 2 + 2],
     }));
   } else {
     const devices = detectXiaoDevices(boardConfig.boards);
-    if (devices.length === 0) throw new Error('No Seeed XIAO RP2040 boards found. Close `cdpr` first so COM ports are free, or run with --sim.');
+    if (devices.length === 0) {
+      throw new Error('No Seeed XIAO RP2040 boards found on USB (or COM ports busy). Run with --sim to test without hardware.');
+    }
     boards = devices.map((d, bi) => ({
       index: d.boardNum ?? (bi + 1), port: d.port, serial: d.serial, cfgEntry: d.cfgEntry,
       client: new XiaoClient(d.port), motorIds: [bi * 2 + 1, bi * 2 + 2],
     }));
   }
 
+  const pulleysByMotor = {};
   for (let bi = 0; bi < boards.length; bi++) {
     const b = boards[bi];
     for (let ch = 1; ch <= 2; ch++) {
       const id = bi * 2 + ch;
       const mCfg = Array.isArray(b.cfgEntry?.motors) ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
+      const pulley = mCfg?.corner || 'TOP_FR';
+      pulleysByMotor[id] = pulley;
       motors[id] = {
         id, board: b, ch, cfg: mCfg,
         mres: (mCfg && mCfg.fixedMres) ? Number(mCfg.fixedMres) : 8,
         fullSteps: (mCfg && Number(mCfg.fullSteps)) || 200,
         reelDir: (mCfg && Number(mCfg.reelDir) === -1) ? -1 : 1,
-        pulley: mCfg?.corner || 'TOP_FR',
+        pulley,
         lastHz: 0,
       };
     }
   }
 
+  const motorIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
+
   if (!opts.sim) {
+    // Open serial ports strictly sequentially (non-unique serial boards like COM14 first!)
     const openOrder = boards.slice().sort((a, b) => Number(/&/.test(b.serial)) - Number(/&/.test(a.serial)));
     for (const b of openOrder) await b.client.connect();
     await Promise.all(boards.map(async (b) => {
@@ -314,144 +276,308 @@ async function main() {
   }
 
   const sync = new StepSynchronizer(kinCfg, motors, MAX_RATE_HZ);
-  const motorIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
+  const learner = new ReelingModelLearner(motorIds, center, pulleysByMotor);
   let curPos = center.slice();
   sync.resetHome({ pos: curPos, rot: [0, 0, 0] });
+
+  if (opts.fresh) {
+    try { if (fs.existsSync(DATA_LOG_PATH)) fs.unlinkSync(DATA_LOG_PATH); } catch {}
+    try { if (fs.existsSync(SUMMARY_PATH)) fs.unlinkSync(SUMMARY_PATH); } catch {}
+  } else if (fs.existsSync(DATA_LOG_PATH)) {
+    // Resume online regression model seamlessly from previously recorded corners!
+    try {
+      const lines = fs.readFileSync(DATA_LOG_PATH, 'utf8').trim().split('\n').filter(Boolean);
+      for (const line of lines) {
+        try {
+          const rec = JSON.parse(line);
+          const scores = motorIds.map((id) => rec.motors?.[id]?.probeScore || 0).filter((v) => v > 0.01);
+          const med = median(scores);
+          learner.observeCorner(rec.posMm || center, rec.motors || {}, med, rec.passIdx || 1, rec.boxIdx || 1);
+        } catch {}
+      }
+    } catch {}
+  }
+
+  const ui = {
+    paused: false,
+    stopping: false,
+    estopped: false,
+    applyCorr: opts.applyCorr,
+    passIdx: 0,
+    boxIdx: 0,
+    totalBoxes: 0,
+    boxDims: [0, 0, 0],
+    cornerLabel: 'INIT',
+    activeBox: null,
+    lastMotorObs: {},
+    status: opts.sim ? 'Simulation active' : 'Waiting for first corner...',
+  };
 
   const sendSpeeds = (hzByMotor) => {
     for (const b of boards) {
       const [id1, id2] = b.motorIds;
       const h1 = hzByMotor[id1] || 0, h2 = hzByMotor[id2] || 0;
       motors[id1].lastHz = h1; motors[id2].lastHz = h2;
-      if (!opts.sim) b.client.send(`SET ${h1} ${h2}`);
+      if (!opts.sim && !ui.estopped) b.client.send(`SET ${h1} ${h2}`);
     }
   };
 
-  const pushViewerState = (calPatch) => {
+  const pushViewer = (calPatch = null) => {
     postJson(`${opts.hub}/api/robot`, {
       pos: curPos.slice(),
       bounds: kinCfg.bounds,
       pulleys: kinCfg.pulleys,
-      motors: motorIds.map((id) => ({ id, pulley: motors[id].pulley, hz: motors[id].lastHz || 0, held: true })),
+      activeBox: ui.activeBox,
+      motors: motorIds.map((id) => ({ id, pulley: motors[id].pulley, hz: motors[id].lastHz || 0, held: !ui.estopped })),
     });
     if (calPatch) postJson(`${opts.hub}/api/calibration`, calPatch);
   };
 
-  const moveSmoothTo = async (targetPos, durationMs = 550) => {
+  const renderHud = () => {
+    if (!process.stdout.isTTY) return;
+    const out = ['\x1b[H'];
+    const modeTag = ui.stopping ? `${C.red}STOPPING${C.reset}`
+      : (ui.paused ? `${C.yellow}PAUSED${C.reset}` : `${C.green}RUNNING${C.reset}`);
+    const corrTag = ui.applyCorr ? `${C.green}ON (live clamp ±2.5mm)${C.reset}` : `${C.dim}OFF (learn-only)${C.reset}`;
+    out.push(`${C.bold}CDPR ENDLESS EXPANDING-BOX LEARNER${C.reset}  [${opts.sim ? C.yellow + 'SIM' + C.reset : C.green + 'LIVE' + C.reset}]  [${modeTag}]  Learned Corr: ${corrTag}`);
+    out.push(`${C.dim}${'─'.repeat(92)}${C.reset}`);
+    out.push(
+      `Pass ${C.cyan}${ui.passIdx}${C.reset}  ·  Box #${C.cyan}${ui.boxIdx}${C.reset} ` +
+      `(${C.bold}${ui.boxDims.map((v) => v.toFixed(0)).join('×')} mm${C.reset})  ·  ` +
+      `Corner ${C.yellow}${ui.cornerLabel}${C.reset}  ·  ` +
+      `Total ${C.green}${learner.totalCorners}${C.reset} pts  ·  ` +
+      `Pos [${curPos.map((v) => v.toFixed(1)).join(', ')}] mm`
+    );
+    out.push('');
+    out.push(`${C.bold}Motor  Pulley   Score   Bias(mm)  CorrX    CorrY    CorrZ    Slack#  State${C.reset}`);
+    for (const id of motorIds) {
+      const st = learner.perMotor[id];
+      const obs = ui.lastMotorObs[id] || {};
+      const stateTxt = obs.looseness === 'slack' ? `${C.yellow}SLACK${C.reset}`
+        : (obs.looseness === 'tight' ? `${C.red}TIGHT${C.reset}`
+        : (obs.looseness === 'taut' ? `${C.green}TAUT${C.reset}` : `${C.dim}---${C.reset}`));
+      out.push(
+        `${padR('M' + id, 5)}  ${C.bold}${padR(st.pulley, 7)}${C.reset}  ${padL(st.avgScore.toFixed(2), 6)}  ` +
+        `${padL(fmtS(st.biasMm, 2), 8)}  ${padL(fmtS(st.corrXPer100Mm, 1), 7)}  ` +
+        `${padL(fmtS(st.corrYPer100Mm, 1), 7)}  ${padL(fmtS(st.corrZPer100Mm, 1), 7)}  ` +
+        `${padL(st.slackCount, 6)}  ${stateTxt}`
+      );
+    }
+    const ax = learner.axisStats;
+    out.push(`${C.dim}${'─'.repeat(92)}${C.reset}`);
+    out.push(`Slack rate by zone:  Z-lo=${(ax.zLow.slackRate * 100).toFixed(0)}%  Z-mid=${(ax.zMid.slackRate * 100).toFixed(0)}%  Z-hi=${(ax.zHigh.slackRate * 100).toFixed(0)}%  │  X-L=${(ax.xLeft.slackRate * 100).toFixed(0)}% X-R=${(ax.xRight.slackRate * 100).toFixed(0)}%  │  Y-F=${(ax.yFront.slackRate * 100).toFixed(0)}% Y-B=${(ax.yBack.slackRate * 100).toFixed(0)}%`);
+    out.push(`${C.bold}Keys:${C.reset}  ${C.cyan}Space${C.reset}=Pause/Resume  ${C.cyan}L${C.reset}=Toggle Learned Corr  ${C.cyan}D${C.reset}=Open /learn Charts  ${C.cyan}H${C.reset}=Center  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
+    out.push(`${C.yellow}Status:${C.reset} ${ui.status}`);
+    process.stdout.write(out.map((l) => l + '\x1b[K').join('\n') + '\x1b[J');
+  };
+
+  const waitWhilePaused = async () => {
+    while (ui.paused && !ui.stopping && !ui.estopped) {
+      sendSpeeds({});
+      await sleep(120);
+    }
+  };
+
+  const moveSmoothTo = async (targetPos, durationMs = 600) => {
     const steps = Math.max(4, Math.round(durationMs / LOOP_MS));
     const p0 = curPos.slice();
     let prevNs = process.hrtime.bigint();
-    for (let k = 1; k <= steps && !stopping; k++) {
+    for (let k = 1; k <= steps && !ui.stopping && !ui.estopped; k++) {
+      if (ui.paused) {
+        await waitWhilePaused();
+        prevNs = process.hrtime.bigint();
+      }
       const nowNs = process.hrtime.bigint();
       sync.integrateElapsed(Number(nowNs - prevNs) / 1e9);
       prevNs = nowNs;
       const u = 0.5 - 0.5 * Math.cos((Math.PI * k) / steps);
-      curPos = [p0[0] + (targetPos[0] - p0[0]) * u, p0[1] + (targetPos[1] - p0[1]) * u, p0[2] + (targetPos[2] - p0[2]) * u];
+      curPos = [
+        p0[0] + (targetPos[0] - p0[0]) * u,
+        p0[1] + (targetPos[1] - p0[1]) * u,
+        p0[2] + (targetPos[2] - p0[2]) * u,
+      ];
+      // Temporarily add gentle learned per-motor reeling bias when L toggle is ON
       const res = sync.computeRatesForPose({ pos: curPos, rot: [0, 0, 0] }, DT);
+      if (ui.applyCorr && learner.totalCorners >= 16) {
+        for (const id of motorIds) {
+          const corrMm = clamp(learner.predictCorrectionMm(id, curPos), -2.5, 2.5);
+          const m = motors[id];
+          const extraHz = Math.round(((corrMm * sync.stepsPerMm(id)) / Math.max(0.2, durationMs / 1000)) * 0.25) * m.reelDir;
+          res.hzByMotor[id] = clamp((res.hzByMotor[id] || 0) + extraHz, -MAX_RATE_HZ, MAX_RATE_HZ);
+        }
+      }
       sendSpeeds(res.hzByMotor);
-      pushViewerState();
-      await sleep(opts.sim ? 5 : LOOP_MS);
+      pushViewer();
+      await sleep(opts.sim ? 4 : LOOP_MS);
     }
     sync.zeroRates();
     sendSpeeds({});
   };
 
   const nudgeMotorMm = async (m, mmSigned) => {
-    if (opts.sim) return;
+    if (opts.sim || ui.estopped) return;
     const spm = sync.stepsPerMm(m.id);
     const steps = Math.round(Math.abs(mmSigned) * spm);
-    const durationMs = clamp(Math.round(Math.abs(mmSigned) * 70), 120, 450);
+    const durationMs = clamp(Math.round(Math.abs(mmSigned) * 70), 120, 420);
     const hz = clamp(Math.round(steps / (durationMs / 1000)), 180, 14000) * (mmSigned >= 0 ? 1 : -1) * m.reelDir;
     m.board.client.send(`SET ${m.ch === 1 ? hz : 0} ${m.ch === 2 ? hz : 0}`);
     await sleep(durationMs);
     m.board.client.send('SET 0 0');
   };
 
-  // Running summary statistics for learned looseness per motor
-  const stats = {
-    startedAt: new Date().toISOString(),
-    passCount: 0,
-    boxesCompleted: 0,
-    cornersVisited: 0,
-    perMotor: Object.fromEntries(motorIds.map((id) => [id, { id, pulley: motors[id].pulley, samples: 0, slackCount: 0, scoreSum: 0, avgScore: 0, suggestedTrimMm: 0 }])),
-    dataFile: path.basename(DATA_LOG_PATH),
-  };
-
-  let stopping = false;
   const shutdown = async () => {
-    if (stopping) return;
-    stopping = true;
+    ui.stopping = true;
     sendSpeeds({});
+    if (process.stdin.isTTY) {
+      try { process.stdin.setRawMode(false); } catch {}
+      process.stdin.pause();
+      process.stdout.write('\x1b[?25h\n');
+    }
     if (!opts.sim) {
       await Promise.all(boards.map(async (b) => { try { b.client.send('STOP'); await b.client.close(); } catch {} }));
     }
   };
+
   process.on('SIGINT', async () => { await shutdown(); process.exit(0); });
   process.on('SIGTERM', async () => { await shutdown(); process.exit(0); });
 
-  console.log(`CDPR Endless Expanding-Box Learner started (${opts.sim ? 'SIM' : 'LIVE'})`);
-  console.log(`  Hub:     ${opts.hub}`);
-  console.log(`  Center:  [${center.join(', ')}] mm (phone cradle geometric center)`);
-  console.log(`  Logging: ${DATA_LOG_PATH}`);
-  console.log(`  Rule:    +${opts.stepMm}mm/box each axis -> after max box, start box +${opts.startIncMm}mm/side -> repeat forever`);
+  if (process.stdin.isTTY) {
+    process.stdout.write('\x1b[2J\x1b[H\x1b[?25l');
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (key) => {
+      if (key === '\u0003' || key.toLowerCase() === 'q') {
+        ui.stopping = true;
+        ui.status = 'Finishing cleanly & returning to center...';
+        renderHud();
+      } else if (key === ' ') {
+        ui.paused = !ui.paused;
+        ui.status = ui.paused ? 'PAUSED — all 8 motors locked.' : 'Resumed learning.';
+        renderHud();
+      } else if (key.toLowerCase() === 'l') {
+        ui.applyCorr = !ui.applyCorr;
+        ui.status = ui.applyCorr ? 'Live learned reeling compensation ENABLED (clamped ±2.5mm).' : 'Switched to learn-only mode.';
+        renderHud();
+      } else if (key.toLowerCase() === 'd') {
+        const url = `${opts.hub}/learn`;
+        try { spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch {}
+        ui.status = `Opened dashboard: ${url}`;
+        renderHud();
+      } else if (key.toLowerCase() === 'x') {
+        ui.estopped = true;
+        ui.stopping = true;
+        for (const b of boards) { if (!opts.sim) b.client.send('STOP'); }
+        ui.status = 'E-STOP — all motors RELEASED.';
+        renderHud();
+      } else if (key.toLowerCase() === 'h') {
+        ui.paused = false;
+        ui.status = 'Will re-center on next box tick.';
+        renderHud();
+      }
+    });
+  }
 
-  let passIdx = 0;
-  let totalBoxes = 0;
-  // Base aspect ratio follows the real hook-bounded workspace (X: 225, Y: 320, Z: 270)
-  const maxRef = 225;
-  const ratio = [1.0, 320 / maxRef, 270 / maxRef];
+  // Simulated realistic physics generator (for --sim verification — models Z-up top cable looseness!)
+  const makeSimSensor = (pos, probeMotorId = null) => {
+    const zNorm = (pos[2] - center[2]) / 100.0;
+    const isTop = probeMotorId ? String(motors[probeMotorId].pulley).startsWith('TOP_') : false;
+    // Simulate realistic slackening of TOP cables near Z+ (and slight M4 slackness bias)
+    const slackFactor = probeMotorId
+      ? (probeMotorId === 4 ? 0.35 : (isTop && zNorm > 0.3 ? 0.52 : 1.0))
+      : 1.0;
+    const kick = probeMotorId ? (1.25 * slackFactor) : 0;
+    return {
+      imuOk: true, imuSeq: Date.now(),
+      roll: (pos[0] * 0.02) + kick * (probeMotorId % 2 ? 1 : -1),
+      pitch: (zNorm * 1.1) + kick * 0.45,
+      yaw: 0, ax: 0, ay: 0, az: 9.81, gx: 0, gy: 0, gz: 9.81,
+      visOk: true, visSeq: Date.now(),
+      angleDeg: (pos[0] * 0.015) + kick * 0.35,
+      centerY: 0.50 - zNorm * 0.14,
+      topEdgeY: 0.40, botEdgeY: 0.60,
+      widthPx: 128 + zNorm * 6,
+      taperPx: pos[1] * 0.04,
+      confidence: 1.0,
+      crossOk: true, crossX: 0.50 - pos[0] * 0.004, crossY: 0.50,
+    };
+  };
+
+  if (!process.stdout.isTTY) {
+    console.log(`CDPR Endless Expanding-Box Learner started (${opts.sim ? 'SIM' : 'LIVE'})`);
+    console.log(`  Hub: ${opts.hub} | Center: [${center.join(', ')}] mm | Dashboard: ${opts.hub}/learn`);
+  }
+
+  const homeIk = inverseKinematics({ pos: center, rot: [0, 0, 0] }, kinCfg);
 
   outer:
-  while (!stopping) {
-    passIdx++;
-    // Each full pass shifts the starting box +0.1 cm (+1 mm) per side (+2 mm full dimension)
-    let boxSize = opts.startMm + (passIdx - 1) * (opts.startIncMm * 2);
-    let boxIdx = 0;
-
-    // Wrap gently if starting size itself exceeds the max feasible box
-    if (!boxAllCornersFeasible(center, boxSize * ratio[0], boxSize * ratio[1], boxSize * ratio[2], kinCfg)) {
-      boxSize = opts.startMm;
+  while (!ui.stopping && !ui.estopped) {
+    ui.passIdx++;
+    const boxes = buildPassBoxSequence(center, kinCfg, opts.startMm, opts.stepMm, ui.passIdx, opts.startIncMm);
+    if (boxes.length === 0) {
+      ui.status = 'No feasible boxes found for current kinematics bounds.';
+      renderHud();
+      break;
     }
 
-    while (!stopping) {
-      const dx = Number((boxSize * ratio[0]).toFixed(1));
-      const dy = Number((boxSize * ratio[1]).toFixed(1));
-      const dz = Number((boxSize * ratio[2]).toFixed(1));
-      if (!boxAllCornersFeasible(center, dx, dy, dz, kinCfg)) {
-        break; // Reached biggest physically feasible box -> advance starting box +1mm/side!
+    for (let bi = 0; bi < boxes.length; bi++) {
+      if (ui.stopping || ui.estopped) break outer;
+      const box = boxes[bi];
+      ui.boxIdx = bi + 1;
+      ui.totalBoxes++;
+      ui.boxDims = [box.dx, box.dy, box.dz];
+
+      if (!process.stdout.isTTY) {
+        console.log(`[Pass ${ui.passIdx} · Box ${ui.boxIdx}/${boxes.length}] ${box.dx} × ${box.dy} × ${box.dz} mm (8 corners)`);
       }
 
-      boxIdx++;
-      totalBoxes++;
-      const corners = getBoxCorners(center, dx, dy, dz);
-      console.log(`\n[Pass ${passIdx} · Box #${boxIdx}] Size ${dx} × ${dy} × ${dz} mm (8 corners)`);
+      for (const c of box.corners) {
+        if (ui.stopping || ui.estopped) break outer;
+        await waitWhilePaused();
 
-      for (const c of corners) {
-        if (stopping) break outer;
-        await moveSmoothTo(c.pos, opts.sim ? 20 : 650);
-        await sleep(opts.sim ? 5 : opts.settleMs);
+        ui.cornerLabel = c.label;
+        ui.activeBox = { center, dimsMm: [box.dx, box.dy, box.dz], cornerIdx: c.idx, cornerLabel: c.label, passIdx: ui.passIdx, boxIdx: ui.boxIdx };
+        ui.status = `Moving to ${c.label} [${c.pos.map((v) => v.toFixed(0)).join(', ')}] mm`;
+        renderHud();
 
-        const baseSnap = readSensor(await fetchJson(`${opts.hub}/api/status`));
+        await moveSmoothTo(c.pos, opts.sim ? 12 : 620);
+        await sleep(opts.sim ? 2 : opts.settleMs);
+
+        // Safety gate in LIVE mode: auto-pause if phone stream drops
+        let baseSnap = await captureSensorBurst(opts.hub, null, opts.sim ? 1 : 3, 45, opts.sim ? () => makeSimSensor(c.pos, null) : null);
+        if (!opts.sim && !baseSnap.imuOk && !baseSnap.visOk) {
+          ui.paused = true;
+          ui.status = 'Phone stream lost — auto-paused safely (holding torque). Press Space when back.';
+          renderHud();
+          await waitWhilePaused();
+          baseSnap = await captureSensorBurst(opts.hub, null, 3, 45);
+        }
+
         const ik = inverseKinematics({ pos: c.pos, rot: [0, 0, 0] }, kinCfg);
-        const homeIk = inverseKinematics({ pos: center, rot: [0, 0, 0] }, kinCfg);
-
         const motorObs = {};
         const scores = [];
+
         for (const id of motorIds) {
-          if (stopping) break outer;
+          if (ui.stopping || ui.estopped) break outer;
+          await waitWhilePaused();
           const m = motors[id];
-          const b0 = opts.sim ? baseSnap : readSensor(await fetchJson(`${opts.hub}/api/status`));
+          const b0 = opts.sim ? makeSimSensor(c.pos, null) : await captureSensorBurst(opts.hub, null, 2, 35);
           await nudgeMotorMm(m, +opts.probeMm);
-          await sleep(opts.sim ? 2 : 120);
-          const b1 = opts.sim ? { ...b0, roll: b0.roll + 0.8 + (id % 2) * 0.2 } : readSensor(await fetchJson(`${opts.hub}/api/status`));
+          await sleep(opts.sim ? 1 : 120);
+          const b1 = opts.sim
+            ? makeSimSensor(c.pos, id)
+            : await captureSensorBurst(opts.hub, { imuSeq: b0.imuSeq, visSeq: b0.visSeq }, 3, 40);
           await nudgeMotorMm(m, -opts.probeMm);
-          const score = sensorReactionScore(b0, b1);
+
+          const score = reactionScore(b0, b1);
+          const delta = sensorDelta(b0, b1, opts.probeMm);
           scores.push(score);
           motorObs[id] = {
             pulley: m.pulley,
             targetLenMm: Number(ik[m.pulley].lengthMm.toFixed(2)),
             dLenMm: Number((ik[m.pulley].lengthMm - homeIk[m.pulley].lengthMm).toFixed(2)),
             probeScore: score,
+            delta,
             looseness: 'unknown',
           };
         }
@@ -459,76 +585,83 @@ async function main() {
         const med = median(scores.filter((s) => s > 0.01));
         for (const id of motorIds) {
           const mo = motorObs[id];
-          if (med > 0.1) {
-            if (mo.probeScore < med * 0.5) mo.looseness = 'slack';
+          if (med > 0.08) {
+            if (mo.probeScore < med * 0.55) mo.looseness = 'slack';
             else if (mo.probeScore > med * 1.45) mo.looseness = 'tight';
             else mo.looseness = 'taut';
           } else {
             mo.looseness = 'no-sensor';
           }
-          const st = stats.perMotor[id];
-          st.samples++;
-          st.scoreSum += mo.probeScore;
-          st.avgScore = Number((st.scoreSum / st.samples).toFixed(3));
-          if (mo.looseness === 'slack') {
-            st.slackCount++;
-            st.suggestedTrimMm = Number((Math.min(12, st.slackCount * 0.5)).toFixed(1));
-          }
         }
+        ui.lastMotorObs = motorObs;
 
-        stats.cornersVisited++;
+        // Update real online ridge-regression reeling model
+        learner.observeCorner(c.pos, motorObs, med, ui.passIdx, ui.boxIdx);
+
         const record = {
           ts: new Date().toISOString(),
-          passIdx,
-          boxIdx,
-          boxDimsMm: [dx, dy, dz],
+          passIdx: ui.passIdx,
+          boxIdx: ui.boxIdx,
+          boxDimsMm: [box.dx, box.dy, box.dz],
           cornerIdx: c.idx,
           cornerLabel: c.label,
-          posMm: c.pos.map((v) => Number(v.toFixed(1))),
-          gyro: { roll: baseSnap.roll, pitch: baseSnap.pitch, yaw: baseSnap.yaw },
-          accel: { ax: baseSnap.ax, ay: baseSnap.ay, az: baseSnap.az },
-          vision: { ok: baseSnap.visOk, angleDeg: baseSnap.angleDeg, centerY: baseSnap.centerY, widthPx: baseSnap.widthPx, taperPx: baseSnap.taperPx, crossX: baseSnap.crossX },
+          posMm: c.pos.slice(),
+          gyro: { roll: Number(baseSnap.roll.toFixed(2)), pitch: Number(baseSnap.pitch.toFixed(2)), yaw: Number(baseSnap.yaw.toFixed(1)) },
+          accel: { ax: Number(baseSnap.ax.toFixed(2)), ay: Number(baseSnap.ay.toFixed(2)), az: Number(baseSnap.az.toFixed(2)) },
+          vision: {
+            ok: baseSnap.visOk,
+            angleDeg: Number(baseSnap.angleDeg.toFixed(2)),
+            centerY: Number(baseSnap.centerY.toFixed(4)),
+            widthPx: Number(baseSnap.widthPx.toFixed(1)),
+            taperPx: Number(baseSnap.taperPx.toFixed(2)),
+            crossX: baseSnap.crossOk ? Number(baseSnap.crossX.toFixed(4)) : null,
+          },
           motors: motorObs,
+          appliedCorr: ui.applyCorr,
         };
         fs.appendFileSync(DATA_LOG_PATH, JSON.stringify(record) + '\n', 'utf8');
 
         const calMotors = {};
         for (const id of motorIds) {
           calMotors[id] = {
-            id,
-            pulley: motors[id].pulley,
+            id, pulley: motors[id].pulley,
             probeScore: motorObs[id].probeScore,
-            trimmedMm: stats.perMotor[id].suggestedTrimMm,
+            trimmedMm: learner.perMotor[id].biasMm,
             status: motorObs[id].looseness === 'slack' ? 'slack' : (motorObs[id].looseness === 'tight' ? 'weak' : 'taut'),
           };
         }
-        pushViewerState({
+        pushViewer({
           phase: 'learning',
           progress: Math.round(((c.idx + 1) / 8) * 100),
-          message: `Pass ${passIdx} · Box ${dx.toFixed(0)}×${dy.toFixed(0)}×${dz.toFixed(0)}mm · ${c.label} (${stats.cornersVisited} pts)`,
+          message: `Pass ${ui.passIdx} · ${box.dx}×${box.dy}×${box.dz}mm · ${c.label} (${learner.totalCorners} pts)`,
           motors: calMotors,
         });
+        renderHud();
       }
 
-      stats.boxesCompleted = totalBoxes;
-      stats.passCount = passIdx;
-      stats.updatedAt = new Date().toISOString();
-      fs.writeFileSync(SUMMARY_PATH, JSON.stringify(stats, null, 2) + '\n', 'utf8');
+      // Record reeling evolution history & persist summary after every box
+      learner.recordHistorySnapshot(ui.passIdx, ui.boxIdx, [box.dx, box.dy, box.dz]);
+      const summary = learner.exportSummary(ui.passIdx, ui.totalBoxes, {
+        currentBoxMm: [box.dx, box.dy, box.dz],
+        dataFile: path.basename(DATA_LOG_PATH),
+      });
+      fs.writeFileSync(SUMMARY_PATH, JSON.stringify(summary, null, 2) + '\n', 'utf8');
 
-      if (opts.maxBoxes > 0 && totalBoxes >= opts.maxBoxes) {
-        console.log(`\nReached --max-boxes=${opts.maxBoxes}. Returning to center & saving.`);
+      if (opts.maxBoxes > 0 && ui.totalBoxes >= opts.maxBoxes) {
+        ui.status = `Reached --max-boxes=${opts.maxBoxes}. Returning to center & saving.`;
         break outer;
       }
-      boxSize += opts.stepMm; // +1 cm to each dimension!
     }
   }
 
-  await moveSmoothTo(center, opts.sim ? 20 : 600);
+  ui.activeBox = null;
+  if (!ui.estopped) await moveSmoothTo(center, opts.sim ? 12 : 600);
   await shutdown();
-  console.log(`Done. Visited ${stats.cornersVisited} corners across ${stats.boxesCompleted} boxes.`);
+  console.log(`Done. Visited ${learner.totalCorners} corners across ${ui.totalBoxes} boxes (saved to ${SUMMARY_PATH}).`);
 }
 
 main().catch((err) => {
+  if (process.stdout.isTTY) process.stdout.write('\x1b[?25h\n');
   console.error('Error:', err.message);
   process.exit(1);
 });

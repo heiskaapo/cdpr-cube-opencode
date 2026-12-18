@@ -15,6 +15,9 @@ const HOMING_FRAME_PATH = path.join(__dirname, 'homing_frame.jpg');
 const HOMING_XY_FRAME_PATH = path.join(__dirname, 'homing_xy_frame.jpg');
 const HOMING_PITCH_FRAME_PATH = path.join(__dirname, 'homing_pitch_frame.jpg');
 const CAL_REPORT_PATH = path.join(__dirname, 'calibration_report.json');
+const LEARN_DASH_PATH = path.join(__dirname, 'learning_dashboard.html');
+const LEARN_DATA_PATH = path.join(__dirname, 'learning_data.jsonl');
+const LEARN_SUMMARY_PATH = path.join(__dirname, 'learning_summary.json');
 const VENDOR_DIR = path.resolve(__dirname, '..', 'cdpr_sim', 'vendor');
 
 function loadCalibrationReport() {
@@ -216,6 +219,8 @@ class PhoneImuBridge {
     this.sampleRateHz = 0;
     this.rateWinStart = Date.now();
     this.rateWinCount = 0;
+    this.imuSeq = 0;
+    this.visSeq = 0;
     this.latest = {
       ax: 0, ay: 0, az: 0,
       gx: 0, gy: 0, gz: 9.81,
@@ -269,6 +274,7 @@ class PhoneImuBridge {
     return {
       ok: fresh && this.vision.ok,
       fresh,
+      visSeq: this.visSeq,
       angleDeg: this.vision.angleDeg,
       centerY: this.vision.centerY,
       topEdgeY: this.vision.topEdgeY,
@@ -288,6 +294,7 @@ class PhoneImuBridge {
     this.connected = online;
     return {
       online,
+      imuSeq: this.imuSeq,
       sampleRateHz: online ? this.sampleRateHz : 0,
       camOnline,
       camFps: camOnline ? this.camFps : 0,
@@ -489,6 +496,7 @@ class PhoneImuBridge {
                 }
                 this.lastSeenMs = now;
                 this.connected = true;
+                this.imuSeq++;
               }
               res.writeHead(200, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ ok: true }));
@@ -513,6 +521,7 @@ class PhoneImuBridge {
           req.on('end', () => {
             try {
               const d = JSON.parse(body || '{}');
+              this.visSeq++;
               this.vision = {
                 ok: Boolean(d.ok),
                 lastSeenMs: Date.now(),
@@ -610,6 +619,40 @@ class PhoneImuBridge {
           if (typeof this.onHomeRequest === 'function') this.onHomeRequest();
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, hasTarget: Boolean(this.homingTarget) }));
+          return;
+        }
+
+        if (p === '/learn' && req.method === 'GET') {
+          if (fs.existsSync(LEARN_DASH_PATH)) {
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+            res.end(fs.readFileSync(LEARN_DASH_PATH, 'utf8'));
+          } else {
+            res.writeHead(404);
+            res.end('learning_dashboard.html not found');
+          }
+          return;
+        }
+
+        if (p === '/api/learning/summary' && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          try {
+            res.end(fs.readFileSync(LEARN_SUMMARY_PATH, 'utf8'));
+          } catch {
+            res.end(JSON.stringify({ passCount: 0, boxesCompleted: 0, cornersVisited: 0, perMotor: {}, axisStats: {}, history: [] }));
+          }
+          return;
+        }
+
+        if (p === '/api/learning/data' && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          try {
+            const limit = Math.min(500, Math.max(10, Number(url.searchParams.get('limit') || 200)));
+            const lines = fs.readFileSync(LEARN_DATA_PATH, 'utf8').trim().split('\n').filter(Boolean);
+            const slice = lines.slice(-limit).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+            res.end(JSON.stringify({ total: lines.length, records: slice }));
+          } catch {
+            res.end(JSON.stringify({ total: 0, records: [] }));
+          }
           return;
         }
 
