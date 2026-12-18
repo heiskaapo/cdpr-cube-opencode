@@ -7,9 +7,112 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { spawn } = require('node:child_process');
 
+const CAM_PHONE_HTML_PATH = path.join(__dirname, 'cdpr_game', 'public', 'phone.html');
 const PHONE_HTML_PATH = path.join(__dirname, 'spatial_cal', 'public', 'phone.html');
 const QR_JS_PATH = path.join(__dirname, 'spatial_cal', 'public', 'qr.js');
 const DEFAULT_PORT = Number(process.env.CDPR_IMU_PORT || 8789);
+
+function buildCamViewerHtml() {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CDPR Phone Camera</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #070b12; color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #stream {
+      width: 100%; height: 100%;
+      object-fit: contain; display: block;
+      opacity: 0; transition: opacity 0.2s ease;
+    }
+    #stream.live { opacity: 1; }
+    #waiting {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 10px; pointer-events: none; color: #94a3b8;
+      text-align: center; padding: 24px;
+    }
+    #waiting.hidden { display: none; }
+    #waiting h2 { color: #e2e8f0; font-size: 16px; font-weight: 600; }
+    #waiting .url {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 13px; color: #38bdf8;
+      background: rgba(56,189,248,0.08);
+      border: 1px solid rgba(56,189,248,0.22);
+      padding: 6px 12px; border-radius: 999px;
+    }
+    .pill {
+      position: fixed; top: 12px; left: 12px;
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 6px 12px; border-radius: 999px;
+      background: rgba(7,11,18,0.68);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.10);
+      font-size: 12px; font-variant-numeric: tabular-nums;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; }
+    .dot.live { background: #34d399; box-shadow: 0 0 8px #34d399; }
+    .sep { color: rgba(255,255,255,0.22); }
+    .dim { color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <img id="stream" alt="Phone Camera" src="/api/cam.mjpg" />
+  <div id="waiting">
+    <h2>Waiting for phone camera…</h2>
+    <div id="linkPill" class="url">Loading link…</div>
+    <div style="font-size:12px;">Open on phone and tap <b>Start</b> (gyro + camera)</div>
+  </div>
+  <div class="pill">
+    <span id="dot" class="dot"></span>
+    <span id="camInfo">Cam —</span>
+    <span class="sep">│</span>
+    <span id="gyroInfo" class="dim">Gyro —</span>
+  </div>
+  <script>
+    const img = document.getElementById('stream');
+    const wait = document.getElementById('waiting');
+    const linkPill = document.getElementById('linkPill');
+    const dot = document.getElementById('dot');
+    const camInfo = document.getElementById('camInfo');
+    const gyroInfo = document.getElementById('gyroInfo');
+    img.onload = () => { img.classList.add('live'); wait.classList.add('hidden'); };
+    async function poll() {
+      try {
+        const res = await fetch('/api/status', { cache: 'no-store' });
+        const s = await res.json();
+        linkPill.textContent = s.tunnelUrl || s.localUrl;
+        if (s.camOnline) {
+          dot.classList.add('live');
+          img.classList.add('live');
+          wait.classList.add('hidden');
+          camInfo.textContent = s.camFps + ' FPS';
+        } else {
+          dot.classList.remove('live');
+          camInfo.textContent = 'Waiting';
+        }
+        if (s.online && s.latest) {
+          const l = s.latest;
+          gyroInfo.textContent = 'R ' + l.roll.toFixed(1) + '°  P ' + l.pitch.toFixed(1) + '°  ω ' + l.rx.toFixed(0) + '/' + l.ry.toFixed(0) + '/' + l.rz.toFixed(0) + '°/s';
+        } else {
+          gyroInfo.textContent = 'Gyro —';
+        }
+      } catch {}
+    }
+    setInterval(poll, 350);
+    poll();
+  </script>
+</body>
+</html>`;
+}
 
 let _encodeQrMatrix = null;
 function getQrEncoder() {
@@ -94,19 +197,79 @@ class PhoneImuBridge {
       roll: 0, pitch: 0,
       hasLinAcc: false,
     };
+    this.mjpegClients = new Set();
+    this.latestJpeg = null;
+    this.lastCamMs = 0;
+    this.lastCamSeq = 0;
+    this.camFps = 0;
+    this.camWinStart = Date.now();
+    this.camWinCount = 0;
   }
 
   getSnapshot() {
     const now = Date.now();
     const online = this.lastSeenMs > 0 && (now - this.lastSeenMs) < 3500;
+    const camOnline = this.lastCamMs > 0 && (now - this.lastCamMs) < 3500;
     this.connected = online;
     return {
       online,
       sampleRateHz: online ? this.sampleRateHz : 0,
+      camOnline,
+      camFps: camOnline ? this.camFps : 0,
       tunnelUrl: this.tunnelUrl ? `${this.tunnelUrl}/phone` : null,
       localUrl: this.localUrl,
+      camViewerUrl: `http://127.0.0.1:${this.port}/cam`,
       latest: this.latest,
     };
+  }
+
+  _pushMjpegFrame(buf) {
+    if (this.mjpegClients.size === 0) return;
+    const head = Buffer.from(
+      `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${buf.length}\r\n\r\n`,
+      'ascii'
+    );
+    const tail = Buffer.from('\r\n', 'ascii');
+    for (const res of this.mjpegClients) {
+      try {
+        res.write(head);
+        res.write(buf);
+        res.write(tail);
+      } catch {
+        this.mjpegClients.delete(res);
+      }
+    }
+  }
+
+  openCameraWindow() {
+    const url = `http://127.0.0.1:${this.port}/cam`;
+    const candidates = [
+      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+      'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    ];
+    const bin = candidates.find((p) => fs.existsSync(p));
+    try {
+      if (bin) {
+        const child = spawn(bin, [`--app=${url}`, '--window-size=640,420'], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false,
+        });
+        child.unref();
+        return true;
+      }
+      const child = spawn('cmd.exe', ['/c', 'start', '', url], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   start() {
@@ -117,13 +280,74 @@ class PhoneImuBridge {
 
         if ((p === '/' || p === '/phone' || p === '/phone.html') && req.method === 'GET') {
           try {
-            const html = fs.readFileSync(PHONE_HTML_PATH, 'utf8');
+            const target = fs.existsSync(CAM_PHONE_HTML_PATH) ? CAM_PHONE_HTML_PATH : PHONE_HTML_PATH;
+            const html = fs.readFileSync(target, 'utf8');
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
             res.end(html);
           } catch {
             res.writeHead(404);
             res.end('phone.html not found');
           }
+          return;
+        }
+
+        if (p === '/cam' && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+          res.end(buildCamViewerHtml());
+          return;
+        }
+
+        if (p === '/api/cam' && req.method === 'POST') {
+          const seq = Number(req.headers['x-seq'] || 0);
+          const chunks = [];
+          let total = 0;
+          req.on('data', (chunk) => {
+            total += chunk.length;
+            if (total > 512 * 1024) { req.destroy(); return; }
+            chunks.push(chunk);
+          });
+          req.on('end', () => {
+            const buf = Buffer.concat(chunks);
+            if (buf.length > 200) {
+              if (seq > 0 && seq <= this.lastCamSeq && (this.lastCamSeq - seq) < 1000) {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: true, dropped: true, fps: this.camFps }));
+                return;
+              }
+              if (seq > 0) this.lastCamSeq = seq;
+              const now = Date.now();
+              this.latestJpeg = buf;
+              this.lastCamMs = now;
+              this.camWinCount++;
+              if (now - this.camWinStart >= 1000) {
+                this.camFps = Math.round((this.camWinCount * 1000) / (now - this.camWinStart));
+                this.camWinStart = now;
+                this.camWinCount = 0;
+              }
+              this._pushMjpegFrame(buf);
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, fps: this.camFps, rtcReq: 0 }));
+          });
+          return;
+        }
+
+        if (p === '/api/cam.mjpg' && req.method === 'GET') {
+          res.writeHead(200, {
+            'Content-Type': 'multipart/x-mixed-replace; boundary=frame',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Connection: 'keep-alive',
+          });
+          this.mjpegClients.add(res);
+          if (this.latestJpeg) this._pushMjpegFrame(this.latestJpeg);
+          req.on('close', () => this.mjpegClients.delete(res));
+          return;
+        }
+
+        // Stub WebRTC endpoints so cdpr_game/phone.html cleanly uses fast pipelined MJPEG
+        if (p.startsWith('/api/rtc/')) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, answer: null, candidates: [], nextIdx: 0, rtcReq: 0 }));
           return;
         }
 
@@ -234,6 +458,10 @@ class PhoneImuBridge {
   }
 
   stop() {
+    for (const res of this.mjpegClients) {
+      try { res.end(); } catch {}
+    }
+    this.mjpegClients.clear();
     if (this.tunnelProc) {
       try { this.tunnelProc.kill(); } catch {}
       this.tunnelProc = null;

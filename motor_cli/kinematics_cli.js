@@ -55,6 +55,7 @@ function parseArgs(argv) {
     skipMap: false,
     forceMap: false,
     noPhone: false,
+    noCam: false,
     speed: 30,
     irun: 16,
     ihold: 16,
@@ -68,6 +69,7 @@ function parseArgs(argv) {
     else if (a === '--skip-map') opts.skipMap = true;
     else if (a === '--map' || a === '--remap') opts.forceMap = true;
     else if (a === '--no-phone' || a === '--no-tunnel') opts.noPhone = true;
+    else if (a === '--no-cam') opts.noCam = true;
     else if ((a === '--port' || a === '--ports') && argv[i + 1]) opts.ports = argv[++i].toUpperCase();
     else if (a.startsWith('--ports=')) opts.ports = a.slice(8).toUpperCase();
     else if (a.startsWith('--speed=')) opts.speed = clamp(Number(a.slice(8)) || 30, 10, 80);
@@ -650,21 +652,21 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       const snap = phoneBridge.getSnapshot();
       const s = snap.latest;
       out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
-      if (snap.online) {
+      if (snap.online || snap.camOnline) {
         const levelOk = Math.abs(s.roll) < 1.5 && Math.abs(s.pitch) < 1.5;
         const lvlColor = levelOk ? C.green : C.yellow;
+        const camTag = snap.camOnline ? `${C.green}${snap.camFps}fps${C.reset}` : `${C.dim}no cam${C.reset}`;
         out.push(
-          `${C.bold}Phone Gyro:${C.reset} ${C.green}● LIVE ${padL(snap.sampleRateHz, 2)}Hz${C.reset}  ` +
+          `${C.bold}Phone:${C.reset} ${C.green}● LIVE ${padL(snap.sampleRateHz, 2)}Hz${C.reset} (${camTag})  ` +
           `ωx=${C.cyan}${padL(s.rx.toFixed(1), 6)}${C.reset} ` +
           `ωy=${C.cyan}${padL(s.ry.toFixed(1), 6)}${C.reset} ` +
           `ωz=${C.cyan}${padL(s.rz.toFixed(1), 6)}${C.reset} °/s  ` +
-          `│ Tilt: R=${lvlColor}${padL(s.roll.toFixed(1), 5)}°${C.reset} ` +
-          `P=${lvlColor}${padL(s.pitch.toFixed(1), 5)}°${C.reset} ` +
-          `Y=${C.dim}${padL(s.alpha.toFixed(0), 3)}°${C.reset}`
+          `│ R=${lvlColor}${padL(s.roll.toFixed(1), 5)}°${C.reset} ` +
+          `P=${lvlColor}${padL(s.pitch.toFixed(1), 5)}°${C.reset}`
         );
       } else {
         const urlShow = snap.tunnelUrl ? `${snap.tunnelUrl}  (WLAN: ${snap.localUrl})` : `WLAN: ${snap.localUrl} (starting HTTPS...)`;
-        out.push(`${C.bold}Phone Gyro:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}${urlShow} · ${C.cyan}P${C.dim}=links${C.reset}`);
+        out.push(`${C.bold}Phone:${C.reset} ${C.yellow}○ WAIT${C.reset}  ${C.dim}${urlShow} · ${C.cyan}P${C.dim}=QR ${C.cyan}O${C.dim}=cam${C.reset}`);
       }
       if (state.showPhoneUrl) {
         const qrTarget = snap.tunnelUrl || snap.localUrl;
@@ -685,7 +687,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       out.push(`          ${C.cyan}1-8${C.reset}=Switch Motor  ${C.cyan}0 / Esc / Tab${C.reset}=Back to Flight  ${C.cyan}H${C.reset}=Zero Home  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
     } else {
       out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}1-8${C.reset}=Trim  ${C.cyan}C${C.reset}=Tune Tension/Z`);
-      out.push(`          ${C.cyan}V${C.reset}=View  ${C.cyan}P${C.reset}=Phone Gyro  ${C.cyan}H${C.reset}=Set Home  ${C.cyan}G${C.reset}=Go Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}L${C.reset}=Lock/Free  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}M${C.reset}=Remap  ${C.cyan}Q${C.reset}=Quit`);
+      out.push(`          ${C.cyan}V${C.reset}=View  ${C.cyan}P${C.reset}=Phone QR  ${C.cyan}O${C.reset}=Cam Win  ${C.cyan}H${C.reset}=Set Home  ${C.cyan}G${C.reset}=Go Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}L${C.reset}=Lock  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}M${C.reset}=Remap  ${C.cyan}Q${C.reset}=Quit`);
     }
     out.push(`${C.yellow}Status:${C.reset}   ${padR(state.status, 76)}`);
 
@@ -970,6 +972,16 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       if (key === '\u0003') { // Ctrl+C
         haltMotionKeepHold('Exiting...');
         cleanupAndResolve('quit');
+        return;
+      }
+
+      // O opens/reopens the Phone Camera live preview window
+      if (key.toLowerCase() === 'o' && !state.tuneOpen && !state.trimMotorId) {
+        if (phoneBridge) {
+          phoneBridge.openCameraWindow();
+          state.status = `Opened phone camera window (${phoneBridge.getSnapshot().camViewerUrl}).`;
+        }
+        renderHud();
         return;
       }
 
@@ -1484,10 +1496,13 @@ async function main() {
       savedCorners.length === motorIdsAll.length &&
       new Set(savedCorners).size === motorIdsAll.length;
 
-    // Start built-in Phone Gyroscope / IMU HTTP + Cloudflare HTTPS tunnel
+    // Start built-in Phone Gyroscope + Camera HTTP + Cloudflare HTTPS tunnel
     if (!opts.noPhone) {
       phoneBridge = new PhoneImuBridge();
       await phoneBridge.start();
+      if (!opts.noCam) {
+        phoneBridge.openCameraWindow();
+      }
     }
 
     let runWizard = opts.forceMap || (!opts.skipMap && !hasCompleteSavedMap);
