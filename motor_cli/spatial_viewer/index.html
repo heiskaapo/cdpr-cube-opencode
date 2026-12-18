@@ -107,6 +107,28 @@
       font-size: 11px; color: rgba(148, 163, 184, 0.7);
       pointer-events: none;
     }
+    #calCard {
+      position: fixed; top: 14px; right: 16px;
+      width: 248px; padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(7, 11, 18, 0.74);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      font-size: 11px; font-variant-numeric: tabular-nums;
+      display: flex; flex-direction: column; gap: 7px;
+      pointer-events: none;
+    }
+    #calHead { display: flex; justify-content: space-between; align-items: center; }
+    #calTitle { font-weight: 600; color: #e2e8f0; text-transform: uppercase; letter-spacing: 0.04em; font-size: 10px; }
+    #calPct { color: #38bdf8; font-weight: 600; font-size: 10px; }
+    #calBarBg { height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+    #calBar { height: 100%; width: 0%; background: linear-gradient(90deg, #38bdf8, #34d399); transition: width 0.25s ease; }
+    #calMsg { color: #94a3b8; font-size: 10px; line-height: 1.3; }
+    #calMotors { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; height: 28px; align-items: end; }
+    .mCol { display: flex; flex-direction: column; align-items: center; gap: 2px; height: 100%; justify-content: flex-end; }
+    .mBar { width: 100%; min-height: 3px; border-radius: 2px; background: #334155; transition: height 0.2s ease, background 0.2s ease; }
+    .mLbl { font-size: 8px; color: #64748b; }
+    #calNote { font-size: 10px; color: #cbd5e1; border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 5px; display: none; }
   </style>
 </head>
 <body>
@@ -134,6 +156,17 @@
     </div>
     <div id="cvInfo">Beam —</div>
     <button id="saveHomeBtn" type="button">Save Home</button>
+  </div>
+
+  <div id="calCard">
+    <div id="calHead">
+      <span id="calTitle">Calibration · Idle</span>
+      <span id="calPct">0%</span>
+    </div>
+    <div id="calBarBg"><div id="calBar"></div></div>
+    <div id="calMsg">Press H in cdpr to auto-tension, probe, center &amp; level.</div>
+    <div id="calMotors"></div>
+    <div id="calNote"></div>
   </div>
 
   <div class="hint">Drag to orbit · Scroll to zoom · Click camera to resize</div>
@@ -453,6 +486,34 @@
         camDot.classList.remove('live');
         camFps.textContent = 'Waiting';
       }
+
+      // Live calibration progress graphics card
+      const cal = s.calibration;
+      if (cal) {
+        const phase = String(cal.phase || 'idle');
+        document.getElementById('calTitle').textContent = `Cal · ${phase}`;
+        document.getElementById('calPct').textContent = `${cal.progress || 0}%`;
+        document.getElementById('calBar').style.width = `${cal.progress || 0}%`;
+        if (cal.message) document.getElementById('calMsg').textContent = cal.message;
+
+        const mWrap = document.getElementById('calMotors');
+        const entries = Object.values(cal.motors || {}).sort((a, b) => a.id - b.id);
+        if (entries.length > 0) {
+          const maxScore = Math.max(1, ...entries.map((e) => Number(e.probeScore) || 0));
+          mWrap.innerHTML = entries.map((e) => {
+            const pct = Math.max(10, Math.min(100, Math.round(((Number(e.probeScore) || 0) / maxScore) * 100)));
+            const col = e.status === 'taut' ? '#34d399' : (e.status === 'slack' ? '#facc15' : (e.status === 'weak' ? '#f87171' : '#38bdf8'));
+            return `<div class="mCol" title="M${e.id} ${e.pulley}: score ${e.probeScore}, trim +${e.trimmedMm || 0}mm"><div class="mBar" style="height:${pct}%;background:${col}"></div><span class="mLbl">M${e.id}</span></div>`;
+          }).join('');
+        }
+        const noteEl = document.getElementById('calNote');
+        if (cal.tuning && cal.tuning.note) {
+          noteEl.style.display = 'block';
+          noteEl.textContent = `Z-sag ${cal.tuning.zSagDeg}° · ${cal.tuning.note}`;
+        } else {
+          noteEl.style.display = 'none';
+        }
+      }
     }
 
     document.getElementById('camWrap').addEventListener('click', (e) => {
@@ -667,7 +728,17 @@
 
       const fTop = fitRobustLine(topPts);
       const fBot = fitRobustLine(botPts);
-      let payload = { ok: false, angleDeg: 0, centerY: 0.5, widthPx: 0, taperPx: 0, confidence: Number((topPts.length / numCols).toFixed(2)) };
+      let payload = {
+        ok: false,
+        angleDeg: 0,
+        centerY: 0.5,
+        topEdgeY: 0.4,
+        botEdgeY: 0.6,
+        widthPx: 0,
+        taperPx: 0,
+        confidence: Number((topPts.length / numCols).toFixed(2)),
+        cross: { ok: false, x: 0.5, y: 0.5, area: 0 },
+      };
 
       if (fTop && fBot && topPts.length >= 4) {
         const yTL = fTop.b, yTR = fTop.m * W + fTop.b;
@@ -680,6 +751,74 @@
         const widthPx = (wL + wR) / 2;
         const taperPx = wR - wL;
         const ok = widthPx >= H * 0.05 && widthPx <= H * 0.6;
+
+        // Detect blue/dark '+' crosshair mark drawn on the bright aluminum beam lips
+        // (avoids the dark center T-slot groove by checking local contrast within top/bot lip bands)
+        let cross = { ok: false, x: 0.5, y: centerY, area: 0 };
+        if (ok) {
+          const xMinC = Math.round(W * 0.08);
+          const xMaxC = Math.round(W * 0.92);
+          // Collect ink-like pixels in the upper lip (5..34% of beam height) and lower lip (66..95%)
+          const lipBands = [[0.06, 0.34], [0.66, 0.94]];
+          let sumW = 0, sumX = 0, sumY = 0, inkCount = 0;
+          const inkPts = [];
+          for (const [f0, f1] of lipBands) {
+            // Compute median bright aluminum RGB in this band
+            const lumas = [];
+            for (let x = xMinC; x <= xMaxC; x += 2) {
+              const tY = fTop.m * x + fTop.b;
+              const bY = fBot.m * x + fBot.b;
+              const bh = bY - tY;
+              const yA = Math.max(0, Math.round(tY + bh * f0));
+              const yB = Math.min(H - 1, Math.round(tY + bh * f1));
+              for (let y = yA; y <= yB; y += 2) {
+                lumas.push(rawLuma(x, y));
+              }
+            }
+            const refLuma = median(lumas);
+            if (refLuma < 80) continue;
+            for (let x = xMinC; x <= xMaxC; x++) {
+              const tY = fTop.m * x + fTop.b;
+              const bY = fBot.m * x + fBot.b;
+              const bh = bY - tY;
+              const yA = Math.max(0, Math.round(tY + bh * f0));
+              const yB = Math.min(H - 1, Math.round(tY + bh * f1));
+              for (let y = yA; y <= yB; y++) {
+                const i = (y * W + x) * 4;
+                const r = data[i], g = data[i + 1], b = data[i + 2];
+                const l = 0.299 * r + 0.587 * g + 0.114 * b;
+                const darkDrop = refLuma - l;
+                const blueBias = b - r; // sharpie blue/black ink stands out strongly vs neutral silver
+                if (darkDrop > 32 || (darkDrop > 16 && blueBias > 10)) {
+                  const wt = darkDrop + Math.max(0, blueBias) * 2;
+                  inkPts.push({ x, y, wt });
+                }
+              }
+            }
+          }
+          if (inkPts.length >= 4) {
+            // Robust cluster around median X/Y to ignore stray edge specks
+            const medX = median(inkPts.map((p) => p.x));
+            const medY = median(inkPts.map((p) => p.y));
+            const clusterR = Math.max(12, widthPx * 0.65);
+            for (const p of inkPts) {
+              if (Math.abs(p.x - medX) <= clusterR && Math.abs(p.y - medY) <= clusterR) {
+                sumW += p.wt;
+                sumX += p.x * p.wt;
+                sumY += p.y * p.wt;
+                inkCount++;
+              }
+            }
+            if (inkCount >= 4 && sumW > 0) {
+              cross = {
+                ok: true,
+                x: Number(((sumX / sumW) / W).toFixed(4)),
+                y: Number(((sumY / sumW) / H).toFixed(4)),
+                area: inkCount,
+              };
+            }
+          }
+        }
 
         const topEdgeY = ((yTL + yTR) / 2) / H;
         const botEdgeY = ((yBL + yBR) / 2) / H;
@@ -694,7 +833,19 @@
           widthPx: Number((widthPx * nativeScale).toFixed(1)),
           taperPx: Number((taperPx * nativeScale).toFixed(2)),
           confidence: Number((topPts.length / numCols).toFixed(2)),
+          cross,
         };
+
+        // Draw vertical X-center reference line (subtle dashed white)
+        ovCtx.save();
+        ovCtx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ovCtx.lineWidth = 1.0;
+        ovCtx.setLineDash([4, 4]);
+        ovCtx.beginPath();
+        ovCtx.moveTo(offX + drawW / 2, offY);
+        ovCtx.lineTo(offX + drawW / 2, offY + drawH);
+        ovCtx.stroke();
+        ovCtx.restore();
 
         // Draw detected outer top & bottom beam edges + faint centerline
         ovCtx.save();
@@ -714,10 +865,27 @@
         ovCtx.stroke();
         ovCtx.restore();
 
+        // Draw detected '+' crosshair reticle (bright yellow/green when centered)
+        if (cross.ok) {
+          const cx = offX + cross.x * drawW;
+          const cy = offY + cross.y * drawH;
+          const centered = Math.abs(cross.x - 0.5) < 0.03;
+          ovCtx.save();
+          ovCtx.strokeStyle = centered ? '#34d399' : '#facc15';
+          ovCtx.lineWidth = 2.0;
+          ovCtx.beginPath();
+          ovCtx.arc(cx, cy, 8, 0, Math.PI * 2);
+          ovCtx.moveTo(cx - 13, cy); ovCtx.lineTo(cx + 13, cy);
+          ovCtx.moveTo(cx, cy - 13); ovCtx.lineTo(cx, cy + 13);
+          ovCtx.stroke();
+          ovCtx.restore();
+        }
+
         const natWidthPx = widthPx * nativeScale;
         const mmPerPx = ok ? (30.0 / natWidthPx).toFixed(2) : '—';
+        const crossTxt = cross.ok ? `  +x=${(cross.x * 100).toFixed(0)}%` : '';
         cvInfo.textContent = ok
-          ? `30mm=${natWidthPx.toFixed(0)}px (${mmPerPx})  ${angleDeg >= 0 ? '+' : ''}${angleDeg.toFixed(1)}°  y=${(centerY * 100).toFixed(0)}%`
+          ? `30mm=${natWidthPx.toFixed(0)}px (${mmPerPx})  ${angleDeg >= 0 ? '+' : ''}${angleDeg.toFixed(1)}°${crossTxt}`
           : 'Beam low conf';
       } else {
         cvInfo.textContent = 'No beam detected';

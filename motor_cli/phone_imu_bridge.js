@@ -14,7 +14,16 @@ const HOMING_TARGET_PATH = path.join(__dirname, 'homing_target.json');
 const HOMING_FRAME_PATH = path.join(__dirname, 'homing_frame.jpg');
 const HOMING_XY_FRAME_PATH = path.join(__dirname, 'homing_xy_frame.jpg');
 const HOMING_PITCH_FRAME_PATH = path.join(__dirname, 'homing_pitch_frame.jpg');
+const CAL_REPORT_PATH = path.join(__dirname, 'calibration_report.json');
 const VENDOR_DIR = path.resolve(__dirname, '..', 'cdpr_sim', 'vendor');
+
+function loadCalibrationReport() {
+  try { return JSON.parse(fs.readFileSync(CAL_REPORT_PATH, 'utf8')); } catch { return null; }
+}
+
+function saveCalibrationReport(rep) {
+  try { fs.writeFileSync(CAL_REPORT_PATH, JSON.stringify(rep, null, 2) + '\n', 'utf8'); } catch {}
+}
 const QR_JS_PATH = path.join(__dirname, 'spatial_cal', 'public', 'qr.js');
 const DEFAULT_PORT = Number(process.env.CDPR_IMU_PORT || 8789);
 
@@ -233,9 +242,21 @@ class PhoneImuBridge {
       widthPx: 0,
       taperPx: 0,
       confidence: 0,
+      cross: { ok: false, x: 0.5, y: 0.5, area: 0 },
     };
     this.homingTarget = loadHomingTarget();
+    this.calibration = loadCalibrationReport() || {
+      phase: 'idle',
+      progress: 0,
+      message: 'Ready — press H in cdpr to auto-tension, probe, center & level',
+      motors: {},
+      tuning: null,
+    };
     this.onHomeRequest = null;
+  }
+
+  setCalibrationState(cal) {
+    this.calibration = { ...this.calibration, ...cal, updatedAt: new Date().toISOString() };
   }
 
   setRobotState(state) {
@@ -255,6 +276,7 @@ class PhoneImuBridge {
       widthPx: this.vision.widthPx,
       taperPx: this.vision.taperPx,
       confidence: this.vision.confidence,
+      cross: this.vision.cross || { ok: false, x: 0.5, y: 0.5, area: 0 },
       target: this.homingTarget,
     };
   }
@@ -275,6 +297,7 @@ class PhoneImuBridge {
       latest: this.latest,
       robot: this.robotState,
       vision: this.getVisionSnapshot(),
+      calibration: this.calibration,
     };
   }
 
@@ -500,6 +523,14 @@ class PhoneImuBridge {
                 widthPx: Number(d.widthPx) || 0,
                 taperPx: Number(d.taperPx) || 0,
                 confidence: Number(d.confidence) || 0,
+                cross: d.cross && typeof d.cross === 'object'
+                  ? {
+                      ok: Boolean(d.cross.ok),
+                      x: Number(d.cross.x) || 0.5,
+                      y: Number(d.cross.y) || 0.5,
+                      area: Number(d.cross.area) || 0,
+                    }
+                  : { ok: false, x: 0.5, y: 0.5, area: 0 },
               };
               res.writeHead(200, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ ok: true, target: this.homingTarget }));
@@ -582,6 +613,12 @@ class PhoneImuBridge {
           return;
         }
 
+        if (p === '/api/calibration' && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(this.calibration));
+          return;
+        }
+
         if (p === '/api/status' && req.method === 'GET') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(this.getSnapshot()));
@@ -660,6 +697,9 @@ module.exports = {
   HOMING_FRAME_PATH,
   HOMING_XY_FRAME_PATH,
   HOMING_PITCH_FRAME_PATH,
+  CAL_REPORT_PATH,
   loadHomingTarget,
   saveHomingTarget,
+  loadCalibrationReport,
+  saveCalibrationReport,
 };

@@ -24,6 +24,7 @@ const {
   HOMING_PITCH_FRAME_PATH,
   saveHomingTarget,
 } = require('./phone_imu_bridge');
+const { runUnifiedAutoCalibrate } = require('./auto_calibrate');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -717,7 +718,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       out.push(`          ${C.cyan}1-8${C.reset}=Switch Motor  ${C.cyan}0 / Esc / Tab${C.reset}=Back to Flight  ${C.cyan}H${C.reset}=Zero Home  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
     } else {
       out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}1-8${C.reset}=Trim  ${C.cyan}C${C.reset}=Tune Tension/Z`);
-      out.push(`          ${C.cyan}I/K${C.reset}=Pitch  ${C.cyan}V${C.reset}=View  ${C.cyan}P${C.reset}=QR  ${C.cyan}O${C.reset}=Cam  ${C.cyan}H${C.reset}=Level/Save  ${C.cyan}G${C.reset}=Auto-Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
+      out.push(`          ${C.cyan}I/K${C.reset}=Pitch  ${C.cyan}V${C.reset}=View  ${C.cyan}P${C.reset}=QR  ${C.cyan}O${C.reset}=Cam  ${C.cyan}U${C.reset}=Copy URL  ${C.cyan}H${C.reset}=Auto-Tension+Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
     }
     out.push(`${C.yellow}Status:${C.reset}   ${padR(state.status, 76)}`);
 
@@ -1302,123 +1303,48 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       }
 
       if (k === 'h') {
-        haltMotionKeepHold();
-        const tz = getTuning(kinCfg).startZMm;
-
-        // Stage 1: Auto-level Roll & Yaw from live 30mm beam, then SAVE Frame 1 (homing_xy_frame.jpg)
-        if (state.homingStage === 0) {
-          if (phoneBridge && phoneBridge.getVisionSnapshot().ok && state.allHeld) {
-            for (let iter = 1; iter <= 14; iter++) {
-              if (state.abortMove) break;
-              const v = phoneBridge.getVisionSnapshot();
-              if (!v.ok) break;
-              const errRoll = v.angleDeg;      // want 0.0 deg straight horizontal
-              const errYawPx = v.taperPx;      // want 0.0 px zero perspective taper
-              if (Math.abs(errRoll) < 0.7 && Math.abs(errYawPx) < 2.5) break;
-              const dRoll = clamp(-errRoll * 0.55, -2.5, 2.5);
-              const dYaw = clamp(-errYawPx * 0.25, -2.5, 2.5);
-              const nextRot = [
-                clamp(state.rot[0] + dRoll, kinCfg.bounds.rollMin, kinCfg.bounds.rollMax),
-                state.rot[1], // keep Pitch untouched!
-                clamp(state.rot[2] + dYaw, kinCfg.bounds.yawMin, kinCfg.bounds.yawMax),
-              ];
-              const ok = await moveSmoothTo(state.pos.slice(), 220, `Stage 1 Roll/Yaw #${iter}`, nextRot);
-              if (!ok) break;
-              await sleep(160);
-            }
-          }
-
-          let xySaved = false;
-          if (phoneBridge) {
-            const snap = phoneBridge.getSnapshot();
-            if (phoneBridge.latestJpeg && phoneBridge.latestJpeg.length > 200) {
-              try {
-                fs.writeFileSync(HOMING_XY_FRAME_PATH, phoneBridge.latestJpeg);
-                xySaved = true;
-              } catch {}
-            }
-            state.savedXyRef = {
-              savedAt: new Date().toISOString(),
-              frameFile: xySaved ? path.basename(HOMING_XY_FRAME_PATH) : null,
-              angleDeg: 0.0,
-              measuredAngleDeg: Number((snap.vision.angleDeg || 0).toFixed(2)),
-              taperPx: 0.0,
-              measuredTaperPx: Number((snap.vision.taperPx || 0).toFixed(2)),
-              centerY: Number((snap.vision.centerY || 0.5).toFixed(4)),
-              topEdgeY: Number((snap.vision.topEdgeY || 0.4).toFixed(4)),
-              botEdgeY: Number((snap.vision.botEdgeY || 0.6).toFixed(4)),
-              widthPx: Number((snap.vision.widthPx || 0).toFixed(1)),
-              rotDeg: state.rot.slice(),
-              gyroOffset: {
-                roll: Number((snap.latest.roll || 0).toFixed(2)),
-                pitch: Number((snap.latest.pitch || 0).toFixed(2)),
-                yaw: Number((snap.latest.alpha || 0).toFixed(1)),
-              },
-            };
-          }
-          state.homingStage = 1;
-          state.status = `Stage 1/2 saved (${xySaved ? 'homing_xy_frame.jpg' : 'no cam'}). Adjust Pitch (I/K), then press H for Frame 2.`;
+        if (!state.allHeld) {
+          state.status = 'Motors are RELEASED — press L to LOCK before auto-tension + homing.';
           renderHud();
           return;
         }
-
-        // Stage 2: Save Pitch Frame 2 (homing_pitch_frame.jpg) & combine both frames into homing_target.json
-        state.homingStage = 0;
-        const xyRef = state.savedXyRef;
-        state.savedXyRef = null;
-        state.pos = [kinCfg.homePos[0], kinCfg.homePos[1], tz];
-        state.rot = (kinCfg.homeRotDeg || [0, 0, 0]).slice();
-        state.trimmedMm = {};
-        sync.resetHome({ pos: state.pos, rot: state.rot });
-        state.lastErrorsMm = {};
-        state.lastWrench = checkPoseFeasible({ pos: state.pos, rot: state.rot }, kinCfg).wrench;
-
-        let extra = '';
-        if (phoneBridge) {
-          const snap = phoneBridge.getSnapshot();
-          let pitchSaved = false;
-          if (phoneBridge.latestJpeg && phoneBridge.latestJpeg.length > 200) {
-            try {
-              fs.writeFileSync(HOMING_PITCH_FRAME_PATH, phoneBridge.latestJpeg);
-              fs.writeFileSync(HOMING_FRAME_PATH, phoneBridge.latestJpeg);
-              pitchSaved = true;
-            } catch {}
-          }
-          const pitchRef = {
-            savedAt: new Date().toISOString(),
-            frameFile: pitchSaved ? path.basename(HOMING_PITCH_FRAME_PATH) : null,
-            centerY: Number((snap.vision.centerY || 0.5).toFixed(4)),
-            topEdgeY: Number((snap.vision.topEdgeY || 0.4).toFixed(4)),
-            botEdgeY: Number((snap.vision.botEdgeY || 0.6).toFixed(4)),
-            widthPx: Number((snap.vision.widthPx || 0).toFixed(1)),
-            gyroPitch: Number((snap.latest.pitch || 0).toFixed(2)),
-          };
-          const target = {
-            savedAt: new Date().toISOString(),
-            angleDeg: 0.0,
-            taperPx: 0.0,
-            beamRealWidthMm: 30.0,
-            heightMm: tz,
-            // Combined top-level fields used by viewer overlay (from Frame 2 Pitch view)
-            centerY: pitchRef.centerY,
-            topEdgeY: pitchRef.topEdgeY,
-            botEdgeY: pitchRef.botEdgeY,
-            widthPx: pitchRef.widthPx,
-            gyroOffset: {
-              roll: xyRef ? xyRef.gyroOffset.roll : Number((snap.latest.roll || 0).toFixed(2)),
-              pitch: pitchRef.gyroPitch,
-              yaw: xyRef ? xyRef.gyroOffset.yaw : Number((snap.latest.alpha || 0).toFixed(1)),
+        if (state.busy) return;
+        haltMotionKeepHold();
+        state.abortMove = false;
+        state.busy = true;
+        try {
+          const rep = await runUnifiedAutoCalibrate({
+            motors,
+            kinCfg,
+            phoneBridge,
+            nudgeMotorMm: (m, mm) => nudgeMotorMm(m, sync, mm, opts.sim),
+            moveSmoothTo: (pos, ms, lbl, rot) => {
+              state.busy = false;
+              return moveSmoothTo(pos, ms, lbl, rot).finally(() => { state.busy = true; });
             },
-            xyFrame: xyRef || null,
-            pitchFrame: pitchRef,
-            pos: state.pos.slice(),
-          };
-          phoneBridge.homingTarget = target;
-          try { saveHomingTarget(target); } catch {}
-          extra = pitchSaved ? ' (Frame 1 XY + Frame 2 Pitch saved!)' : ' (targets saved!)';
+            getState: () => state,
+            setState: (patch) => Object.assign(state, patch),
+            checkAbort: () => state.abortMove,
+            onProgress: (r) => {
+              state.status = `[${r.progress}%] ${r.message}`;
+              renderHud();
+            },
+          });
+          // Re-zero kinematic Home at the verified calibrated pose
+          if (rep.phase === 'done') {
+            state.trimmedMm = {};
+            sync.resetHome({ pos: state.pos, rot: state.rot });
+            state.lastErrorsMm = {};
+            state.lastWrench = checkPoseFeasible({ pos: state.pos, rot: state.rot }, kinCfg).wrench;
+            state.status = rep.message;
+          }
+        } catch (err) {
+          state.status = `Auto-calibrate error: ${err.message}`;
+        } finally {
+          state.busy = false;
+          lastTickNs = process.hrtime.bigint();
+          renderHud();
         }
-        state.status = `HOME SAVED at Z=${tz}mm${extra} — press G anytime to run 2-pass auto-home.`;
-        renderHud();
         return;
       }
 
