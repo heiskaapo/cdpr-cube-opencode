@@ -17,7 +17,7 @@
     "pulleyRadiusMm": 0.0
   },
   "tuning": {
-    "startZMm": 135.0,
+    "startZMm": 132.5,
     "xPer100Mm": 0.0,
     "yPer100Mm": 0.0,
     "zTopPer100Mm": 0.0,
@@ -38,7 +38,7 @@
     "minCableGapMm": 6.0,
     "frameMarginMm": 18.0
   },
-  "homePos": [0, 0, 135.0],
+  "homePos": [0, 0, 132.5],
   "homeRotDeg": [0, 0, 0],
   "bounds": {
     "xMin": -120,

@@ -113,30 +113,36 @@ async function main() {
 
     if (v.ok) {
       const mmPerPx = v.widthPx > 0 ? (30.0 / v.widthPx) : 0;
+      const topPct = (v.topEdgeY * 100).toFixed(1);
+      const botPct = ((1 - v.botEdgeY) * 100).toFixed(1);
       out.push(
-        `Live:   width=${C.cyan}${v.widthPx.toFixed(1)} px${C.reset} (${mmPerPx.toFixed(2)} mm/px)  ` +
-        `centerY=${C.cyan}${(v.centerY * 100).toFixed(1)}%${C.reset}  ` +
-        `angle=${C.cyan}${fmtSigned(v.angleDeg, 1)}°${C.reset}  ` +
-        `taper=${C.cyan}${fmtSigned(v.taperPx, 1)} px${C.reset}`
+        `Live:   30mm=${C.cyan}${v.widthPx.toFixed(1)}px${C.reset} (${mmPerPx.toFixed(2)}mm/px)  ` +
+        `margins top=${C.cyan}${topPct}%${C.reset} bot=${C.cyan}${botPct}%${C.reset}  ` +
+        `angle=${C.cyan}${fmtSigned(v.angleDeg, 2)}°${C.reset}`
       );
     }
 
     if (imu && imu.online && imu.latest) {
       const l = imu.latest;
+      const off = tgt?.gyroOffset || { roll: 0, pitch: 0, yaw: 0 };
+      const zr = l.roll - (off.roll || 0);
+      const zp = l.pitch - (off.pitch || 0);
       out.push(
-        `Gyro:   R=${C.cyan}${padL(fmtSigned(l.roll, 1), 5)}°${C.reset}  ` +
-        `P=${C.cyan}${padL(fmtSigned(l.pitch, 1), 5)}°${C.reset}  ` +
-        `ω=(${l.rx.toFixed(0)}, ${l.ry.toFixed(0)}, ${l.rz.toFixed(0)}) °/s`
+        `Gyro:   R=${C.cyan}${padL(fmtSigned(zr, 2), 6)}°${C.reset}  ` +
+        `P=${C.cyan}${padL(fmtSigned(zp, 2), 6)}°${C.reset}  ` +
+        `${C.dim}(raw R=${fmtSigned(l.roll, 2)}° P=${fmtSigned(l.pitch, 2)}°)${C.reset}  ` +
+        `ω=(${l.rx.toFixed(0)}, ${l.ry.toFixed(0)}, ${l.rz.toFixed(0)})°/s`
       );
     }
 
     if (tgt) {
       out.push(`${C.dim}${'─'.repeat(78)}${C.reset}`);
+      const tTopPct = ((tgt.topEdgeY ?? 0.4) * 100).toFixed(1);
+      const tBotPct = ((1 - (tgt.botEdgeY ?? 0.6)) * 100).toFixed(1);
       out.push(
-        `Target: width=${tgt.widthPx.toFixed(1)} px  ` +
-        `centerY=${(tgt.centerY * 100).toFixed(1)}%  ` +
-        `angle=${fmtSigned(tgt.angleDeg, 1)}°  ` +
-        `taper=${fmtSigned(tgt.taperPx, 1)} px`
+        `Target: 30mm=${tgt.widthPx.toFixed(1)}px  ` +
+        `margins top=${tTopPct}% bot=${tBotPct}%  ` +
+        `angle=${fmtSigned(tgt.angleDeg, 1)}°  Z=${(tgt.heightMm ?? 132.5).toFixed(1)}mm`
       );
 
       if (v.ok) {

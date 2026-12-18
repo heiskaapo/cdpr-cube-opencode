@@ -225,6 +225,8 @@ class PhoneImuBridge {
       lastSeenMs: 0,
       angleDeg: 0,
       centerY: 0.5,
+      topEdgeY: 0.4,
+      botEdgeY: 0.6,
       widthPx: 0,
       taperPx: 0,
       confidence: 0,
@@ -245,6 +247,8 @@ class PhoneImuBridge {
       fresh,
       angleDeg: this.vision.angleDeg,
       centerY: this.vision.centerY,
+      topEdgeY: this.vision.topEdgeY,
+      botEdgeY: this.vision.botEdgeY,
       widthPx: this.vision.widthPx,
       taperPx: this.vision.taperPx,
       confidence: this.vision.confidence,
@@ -488,6 +492,8 @@ class PhoneImuBridge {
                 lastSeenMs: Date.now(),
                 angleDeg: Number(d.angleDeg) || 0,
                 centerY: Number(d.centerY) || 0.5,
+                topEdgeY: Number(d.topEdgeY) || 0.4,
+                botEdgeY: Number(d.botEdgeY) || 0.6,
                 widthPx: Number(d.widthPx) || 0,
                 taperPx: Number(d.taperPx) || 0,
                 confidence: Number(d.confidence) || 0,
@@ -505,12 +511,23 @@ class PhoneImuBridge {
         if (p === '/api/vision/save-home' && req.method === 'POST') {
           const target = {
             savedAt: new Date().toISOString(),
-            angleDeg: Number(this.vision.angleDeg.toFixed(2)),
+            // Lock target beam straight horizontal (0.0 deg, zero taper) while preserving
+            // exact measured top & bottom frame margins and gyro zero offset.
+            angleDeg: 0.0,
+            measuredAngleDeg: Number(this.vision.angleDeg.toFixed(2)),
             centerY: Number(this.vision.centerY.toFixed(4)),
+            topEdgeY: Number(this.vision.topEdgeY.toFixed(4)),
+            botEdgeY: Number(this.vision.botEdgeY.toFixed(4)),
             widthPx: Number(this.vision.widthPx.toFixed(1)),
-            taperPx: Number(this.vision.taperPx.toFixed(2)),
+            taperPx: 0.0,
             beamRealWidthMm: 30.0,
-            pos: this.robotState?.pos ? this.robotState.pos.slice() : [0, 0, 135],
+            heightMm: this.robotState?.pos ? this.robotState.pos[2] : 132.5,
+            gyroOffset: {
+              roll: Number((this.latest.roll || 0).toFixed(2)),
+              pitch: Number((this.latest.pitch || 0).toFixed(2)),
+              yaw: Number((this.latest.alpha || 0).toFixed(1)),
+            },
+            pos: this.robotState?.pos ? this.robotState.pos.slice() : [0, 0, 132.5],
           };
           this.homingTarget = target;
           try { saveHomingTarget(target); } catch {}

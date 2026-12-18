@@ -24,8 +24,9 @@ assert.equal(normalizePulleyInput('bot bl'), 'BOT_BL');
 assert.equal(normalizePulleyInput('invalid'), null);
 console.log('[PASS] Pulley input normalization');
 
-// 2. Symmetry at exact geometric center (derived from robot_kinematics.json)
-const homePose = { pos: cfg.homePos.slice(), rot: [0, 0, 0] };
+// 2. Symmetry at exact geometric center (halfway between BOT Z=0 and TOP Z=270)
+const centerZ = (cfg.pulleys.BOT_FR.anchor[2] + cfg.pulleys.TOP_FR.anchor[2]) / 2;
+const homePose = { pos: [0, 0, centerZ], rot: [0, 0, 0] };
 const homeIk = inverseKinematics(homePose, cfg);
 const refP = cfg.pulleys.TOP_FR;
 const expectedHomeLen = Math.hypot(

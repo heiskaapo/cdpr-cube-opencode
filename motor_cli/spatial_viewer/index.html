@@ -116,7 +116,7 @@
     <span id="dot" class="dot"></span>
     <span>X <span id="px" class="val">0.0</span></span>
     <span>Y <span id="py" class="val">0.0</span></span>
-    <span>Z <span id="pz" class="val">135.0</span> <span class="dim">mm</span></span>
+    <span>Z <span id="pz" class="val">132.5</span> <span class="dim">mm</span></span>
     <span class="sep">│</span>
     <span id="tilt" class="dim">R 0.0° · P 0.0°</span>
   </div>
@@ -143,7 +143,7 @@
     import { OrbitControls } from '/vendor/OrbitControls.js';
 
     const MM = 0.001;
-    let centerZ = 135.0;
+    let centerZ = 132.5;
     const cadToThree = (p) => new THREE.Vector3(p[0] * MM, (p[2] - centerZ) * MM, -p[1] * MM);
 
     const wrap = document.getElementById('scene');
@@ -586,18 +586,19 @@
       const mapX = (x) => offX + (x / W) * drawW;
       const mapY = (y) => offY + (y / H) * drawH;
 
-      // Draw saved Home target reference line (dashed green)
+      // Draw saved Home target horizontal edge guides (dashed green = perfect straight beam)
       if (savedTarget) {
-        const cy = offY + savedTarget.centerY * drawH;
+        const tTop = (savedTarget.topEdgeY ?? (savedTarget.centerY - 0.1)) * drawH;
+        const tBot = (savedTarget.botEdgeY ?? (savedTarget.centerY + 0.1)) * drawH;
         const rad = (savedTarget.angleDeg * Math.PI) / 180;
         const dy = Math.tan(rad) * (drawW / 2);
         ovCtx.save();
         ovCtx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
         ovCtx.setLineDash([6, 4]);
-        ovCtx.lineWidth = 1.6;
+        ovCtx.lineWidth = 1.5;
         ovCtx.beginPath();
-        ovCtx.moveTo(offX, cy - dy);
-        ovCtx.lineTo(offX + drawW, cy + dy);
+        ovCtx.moveTo(offX, offY + tTop - dy); ovCtx.lineTo(offX + drawW, offY + tTop + dy);
+        ovCtx.moveTo(offX, offY + tBot - dy); ovCtx.lineTo(offX + drawW, offY + tBot + dy);
         ovCtx.stroke();
         ovCtx.restore();
       }
@@ -618,12 +619,16 @@
         const taperPx = wR - wL;
         const ok = widthPx >= H * 0.05 && widthPx <= H * 0.6;
 
+        const topEdgeY = ((yTL + yTR) / 2) / H;
+        const botEdgeY = ((yBL + yBR) / 2) / H;
         // Report width scaled to native image pixels (so mm/px is resolution-independent)
         const nativeScale = natH / H;
         payload = {
           ok,
           angleDeg: Number(angleDeg.toFixed(2)),
           centerY: Number(centerY.toFixed(4)),
+          topEdgeY: Number(topEdgeY.toFixed(4)),
+          botEdgeY: Number(botEdgeY.toFixed(4)),
           widthPx: Number((widthPx * nativeScale).toFixed(1)),
           taperPx: Number((taperPx * nativeScale).toFixed(2)),
           confidence: Number((topPts.length / numCols).toFixed(2)),
