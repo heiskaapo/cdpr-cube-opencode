@@ -10,9 +10,22 @@ const { spawn } = require('node:child_process');
 const CAM_PHONE_HTML_PATH = path.join(__dirname, 'cdpr_game', 'public', 'phone.html');
 const PHONE_HTML_PATH = path.join(__dirname, 'spatial_cal', 'public', 'phone.html');
 const VIEWER_HTML_PATH = path.join(__dirname, 'spatial_viewer', 'index.html');
+const HOMING_TARGET_PATH = path.join(__dirname, 'homing_target.json');
 const VENDOR_DIR = path.resolve(__dirname, '..', 'cdpr_sim', 'vendor');
 const QR_JS_PATH = path.join(__dirname, 'spatial_cal', 'public', 'qr.js');
 const DEFAULT_PORT = Number(process.env.CDPR_IMU_PORT || 8789);
+
+function loadHomingTarget() {
+  try {
+    return JSON.parse(fs.readFileSync(HOMING_TARGET_PATH, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function saveHomingTarget(target) {
+  fs.writeFileSync(HOMING_TARGET_PATH, JSON.stringify(target, null, 2) + '\n', 'utf8');
+}
 
 function buildCamViewerHtml() {
   return `<!doctype html>
@@ -207,10 +220,36 @@ class PhoneImuBridge {
     this.camWinStart = Date.now();
     this.camWinCount = 0;
     this.robotState = null;
+    this.vision = {
+      ok: false,
+      lastSeenMs: 0,
+      angleDeg: 0,
+      centerY: 0.5,
+      widthPx: 0,
+      taperPx: 0,
+      confidence: 0,
+    };
+    this.homingTarget = loadHomingTarget();
+    this.onHomeRequest = null;
   }
 
   setRobotState(state) {
     this.robotState = state;
+  }
+
+  getVisionSnapshot() {
+    const now = Date.now();
+    const fresh = this.vision.lastSeenMs > 0 && (now - this.vision.lastSeenMs) < 2500;
+    return {
+      ok: fresh && this.vision.ok,
+      fresh,
+      angleDeg: this.vision.angleDeg,
+      centerY: this.vision.centerY,
+      widthPx: this.vision.widthPx,
+      taperPx: this.vision.taperPx,
+      confidence: this.vision.confidence,
+      target: this.homingTarget,
+    };
   }
 
   getSnapshot() {
@@ -228,6 +267,7 @@ class PhoneImuBridge {
       camViewerUrl: `http://127.0.0.1:${this.port}/cam`,
       latest: this.latest,
       robot: this.robotState,
+      vision: this.getVisionSnapshot(),
     };
   }
 
@@ -430,6 +470,62 @@ class PhoneImuBridge {
           return;
         }
 
+        // Live visual beam-tracking telemetry from browser CV overlay
+        if (p === '/api/vision' && req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(this.getVisionSnapshot()));
+          return;
+        }
+
+        if (p === '/api/vision' && req.method === 'POST') {
+          let body = '';
+          req.on('data', (chunk) => { body += chunk; if (body.length > 16384) req.destroy(); });
+          req.on('end', () => {
+            try {
+              const d = JSON.parse(body || '{}');
+              this.vision = {
+                ok: Boolean(d.ok),
+                lastSeenMs: Date.now(),
+                angleDeg: Number(d.angleDeg) || 0,
+                centerY: Number(d.centerY) || 0.5,
+                widthPx: Number(d.widthPx) || 0,
+                taperPx: Number(d.taperPx) || 0,
+                confidence: Number(d.confidence) || 0,
+              };
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true, target: this.homingTarget }));
+            } catch {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'bad json' }));
+            }
+          });
+          return;
+        }
+
+        if (p === '/api/vision/save-home' && req.method === 'POST') {
+          const target = {
+            savedAt: new Date().toISOString(),
+            angleDeg: Number(this.vision.angleDeg.toFixed(2)),
+            centerY: Number(this.vision.centerY.toFixed(4)),
+            widthPx: Number(this.vision.widthPx.toFixed(1)),
+            taperPx: Number(this.vision.taperPx.toFixed(2)),
+            beamRealWidthMm: 30.0,
+            pos: this.robotState?.pos ? this.robotState.pos.slice() : [0, 0, 135],
+          };
+          this.homingTarget = target;
+          try { saveHomingTarget(target); } catch {}
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, target }));
+          return;
+        }
+
+        if (p === '/api/vision/home' && req.method === 'POST') {
+          if (typeof this.onHomeRequest === 'function') this.onHomeRequest();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, hasTarget: Boolean(this.homingTarget) }));
+          return;
+        }
+
         if (p === '/api/status' && req.method === 'GET') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(this.getSnapshot()));
@@ -501,4 +597,4 @@ class PhoneImuBridge {
   }
 }
 
-module.exports = { PhoneImuBridge, renderQrTerminal };
+module.exports = { PhoneImuBridge, renderQrTerminal, HOMING_TARGET_PATH, loadHomingTarget, saveHomingTarget };
