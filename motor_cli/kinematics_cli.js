@@ -16,7 +16,14 @@ const {
   computeTensionCorrectionMm,
   StepSynchronizer,
 } = require('./cdpr_kinematics');
-const { PhoneImuBridge, renderQrTerminal, HOMING_FRAME_PATH, saveHomingTarget } = require('./phone_imu_bridge');
+const {
+  PhoneImuBridge,
+  renderQrTerminal,
+  HOMING_FRAME_PATH,
+  HOMING_XY_FRAME_PATH,
+  HOMING_PITCH_FRAME_PATH,
+  saveHomingTarget,
+} = require('./phone_imu_bridge');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -551,7 +558,8 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     trimmedMm: {},           // motorId -> cumulative manual tension delta (mm, + = tightened)
     tuneOpen: false,         // C = toggle axis tension & start-Z tuning panel
     tuneIdx: 0,
-    homingStage: 0,          // 0 = idle, 1 = Roll+Yaw auto-leveled -> waiting for manual pitch + 2nd H press
+    homingStage: 0,          // 0 = idle, 1 = Frame 1 (Roll+Yaw) saved -> adjust Pitch (I/K) -> 2nd H saves Frame 2
+    savedXyRef: null,        // Stage 1 snapshot data (Roll/Yaw frame)
     showPhoneUrl: false,     // P = expand/collapse phone HTTPS link
     viewAngleDeg: 0,         // 0, 90, 180, 270
     motorsMoving: false,
@@ -1279,35 +1287,67 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         haltMotionKeepHold();
         const tz = getTuning(kinCfg).startZMm;
 
-        // Stage 1: Auto-level Roll & Yaw from live 30mm beam (leaving Pitch for manual adjust)
-        if (state.homingStage === 0 && phoneBridge && phoneBridge.getVisionSnapshot().ok && state.allHeld) {
-          state.homingStage = 1;
-          for (let iter = 1; iter <= 14; iter++) {
-            if (state.abortMove) break;
-            const v = phoneBridge.getVisionSnapshot();
-            if (!v.ok) break;
-            const errRoll = v.angleDeg;      // want 0.0 deg straight horizontal
-            const errYawPx = v.taperPx;      // want 0.0 px zero perspective taper
-            if (Math.abs(errRoll) < 0.7 && Math.abs(errYawPx) < 2.5) break;
-            const dRoll = clamp(-errRoll * 0.55, -2.5, 2.5);
-            const dYaw = clamp(-errYawPx * 0.25, -2.5, 2.5);
-            const nextRot = [
-              clamp(state.rot[0] + dRoll, kinCfg.bounds.rollMin, kinCfg.bounds.rollMax),
-              state.rot[1], // keep Pitch untouched!
-              clamp(state.rot[2] + dYaw, kinCfg.bounds.yawMin, kinCfg.bounds.yawMax),
-            ];
-            const ok = await moveSmoothTo(state.pos.slice(), 220, `Level Roll/Yaw #${iter}`, nextRot);
-            if (!ok) break;
-            await sleep(160);
+        // Stage 1: Auto-level Roll & Yaw from live 30mm beam, then SAVE Frame 1 (homing_xy_frame.jpg)
+        if (state.homingStage === 0) {
+          if (phoneBridge && phoneBridge.getVisionSnapshot().ok && state.allHeld) {
+            for (let iter = 1; iter <= 14; iter++) {
+              if (state.abortMove) break;
+              const v = phoneBridge.getVisionSnapshot();
+              if (!v.ok) break;
+              const errRoll = v.angleDeg;      // want 0.0 deg straight horizontal
+              const errYawPx = v.taperPx;      // want 0.0 px zero perspective taper
+              if (Math.abs(errRoll) < 0.7 && Math.abs(errYawPx) < 2.5) break;
+              const dRoll = clamp(-errRoll * 0.55, -2.5, 2.5);
+              const dYaw = clamp(-errYawPx * 0.25, -2.5, 2.5);
+              const nextRot = [
+                clamp(state.rot[0] + dRoll, kinCfg.bounds.rollMin, kinCfg.bounds.rollMax),
+                state.rot[1], // keep Pitch untouched!
+                clamp(state.rot[2] + dYaw, kinCfg.bounds.yawMin, kinCfg.bounds.yawMax),
+              ];
+              const ok = await moveSmoothTo(state.pos.slice(), 220, `Stage 1 Roll/Yaw #${iter}`, nextRot);
+              if (!ok) break;
+              await sleep(160);
+            }
           }
-          const vEnd = phoneBridge.getVisionSnapshot();
-          state.status = `Roll/Yaw leveled (${vEnd.angleDeg >= 0 ? '+' : ''}${vEnd.angleDeg.toFixed(1)}°). Adjust Pitch (I/K), then press H to save frame.`;
+
+          let xySaved = false;
+          if (phoneBridge) {
+            const snap = phoneBridge.getSnapshot();
+            if (phoneBridge.latestJpeg && phoneBridge.latestJpeg.length > 200) {
+              try {
+                fs.writeFileSync(HOMING_XY_FRAME_PATH, phoneBridge.latestJpeg);
+                xySaved = true;
+              } catch {}
+            }
+            state.savedXyRef = {
+              savedAt: new Date().toISOString(),
+              frameFile: xySaved ? path.basename(HOMING_XY_FRAME_PATH) : null,
+              angleDeg: 0.0,
+              measuredAngleDeg: Number((snap.vision.angleDeg || 0).toFixed(2)),
+              taperPx: 0.0,
+              measuredTaperPx: Number((snap.vision.taperPx || 0).toFixed(2)),
+              centerY: Number((snap.vision.centerY || 0.5).toFixed(4)),
+              topEdgeY: Number((snap.vision.topEdgeY || 0.4).toFixed(4)),
+              botEdgeY: Number((snap.vision.botEdgeY || 0.6).toFixed(4)),
+              widthPx: Number((snap.vision.widthPx || 0).toFixed(1)),
+              rotDeg: state.rot.slice(),
+              gyroOffset: {
+                roll: Number((snap.latest.roll || 0).toFixed(2)),
+                pitch: Number((snap.latest.pitch || 0).toFixed(2)),
+                yaw: Number((snap.latest.alpha || 0).toFixed(1)),
+              },
+            };
+          }
+          state.homingStage = 1;
+          state.status = `Stage 1/2 saved (${xySaved ? 'homing_xy_frame.jpg' : 'no cam'}). Adjust Pitch (I/K), then press H for Frame 2.`;
           renderHud();
           return;
         }
 
-        // Stage 2 (or no camera beam): Save leveled camera JPEG + target + gyro zero & reset Home
+        // Stage 2: Save Pitch Frame 2 (homing_pitch_frame.jpg) & combine both frames into homing_target.json
         state.homingStage = 0;
+        const xyRef = state.savedXyRef;
+        state.savedXyRef = null;
         state.pos = [kinCfg.homePos[0], kinCfg.homePos[1], tz];
         state.rot = (kinCfg.homeRotDeg || [0, 0, 0]).slice();
         state.trimmedMm = {};
@@ -1318,40 +1358,48 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         let extra = '';
         if (phoneBridge) {
           const snap = phoneBridge.getSnapshot();
-          let frameSaved = false;
+          let pitchSaved = false;
           if (phoneBridge.latestJpeg && phoneBridge.latestJpeg.length > 200) {
             try {
+              fs.writeFileSync(HOMING_PITCH_FRAME_PATH, phoneBridge.latestJpeg);
               fs.writeFileSync(HOMING_FRAME_PATH, phoneBridge.latestJpeg);
-              frameSaved = true;
+              pitchSaved = true;
             } catch {}
           }
-          if (snap.vision?.ok || snap.online || frameSaved) {
-            const target = {
-              savedAt: new Date().toISOString(),
-              angleDeg: 0.0,
-              measuredAngleDeg: Number((snap.vision.angleDeg || 0).toFixed(2)),
-              centerY: Number((snap.vision.centerY || 0.5).toFixed(4)),
-              topEdgeY: Number((snap.vision.topEdgeY || 0.4).toFixed(4)),
-              botEdgeY: Number((snap.vision.botEdgeY || 0.6).toFixed(4)),
-              widthPx: Number((snap.vision.widthPx || 0).toFixed(1)),
-              taperPx: 0.0,
-              measuredTaperPx: Number((snap.vision.taperPx || 0).toFixed(2)),
-              beamRealWidthMm: 30.0,
-              heightMm: tz,
-              frameFile: frameSaved ? path.basename(HOMING_FRAME_PATH) : null,
-              gyroOffset: {
-                roll: Number((snap.latest.roll || 0).toFixed(2)),
-                pitch: Number((snap.latest.pitch || 0).toFixed(2)),
-                yaw: Number((snap.latest.alpha || 0).toFixed(1)),
-              },
-              pos: state.pos.slice(),
-            };
-            phoneBridge.homingTarget = target;
-            try { saveHomingTarget(target); } catch {}
-            extra = frameSaved ? ' + saved homing_frame.jpg, beam & gyro zero' : ' + saved beam & gyro zero';
-          }
+          const pitchRef = {
+            savedAt: new Date().toISOString(),
+            frameFile: pitchSaved ? path.basename(HOMING_PITCH_FRAME_PATH) : null,
+            centerY: Number((snap.vision.centerY || 0.5).toFixed(4)),
+            topEdgeY: Number((snap.vision.topEdgeY || 0.4).toFixed(4)),
+            botEdgeY: Number((snap.vision.botEdgeY || 0.6).toFixed(4)),
+            widthPx: Number((snap.vision.widthPx || 0).toFixed(1)),
+            gyroPitch: Number((snap.latest.pitch || 0).toFixed(2)),
+          };
+          const target = {
+            savedAt: new Date().toISOString(),
+            angleDeg: 0.0,
+            taperPx: 0.0,
+            beamRealWidthMm: 30.0,
+            heightMm: tz,
+            // Combined top-level fields used by viewer overlay (from Frame 2 Pitch view)
+            centerY: pitchRef.centerY,
+            topEdgeY: pitchRef.topEdgeY,
+            botEdgeY: pitchRef.botEdgeY,
+            widthPx: pitchRef.widthPx,
+            gyroOffset: {
+              roll: xyRef ? xyRef.gyroOffset.roll : Number((snap.latest.roll || 0).toFixed(2)),
+              pitch: pitchRef.gyroPitch,
+              yaw: xyRef ? xyRef.gyroOffset.yaw : Number((snap.latest.alpha || 0).toFixed(1)),
+            },
+            xyFrame: xyRef || null,
+            pitchFrame: pitchRef,
+            pos: state.pos.slice(),
+          };
+          phoneBridge.homingTarget = target;
+          try { saveHomingTarget(target); } catch {}
+          extra = pitchSaved ? ' (Frame 1 XY + Frame 2 Pitch saved!)' : ' (targets saved!)';
         }
-        state.status = `HOME SAVED at (${state.pos.join(', ')}) mm${extra}.`;
+        state.status = `HOME SAVED at Z=${tz}mm${extra} — press G anytime to run 2-pass auto-home.`;
         renderHud();
         return;
       }
@@ -1367,32 +1415,42 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
           const tz = getTuning(kinCfg).startZMm;
           await moveSmoothTo([kinCfg.homePos[0], kinCfg.homePos[1], tz], 900, 'Homing', [0, 0, 0]);
 
-          // Closed-loop ALL-axis visual + gyro leveling (Roll, Yaw, Pitch & Z simultaneously)
+          // Decoupled 2-pass visual homing:
+          //   Pass 1 (Frame 1: XY Roll + Yaw) -> straight 0.0° beam & 0.0 px taper, Pitch held fixed
+          //   Pass 2 (Frame 2: Pitch + Z)     -> match saved gyro pitch & beam centerY from Pitch frame
           if (phoneBridge && !state.abortMove) {
             const tgt = phoneBridge.homingTarget;
             if (tgt && tgt.widthPx > 0) {
-              const gOff = tgt.gyroOffset || { roll: 0, pitch: 0 };
-              for (let iter = 1; iter <= 18; iter++) {
+              const pitchRef = tgt.pitchFrame || tgt;
+              const targetPitch = pitchRef.gyroPitch ?? (tgt.gyroOffset?.pitch || 0);
+
+              // Pass 1: Roll & Yaw only (keeps Pitch locked)
+              for (let iter = 1; iter <= 12; iter++) {
+                if (state.abortMove) break;
+                const v = phoneBridge.getVisionSnapshot();
+                if (!v.ok) break;
+                const errRoll = v.angleDeg;
+                const errYawPx = v.taperPx;
+                if (Math.abs(errRoll) < 0.8 && Math.abs(errYawPx) < 3.0) break;
+                const nextRot = [
+                  clamp(state.rot[0] + clamp(-errRoll * 0.5, -2.0, 2.0), kinCfg.bounds.rollMin, kinCfg.bounds.rollMax),
+                  state.rot[1],
+                  clamp(state.rot[2] + clamp(-errYawPx * 0.22, -2.0, 2.0), kinCfg.bounds.yawMin, kinCfg.bounds.yawMax),
+                ];
+                await moveSmoothTo(state.pos.slice(), 220, `Home Pass 1/2 (Roll/Yaw #${iter})`, nextRot);
+                await sleep(160);
+              }
+
+              // Pass 2: Pitch & Z only (keeps Roll & Yaw locked from Pass 1)
+              for (let iter = 1; iter <= 14; iter++) {
                 if (state.abortMove) break;
                 const snap = phoneBridge.getSnapshot();
                 const v = snap.vision;
-                if (!v.ok) {
-                  state.status = 'Homed kinematically (camera beam not visible for fine align).';
-                  renderHud();
-                  break;
-                }
-                const errY = v.centerY - tgt.centerY;
-                const errRoll = v.angleDeg;
-                const errYawPx = v.taperPx;
-                const errPitch = snap.online ? (snap.latest.pitch - (gOff.pitch || 0)) : 0;
-
-                if (
-                  Math.abs(errY) < 0.015 &&
-                  Math.abs(errRoll) < 0.8 &&
-                  Math.abs(errYawPx) < 3.0 &&
-                  Math.abs(errPitch) < 1.2
-                ) {
-                  state.status = `HOMED ✓ R=${errRoll.toFixed(1)}° P=${errPitch.toFixed(1)}° Y=${errYawPx.toFixed(1)}px Z=${state.pos[2].toFixed(1)}mm`;
+                if (!v.ok) break;
+                const errY = v.centerY - pitchRef.centerY;
+                const errPitch = snap.online ? (snap.latest.pitch - targetPitch) : 0;
+                if (Math.abs(errY) < 0.015 && Math.abs(errPitch) < 1.2) {
+                  state.status = `HOMED ✓ 2-pass aligned (R=${v.angleDeg.toFixed(1)}° P=${errPitch.toFixed(1)}° Z=${state.pos[2].toFixed(1)}mm)`;
                   renderHud();
                   break;
                 }
@@ -1402,11 +1460,11 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
                   kinCfg.bounds.zMax - 15
                 );
                 const nextRot = [
-                  clamp(state.rot[0] + clamp(-errRoll * 0.5, -2.0, 2.0), kinCfg.bounds.rollMin, kinCfg.bounds.rollMax),
+                  state.rot[0],
                   clamp(state.rot[1] + clamp(-errPitch * 0.45, -2.0, 2.0), kinCfg.bounds.pitchMin, kinCfg.bounds.pitchMax),
-                  clamp(state.rot[2] + clamp(-errYawPx * 0.22, -2.0, 2.0), kinCfg.bounds.yawMin, kinCfg.bounds.yawMax),
+                  state.rot[2],
                 ];
-                await moveSmoothTo([state.pos[0], state.pos[1], nextZ], 220, `Auto-Level All #${iter}`, nextRot);
+                await moveSmoothTo([state.pos[0], state.pos[1], nextZ], 220, `Home Pass 2/2 (Pitch/Z #${iter})`, nextRot);
                 await sleep(160);
               }
             }

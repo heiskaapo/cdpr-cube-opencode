@@ -12,6 +12,8 @@ const PHONE_HTML_PATH = path.join(__dirname, 'spatial_cal', 'public', 'phone.htm
 const VIEWER_HTML_PATH = path.join(__dirname, 'spatial_viewer', 'index.html');
 const HOMING_TARGET_PATH = path.join(__dirname, 'homing_target.json');
 const HOMING_FRAME_PATH = path.join(__dirname, 'homing_frame.jpg');
+const HOMING_XY_FRAME_PATH = path.join(__dirname, 'homing_xy_frame.jpg');
+const HOMING_PITCH_FRAME_PATH = path.join(__dirname, 'homing_pitch_frame.jpg');
 const VENDOR_DIR = path.resolve(__dirname, '..', 'cdpr_sim', 'vendor');
 const QR_JS_PATH = path.join(__dirname, 'spatial_cal', 'public', 'qr.js');
 const DEFAULT_PORT = Number(process.env.CDPR_IMU_PORT || 8789);
@@ -509,6 +511,22 @@ class PhoneImuBridge {
           return;
         }
 
+        if (p === '/api/vision/home-xy-frame.jpg' && req.method === 'GET') {
+          if (fs.existsSync(HOMING_XY_FRAME_PATH)) {
+            res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' });
+            fs.createReadStream(HOMING_XY_FRAME_PATH).pipe(res);
+          } else { res.writeHead(404); res.end('No XY frame'); }
+          return;
+        }
+
+        if (p === '/api/vision/home-pitch-frame.jpg' && req.method === 'GET') {
+          if (fs.existsSync(HOMING_PITCH_FRAME_PATH)) {
+            res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' });
+            fs.createReadStream(HOMING_PITCH_FRAME_PATH).pipe(res);
+          } else { res.writeHead(404); res.end('No Pitch frame'); }
+          return;
+        }
+
         if (p === '/api/vision/home-frame.jpg' && req.method === 'GET') {
           if (fs.existsSync(HOMING_FRAME_PATH)) {
             res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' });
@@ -635,4 +653,13 @@ class PhoneImuBridge {
   }
 }
 
-module.exports = { PhoneImuBridge, renderQrTerminal, HOMING_TARGET_PATH, HOMING_FRAME_PATH, loadHomingTarget, saveHomingTarget };
+module.exports = {
+  PhoneImuBridge,
+  renderQrTerminal,
+  HOMING_TARGET_PATH,
+  HOMING_FRAME_PATH,
+  HOMING_XY_FRAME_PATH,
+  HOMING_PITCH_FRAME_PATH,
+  loadHomingTarget,
+  saveHomingTarget,
+};
