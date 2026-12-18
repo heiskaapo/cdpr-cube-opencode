@@ -1,0 +1,1181 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const readline = require('node:readline');
+const { spawn, execFileSync } = require('node:child_process');
+const {
+  PULLEY_ORDER,
+  clamp,
+  normalizePulleyInput,
+  loadKinematicsConfig,
+  inverseKinematics,
+  checkPoseFeasible,
+  StepSynchronizer,
+} = require('./cdpr_kinematics');
+
+const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
+const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
+const MAX_RATE_HZ = 36000;
+const LOOP_MS = 40; // 25 Hz precision IK control loop
+const DT = LOOP_MS / 1000;
+const DEFAULT_FULL_STEPS = 200;
+const STEP_SIZES_MM = [2, 5, 10, 15, 20, 30];
+
+const DEFAULT_PULLEY_BY_MOTOR = [
+  null,
+  'TOP_FR', 'BOT_FR',
+  'TOP_BR', 'BOT_BR',
+  'TOP_BL', 'BOT_BL',
+  'TOP_FL', 'BOT_FL',
+];
+
+const C = {
+  reset: '\x1b[0m',
+  bold: '\x1b[1m',
+  dim: '\x1b[2m',
+  red: '\x1b[31m',
+  green: '\x1b[32m',
+  yellow: '\x1b[33m',
+  blue: '\x1b[34m',
+  cyan: '\x1b[36m',
+  white: '\x1b[37m',
+};
+
+function parseArgs(argv) {
+  const opts = {
+    ports: 'auto',
+    check: false,
+    sim: false,
+    skipMap: false,
+    speed: 30,
+    irun: 16,
+    ihold: 16,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '-h' || a === '--help') opts.help = true;
+    else if (a === '--check') opts.check = true;
+    else if (a === '--sim' || a === '--dry-run') opts.sim = true;
+    else if (a === '--skip-map') opts.skipMap = true;
+    else if ((a === '--port' || a === '--ports') && argv[i + 1]) opts.ports = argv[++i].toUpperCase();
+    else if (a.startsWith('--ports=')) opts.ports = a.slice(8).toUpperCase();
+    else if (a.startsWith('--speed=')) opts.speed = clamp(Number(a.slice(8)) || 30, 10, 80);
+    else if (a.startsWith('--irun=')) opts.irun = clamp(Number(a.slice(7)) || 16, 6, 28);
+    else if (a.startsWith('--ihold=')) opts.ihold = clamp(Number(a.slice(8)) || 16, 6, 28);
+  }
+  if (opts.ports === 'AUTO') opts.ports = 'auto';
+  return opts;
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function loadBoardConfig() {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(BOARDS_CONFIG, 'utf8'));
+    if (Array.isArray(cfg?.boards)) return cfg;
+  } catch {}
+  return { boards: [] };
+}
+
+function saveBoardConfig(cfg) {
+  fs.writeFileSync(BOARDS_CONFIG, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+}
+
+function detectXiaoDevices(boardMap) {
+  const ps =
+    '$p = Get-CimInstance Win32_PnPEntity -Filter "PNPClass=\'Ports\' AND Present=True" | ' +
+    'Select-Object @{N=\'Name\';E={$_.Name}},@{N=\'Id\';E={$_.DeviceID}}; ' +
+    'if ($p) { $p | ConvertTo-Json -Compress } else { \'[]\' }';
+  const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 10000,
+  });
+  const parsed = JSON.parse(raw.trim() || '[]');
+  const list = Array.isArray(parsed) ? parsed : [parsed];
+  const seen = new Set();
+  const found = [];
+  for (const d of list) {
+    const m = /\b(COM[1-9]\d*)\b/i.exec(d?.Name || '');
+    const id = String(d?.Id || '');
+    if (m && /VID_2E8A&PID_(000A|8042|010A|800A|810A)/i.test(id)) {
+      const port = m[1].toUpperCase();
+      if (seen.has(port)) continue;
+      seen.add(port);
+      const serial = id.split('\\').pop().toUpperCase();
+      const entry =
+        boardMap.find((e) => e.serial && e.serial.toUpperCase() === serial) ||
+        boardMap.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port);
+      found.push({
+        port,
+        serial,
+        boardNum: entry ? Number(entry.board) : null,
+        cfgEntry: entry || null,
+      });
+    }
+  }
+  found.sort((a, b) => {
+    const ao = a.boardNum ?? 999;
+    const bo = b.boardNum ?? 999;
+    if (ao !== bo) return ao - bo;
+    return Number(a.port.slice(3)) - Number(b.port.slice(3));
+  });
+  return found;
+}
+
+class XiaoClient {
+  constructor(port) {
+    this.port = port;
+    this.proc = null;
+    this.buf = '';
+    this.open = false;
+    this.closed = false;
+    this.waiters = [];
+    this.onLine = null;
+    this.onError = null;
+  }
+
+  connect(timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.closeNow();
+        reject(new Error(`Timed out opening ${this.port}.`));
+      }, timeoutMs);
+
+      this.proc = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', BRIDGE_SCRIPT, '-Port', this.port],
+        { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }
+      );
+      this.proc.stdout.setEncoding('utf8');
+      this.proc.stdout.on('data', (chunk) => {
+        this.buf += chunk;
+        let nl;
+        while ((nl = this.buf.indexOf('\n')) >= 0) {
+          const raw = this.buf.slice(0, nl).trim();
+          this.buf = this.buf.slice(nl + 1);
+          if (!raw) continue;
+          let evt;
+          try { evt = JSON.parse(raw); } catch { continue; }
+          if (evt.type === 'open') {
+            this.open = true;
+            clearTimeout(timer);
+            resolve();
+          } else if (evt.type === 'rx') {
+            for (let i = 0; i < this.waiters.length; i++) {
+              const w = this.waiters[i];
+              if (w.pred(evt.line)) {
+                this.waiters.splice(i, 1);
+                clearTimeout(w.timer);
+                w.resolve(evt.line);
+                break;
+              }
+            }
+            if (this.onLine) this.onLine(evt.line);
+          } else if (evt.type === 'error') {
+            clearTimeout(timer);
+            const err = new Error(`${this.port}: ${evt.message || 'Serial error'}`);
+            if (!this.open) reject(err);
+            else if (this.onError) this.onError(err);
+          } else if (evt.type === 'closed') {
+            this.closed = true;
+          }
+        }
+      });
+    });
+  }
+
+  send(cmd) {
+    if (this.proc && this.proc.stdin.writable) this.proc.stdin.write(`${cmd}\n`);
+  }
+
+  command(cmd, pred, timeoutMs = 3000) {
+    return new Promise((resolve, reject) => {
+      const entry = { pred, resolve, reject, timer: null };
+      entry.timer = setTimeout(() => {
+        const i = this.waiters.indexOf(entry);
+        if (i >= 0) this.waiters.splice(i, 1);
+        reject(new Error(`${this.port}: Timeout waiting for ${cmd}`));
+      }, timeoutMs);
+      this.waiters.push(entry);
+      this.send(cmd);
+    });
+  }
+
+  cancelWaiters(reason = 'cancelled') {
+    while (this.waiters.length) {
+      const w = this.waiters.shift();
+      clearTimeout(w.timer);
+      w.reject(new Error(reason));
+    }
+  }
+
+  async close() {
+    if (this.closed || !this.proc) return;
+    this.cancelWaiters('closing');
+    try { this.send('__CLOSE__'); this.proc.stdin.end(); } catch {}
+    await new Promise((r) => {
+      const t = setTimeout(() => { try { this.proc.kill(); } catch {} r(); }, 400);
+      this.proc.once('exit', () => { clearTimeout(t); r(); });
+    });
+  }
+
+  closeNow() {
+    if (!this.proc) return;
+    this.cancelWaiters('closing');
+    try { this.send('__CLOSE_NOW__'); } catch {}
+    try { this.proc.kill(); } catch {}
+  }
+}
+
+class MockClient {
+  constructor(port) {
+    this.port = port;
+    this.open = true;
+    this.closed = false;
+  }
+  async connect() {}
+  send() {}
+  async command() { return 'OK'; }
+  cancelWaiters() {}
+  async close() { this.closed = true; }
+  closeNow() { this.closed = true; }
+}
+
+// ---------------------------------------------------------------------------
+// Pulley Diagram & Formatting Helpers
+// ---------------------------------------------------------------------------
+function printPulleyDiagram(kinCfg, assignedByPulley = {}) {
+  const tag = (id) => {
+    const p = kinCfg.pulleys[id];
+    const owner = assignedByPulley[id];
+    const mark = owner ? `${C.green}[M${owner}]${C.reset}` : `${C.dim}[  ]${C.reset}`;
+    return `${C.cyan}[${p.num}]${C.reset} ${C.bold}${id}${C.reset} ${mark}`;
+  };
+
+  console.log('');
+  console.log(`${C.bold}=== CDPR 8-PULLEY ROUTING MAP (Top & Bottom Frame Layers) ===${C.reset}`);
+  console.log(`${C.dim}Frame inner: 500x500x420 mm | Front = -Y | Back = +Y | Left = -X | Right = +X${C.reset}`);
+  console.log('');
+  console.log(`  ${C.bold}TOP LAYER (Z = 445.5 mm)${C.reset}                 ${C.bold}BOTTOM LAYER (Z = 34.5 mm)${C.reset}`);
+  console.log(`          Back (+Y)                                Back (+Y)`);
+  console.log(`  ${tag('TOP_BL')} ─── ${tag('TOP_BR')}       ${tag('BOT_BL')} ─── ${tag('BOT_BR')}`);
+  console.log(`       │                     │                  │                     │`);
+  console.log(`  ${tag('TOP_FL')} ─── ${tag('TOP_FR')}       ${tag('BOT_FL')} ─── ${tag('BOT_FR')}`);
+  console.log(`         Front (-Y)                               Front (-Y)`);
+  console.log('');
+}
+
+function padR(s, n) {
+  const str = String(s);
+  return str.length >= n ? str.slice(0, n) : str + ' '.repeat(n - str.length);
+}
+
+function padL(s, n) {
+  const str = String(s);
+  return str.length >= n ? str.slice(0, n) : ' '.repeat(n - str.length) + str;
+}
+
+function printKinematicTable(motors, kinCfg, sync) {
+  console.log('');
+  console.log(`${C.bold}Verified 8-Motor Kinematic Mapping:${C.reset}`);
+  console.log('Motor  Board  Port   Ch  Pulley   Pulley XYZ (mm)           Lug XYZ (mm)      Steps/mm  Dir');
+  console.log('-----  -----  -----  --  -------  ------------------------  ----------------  --------  ---');
+  for (const id of Object.keys(motors).map(Number).sort((a, b) => a - b)) {
+    const m = motors[id];
+    const p = kinCfg.pulleys[m.pulley];
+    const spm = sync.stepsPerMm(id);
+    const aStr = `[${p.anchor.map((v) => v.toFixed(1)).join(', ')}]`;
+    const lStr = `[${p.lug.map((v) => v.toFixed(0)).join(', ')}]`;
+    console.log(
+      `${padR('M' + id, 5)}  ${padR('B' + m.board.index, 5)}  ${padR(m.board.port, 5)}  ` +
+      `${padR('c' + m.ch, 2)}  ${C.cyan}${padR(m.pulley, 7)}${C.reset}  ` +
+      `${padR(aStr, 24)}  ${padR(lStr, 16)}  ${padL(spm.toFixed(2), 8)}  ${m.reelDir > 0 ? '+IN' : '-IN'}`
+    );
+  }
+  console.log('');
+}
+
+// ---------------------------------------------------------------------------
+// Hardware Helpers (Single-Motor Test Wiggle, Nudge, Speed Dispatch)
+// ---------------------------------------------------------------------------
+async function nudgeMotorMm(m, sync, mmSigned, simMode) {
+  // mmSigned > 0 => reel IN (shorten cable); mmSigned < 0 => reel OUT (lengthen cable)
+  const spm = sync.stepsPerMm(m.id);
+  const steps = Math.round(Math.abs(mmSigned) * spm);
+  const durationMs = 280;
+  const hzMag = clamp(Math.round(steps / (durationMs / 1000)), 180, Math.min(MAX_RATE_HZ, 18000));
+  const signedHz = (mmSigned >= 0 ? 1 : -1) * hzMag * m.reelDir;
+  if (simMode) {
+    await sleep(durationMs);
+    return;
+  }
+  const h1 = m.ch === 1 ? signedHz : 0;
+  const h2 = m.ch === 2 ? signedHz : 0;
+  m.board.client.send(`SET ${h1} ${h2}`);
+  await sleep(durationMs);
+  m.board.client.send('SET 0 0');
+}
+
+async function wiggleMotor(m, sync, simMode) {
+  // Brief gentle reel-in then reel-out so the cable twitches visibly without shifting the cradle
+  await nudgeMotorMm(m, sync, +6.0, simMode);
+  await sleep(110);
+  await nudgeMotorMm(m, sync, -6.0, simMode);
+}
+
+function sendBoardSpeeds(boards, motors, hzByMotor, simMode) {
+  for (const b of boards) {
+    const id1 = b.motorIds[0];
+    const id2 = b.motorIds[1];
+    const h1 = hzByMotor[id1] || 0;
+    const h2 = hzByMotor[id2] || 0;
+    motors[id1].lastHz = h1;
+    motors[id2].lastHz = h2;
+    if (!simMode) {
+      b.client.send(`SET ${h1} ${h2}`);
+    }
+  }
+}
+
+async function setAllHold(boards, motors, on, simMode) {
+  await Promise.all(boards.map(async (b) => {
+    for (const id of b.motorIds) {
+      const m = motors[id];
+      if (!simMode) {
+        try {
+          await b.client.command(`TMC_HOLD ${m.ch} ${on ? 'on' : 'off'}`, (l) => l.startsWith('TMC_OK '), 2000);
+        } catch {}
+      }
+      m.held = on;
+    }
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Phase 1: Interactive Motor-to-Pulley Routing Wizard
+// ---------------------------------------------------------------------------
+async function runPulleyMappingWizard(motors, boardConfig, kinCfg, sync, simMode) {
+  const motorIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const ask = (q) => new Promise((resolve) => rl.question(q, resolve));
+
+  const assigned = {}; // motorId -> pulleyId
+
+  console.clear();
+  console.log(`${C.bold}${C.cyan}CDPR Kinematics CLI — Step 1: Motor-to-Pulley Routing Setup${C.reset}`);
+  console.log('For each motor, tell me which pulley its cable is routed through.');
+  console.log(`${C.dim}Tip: Type 't' to wiggle that motor's cable, '+'/'-' to nudge reel-in/out, 'f' to flip direction.${C.reset}`);
+
+  let idx = 0;
+  while (idx < motorIds.length) {
+    const id = motorIds[idx];
+    const m = motors[id];
+
+    const assignedByPulley = {};
+    for (const [mid, pid] of Object.entries(assigned)) {
+      assignedByPulley[pid] = Number(mid);
+    }
+
+    printPulleyDiagram(kinCfg, assignedByPulley);
+
+    const remaining = PULLEY_ORDER.filter((p) => !assignedByPulley[p])
+      .map((p) => `${kinCfg.pulleys[p].num}=${p}`)
+      .join('  ');
+
+    const driverTag = m.online ? `UART 1/${m.mres}` : `STEP/DIR 1/${m.mres}`;
+    const currentDefault = m.pulley || DEFAULT_PULLEY_BY_MOTOR[id];
+    const defaultNum = kinCfg.pulleys[currentDefault]?.num || '?';
+    const defaultTakenBy = assignedByPulley[currentDefault];
+
+    console.log(`${C.bold}Motor M${id}${C.reset}  (Board ${m.board.index} · ${m.board.port} ch${m.ch} · ${driverTag} · ${sync.stepsPerMm(id).toFixed(1)} steps/mm · dir ${m.reelDir > 0 ? '+IN' : '-IN'})`);
+    console.log(`  Saved pulley: ${C.yellow}[${defaultNum}] ${currentDefault}${C.reset}${defaultTakenBy ? ` ${C.red}(already assigned to M${defaultTakenBy}!)${C.reset}` : ''}`);
+    console.log(`  Remaining:    ${C.dim}${remaining}${C.reset}`);
+    console.log(`  Commands:     ${C.cyan}1-8${C.reset} or pulley name (e.g. ${C.cyan}TOP_FL${C.reset}) | ${C.cyan}Enter${C.reset}=keep | ${C.cyan}t${C.reset}=wiggle | ${C.cyan}+/-${C.reset}=nudge | ${C.cyan}f${C.reset}=flip dir | ${C.cyan}b${C.reset}=back`);
+
+    const raw = (await ask(`\n  Which pulley is M${id} routed through? `)).trim();
+    const low = raw.toLowerCase();
+
+    if (low === 'q' || low === 'quit') {
+      rl.close();
+      return false;
+    }
+    if (low === 'b' || low === 'back') {
+      if (idx > 0) {
+        idx--;
+        delete assigned[motorIds[idx]];
+      } else {
+        console.log(`${C.yellow}  Already at M1.${C.reset}`);
+      }
+      continue;
+    }
+    if (low === 't' || low === 'test' || low === 'w' || low === 'wiggle') {
+      console.log(`${C.cyan}  Wiggling M${id} (+6 mm in, -6 mm out)... watch which pulley cable moves!${C.reset}`);
+      await wiggleMotor(m, sync, simMode);
+      continue;
+    }
+    if (raw === '+' || low === 'in') {
+      console.log(`${C.cyan}  Reeling M${id} IN (+5 mm)... (type 'f' if it let cable OUT instead)${C.reset}`);
+      await nudgeMotorMm(m, sync, +5.0, simMode);
+      continue;
+    }
+    if (raw === '-' || low === 'out') {
+      console.log(`${C.cyan}  Reeling M${id} OUT (-5 mm)...${C.reset}`);
+      await nudgeMotorMm(m, sync, -5.0, simMode);
+      continue;
+    }
+    if (low === 'f' || low === 'flip') {
+      m.reelDir = -m.reelDir;
+      if (m.cfg) m.cfg.reelDir = m.reelDir;
+      console.log(`${C.green}  Flipped M${id} reel-in direction -> ${m.reelDir > 0 ? '+IN' : '-IN'}.${C.reset}`);
+      continue;
+    }
+
+    let chosen = raw === '' ? currentDefault : normalizePulleyInput(raw);
+    if (!chosen) {
+      console.log(`${C.red}  Unrecognized pulley '${raw}'. Enter 1-8 (e.g. 1=TOP_FL .. 8=BOT_BL) or a command (t, +, -, f, b).${C.reset}`);
+      continue;
+    }
+
+    if (assignedByPulley[chosen] && assignedByPulley[chosen] !== id) {
+      console.log(`${C.red}  ${chosen} is already assigned to M${assignedByPulley[chosen]}! Choose another pulley or press 'b' to fix M${assignedByPulley[chosen]}.${C.reset}`);
+      continue;
+    }
+
+    assigned[id] = chosen;
+    m.pulley = chosen;
+    if (m.cfg) {
+      m.cfg.corner = chosen;
+      m.cfg.reelDir = m.reelDir;
+    }
+    console.log(`${C.green}  ✓ M${id} -> ${chosen} (${kinCfg.pulleys[chosen].label})${C.reset}`);
+    idx++;
+  }
+
+  // Persist verified mapping to boards.json
+  try {
+    saveBoardConfig(boardConfig);
+    console.log(`${C.green}\nSaved verified pulley mapping to ${BOARDS_CONFIG}.${C.reset}`);
+  } catch (err) {
+    console.log(`${C.yellow}\nWarning: could not save boards.json (${err.message}).${C.reset}`);
+  }
+
+  printKinematicTable(motors, kinCfg, sync);
+  await ask(`${C.cyan}Press Enter to launch WASD (XY) + Up/Down Arrow (Z) flight control...${C.reset}`);
+  rl.close();
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: Live WASD (XY) + Up/Down Arrows (Z) Precision Maneuver HUD
+// ---------------------------------------------------------------------------
+function buildAsciiMaps(pos, bounds) {
+  // Top-down XY grid (17 cols x 9 rows) + Z altitude bar (9 rows)
+  const cols = 19;
+  const rows = 9;
+  const nx = clamp((pos[0] - bounds.xMin) / (bounds.xMax - bounds.xMin), 0, 1);
+  const ny = clamp((pos[1] - bounds.yMin) / (bounds.yMax - bounds.yMin), 0, 1);
+  const nz = clamp((pos[2] - bounds.zMin) / (bounds.zMax - bounds.zMin), 0, 1);
+
+  const px = Math.round(nx * (cols - 1));
+  const py = Math.round((1 - ny) * (rows - 1)); // Back (+Y) at top, Front (-Y) at bottom
+  const pz = Math.round((1 - nz) * (rows - 1)); // Top (+Z) at top, Bottom (-Z) at bottom
+
+  const lines = [];
+  lines.push(`   ${C.dim}TOP-DOWN XY (Back +Y)${C.reset}          ${C.dim}Z ALTITUDE${C.reset}`);
+  lines.push(`  BL┌${'─'.repeat(cols)}┐BR     ${padL(bounds.zMax, 3)} ┌───┐`);
+
+  for (let r = 0; r < rows; r++) {
+    let rowStr = '';
+    for (let c = 0; c < cols; c++) {
+      if (r === py && c === px) rowStr += `${C.green}${C.bold}●${C.reset}`;
+      else if (r === Math.floor(rows / 2) && c === Math.floor(cols / 2)) rowStr += `${C.dim}+${C.reset}`;
+      else rowStr += `${C.dim}·${C.reset}`;
+    }
+    const zMark = r === pz ? `${C.cyan}${C.bold}═══${C.reset}` : (r === Math.floor(rows / 2) ? `${C.dim}───${C.reset}` : '   ');
+    const zLabel = r === pz ? ` ${C.cyan}${pos[2].toFixed(0)}mm${C.reset}` : '';
+    lines.push(`    │${rowStr}│           │${zMark}│${zLabel}`);
+  }
+  lines.push(`  FL└${'─'.repeat(cols)}┘FR     ${padL(bounds.zMin, 3)} └───┘`);
+  lines.push(`         ${C.dim}Front (-Y)${C.reset}`);
+  return lines;
+}
+
+function viewTransformXY(dx, dy, viewAngleDeg) {
+  // Rotates screen-space (A/D = dx, W/S = dy) into robot frame (X, Y)
+  const rad = (viewAngleDeg * Math.PI) / 180;
+  const c = Math.round(Math.cos(rad));
+  const s = Math.round(Math.sin(rad));
+  return [dx * c - dy * s, dx * s + dy * c];
+}
+
+async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, shutdownFn) {
+  const motorIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
+
+  const state = {
+    pos: kinCfg.homePos.slice(),
+    rot: (kinCfg.homeRotDeg || [0, 0, 0]).slice(),
+    vel: [0, 0, 0],
+    mode: 'SMOOTH',          // SMOOTH | STEP
+    speedMmS: opts.speed,    // mm/s in SMOOTH mode
+    stepIdx: 2,              // STEP_SIZES_MM[2] = 10 mm in STEP mode
+    viewAngleDeg: 0,         // 0, 90, 180, 270
+    motorsMoving: false,
+    allHeld: true,
+    busy: false,             // true during smooth return-to-home or step move
+    abortMove: false,
+    lastKeyAxis: [0, 0, 0],
+    lastKeyMs: 0,
+    keyRepeatCount: 0,
+    lastErrorsMm: {},
+    lastWrench: checkPoseFeasible({ pos: kinCfg.homePos, rot: [0, 0, 0] }, kinCfg).wrench,
+    status: 'READY — W/A/S/D = XY, ↑/↓ = Z Up/Down, H = Set Home here, Space = Freeze.',
+    reenterWizard: false,
+  };
+
+  sync.resetHome({ pos: state.pos, rot: state.rot });
+  let lastTickNs = process.hrtime.bigint();
+  let renderCounter = 0;
+
+  function renderHud() {
+    const ik = inverseKinematics({ pos: state.pos, rot: state.rot }, kinCfg);
+    const wrench = state.lastWrench;
+    const stepMm = STEP_SIZES_MM[state.stepIdx];
+    const connBadge = opts.sim
+      ? `${C.yellow}${C.bold}SIMULATION${C.reset}`
+      : (state.allHeld ? `${C.green}${C.bold}LIVE · 8/8 LOCKED${C.reset}` : `${C.red}${C.bold}LIVE · RELEASED${C.reset}`);
+    const modeBadge = state.mode === 'SMOOTH'
+      ? `${C.cyan}SMOOTH (${state.speedMmS} mm/s)${C.reset}`
+      : `${C.yellow}EXACT STEP (${stepMm} mm)${C.reset}`;
+    const tensionBadge = wrench && wrench.feasible
+      ? `${C.green}TAUT (${wrench.minTension.toFixed(1)}..${wrench.maxTension.toFixed(1)} N)${C.reset}`
+      : `${C.red}LIMIT${C.reset}`;
+
+    const out = [];
+    out.push('\x1b[H');
+    out.push(`${C.bold}CDPR PRECISION KINEMATICS CONTROLLER${C.reset}   [${connBadge}]   Mode: ${modeBadge}`);
+    out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
+    out.push(
+      `Pose (mm):  X=${C.bold}${padL(state.pos[0].toFixed(1), 6)}${C.reset}  ` +
+      `Y=${C.bold}${padL(state.pos[1].toFixed(1), 6)}${C.reset}  ` +
+      `Z=${C.bold}${padL(state.pos[2].toFixed(1), 6)}${C.reset}   ` +
+      `View: ${C.cyan}${state.viewAngleDeg}°${C.reset}   Wrench: ${tensionBadge}`
+    );
+    out.push('');
+
+    for (const line of buildAsciiMaps(state.pos, kinCfg.bounds)) {
+      out.push(line);
+    }
+
+    out.push('');
+    out.push(`${C.bold}Motor  Pulley   Port   MRES   L (mm)    ΔL (mm)   Err(mm)   Rate(Hz)   T (N)   Hold${C.reset}`);
+    for (const id of motorIds) {
+      const m = motors[id];
+      const len = ik[m.pulley].lengthMm;
+      const dLen = len - sync.homeLengths[id];
+      const err = state.lastErrorsMm[id] || 0;
+      const hz = m.lastHz || 0;
+      const tVal = wrench?.tensionsByPulley?.[m.pulley];
+      const tStr = Number.isFinite(tVal) ? padL(tVal.toFixed(1), 5) : '  ---';
+      const hzColor = hz !== 0 ? C.cyan : C.dim;
+      const holdStr = m.held ? `${C.green}LOCK${C.reset}` : `${C.red}FREE${C.reset}`;
+      out.push(
+        `${padR('M' + id, 5)}  ${C.bold}${padR(m.pulley, 7)}${C.reset}  ${padR(m.board.port, 5)}  ` +
+        `${padR('1/' + m.mres, 5)}  ${padL(len.toFixed(1), 7)}   ` +
+        `${padL((dLen >= 0 ? '+' : '') + dLen.toFixed(1), 7)}   ` +
+        `${padL(err.toFixed(2), 7)}   ${hzColor}${padL(hz, 8)}${C.reset}   ${tStr}   ${holdStr}`
+      );
+    }
+
+    out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
+    out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}V${C.reset}=Rotate View`);
+    out.push(`          ${C.cyan}H${C.reset}=Set Home  ${C.cyan}G${C.reset}=Go Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}L${C.reset}=Lock/Free  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}M${C.reset}=Remap  ${C.cyan}Q${C.reset}=Quit`);
+    out.push(`${C.yellow}Status:${C.reset}   ${padR(state.status, 76)}`);
+
+    process.stdout.write(out.map((l) => l + '\x1b[K').join('\n') + '\x1b[J');
+  }
+
+  function haltMotionKeepHold(msg) {
+    state.vel = [0, 0, 0];
+    state.lastKeyAxis = [0, 0, 0];
+    state.lastKeyMs = 0;
+    state.abortMove = true;
+    sync.zeroRates();
+    sendBoardSpeeds(boards, motors, {}, opts.sim);
+    state.motorsMoving = false;
+    if (msg) state.status = msg;
+    renderHud();
+  }
+
+  async function moveSmoothTo(targetPos, durationMs = 600, label = 'Moving') {
+    const check = checkPoseFeasible({ pos: targetPos, rot: state.rot }, kinCfg);
+    if (!check.ok) {
+      state.status = `Blocked (${check.reason})`;
+      renderHud();
+      return;
+    }
+
+    state.busy = true;
+    state.abortMove = false;
+    const p0 = state.pos.slice();
+    const steps = Math.max(4, Math.round(durationMs / LOOP_MS));
+    let prevNs = process.hrtime.bigint();
+
+    for (let k = 1; k <= steps; k++) {
+      if (state.abortMove) break;
+      const nowNs = process.hrtime.bigint();
+      const actualDt = Number(nowNs - prevNs) / 1e9;
+      prevNs = nowNs;
+      sync.integrateElapsed(actualDt);
+
+      const u = 0.5 - 0.5 * Math.cos((Math.PI * k) / steps);
+      const nextPos = [
+        p0[0] + (targetPos[0] - p0[0]) * u,
+        p0[1] + (targetPos[1] - p0[1]) * u,
+        p0[2] + (targetPos[2] - p0[2]) * u,
+      ];
+      state.pos = nextPos;
+      const res = sync.computeRatesForPose({ pos: nextPos, rot: state.rot }, DT);
+      state.lastErrorsMm = res.errorsMm;
+      sendBoardSpeeds(boards, motors, res.hzByMotor, opts.sim);
+      state.motorsMoving = res.anyNonZero;
+      state.lastWrench = check.wrench;
+      state.status = `${label} -> (${nextPos.map((v) => v.toFixed(0)).join(', ')}) mm`;
+      if (k % 2 === 0 || k === steps) renderHud();
+      await sleep(LOOP_MS);
+    }
+
+    // One final precision settling tick so cumulative cable error stays < 0.05 mm
+    if (!state.abortMove) {
+      const nowNs = process.hrtime.bigint();
+      sync.integrateElapsed(Number(nowNs - prevNs) / 1e9);
+      const settle = sync.computeRatesForPose({ pos: state.pos, rot: state.rot }, DT);
+      if (settle.anyNonZero) {
+        sendBoardSpeeds(boards, motors, settle.hzByMotor, opts.sim);
+        await sleep(LOOP_MS);
+        sync.integrateElapsed(DT);
+      }
+    }
+
+    sync.zeroRates();
+    sendBoardSpeeds(boards, motors, {}, opts.sim);
+    state.motorsMoving = false;
+    state.busy = false;
+    lastTickNs = process.hrtime.bigint();
+    if (!state.abortMove) {
+      state.status = `Arrived at (${state.pos.map((v) => v.toFixed(1)).join(', ')}) mm.`;
+    }
+    renderHud();
+  }
+
+  // Try advancing to candidate pose; if blocked on one axis, slide cleanly along allowed axes
+  function tryAdvancePose(curPos, delta) {
+    const full = [curPos[0] + delta[0], curPos[1] + delta[1], curPos[2] + delta[2]];
+    const checkFull = checkPoseFeasible({ pos: full, rot: state.rot }, kinCfg);
+    if (checkFull.ok) return { pos: full, wrench: checkFull.wrench, limited: null };
+
+    // Try axis-by-axis sliding so diagonal motion glides cleanly along a boundary
+    let bestPos = curPos.slice();
+    let bestWrench = state.lastWrench;
+    for (let a = 0; a < 3; a++) {
+      if (Math.abs(delta[a]) < 1e-6) continue;
+      const cand = bestPos.slice();
+      cand[a] += delta[a];
+      const chk = checkPoseFeasible({ pos: cand, rot: state.rot }, kinCfg);
+      if (chk.ok) {
+        bestPos = cand;
+        bestWrench = chk.wrench;
+      }
+    }
+    return { pos: bestPos, wrench: bestWrench, limited: checkFull.reason };
+  }
+
+  // Main 25 Hz zero-drift closed-step control loop for SMOOTH mode
+  const timer = setInterval(() => {
+    if (state.busy) return;
+
+    const nowNs = process.hrtime.bigint();
+    const actualDt = Number(nowNs - lastTickNs) / 1e9;
+    lastTickNs = nowNs;
+    sync.integrateElapsed(actualDt);
+
+    const nowMs = Date.now();
+    // Initial tap runs briefly (~180 ms -> ~5 mm crisp move); held key repeat stays live continuously
+    const holdWindowMs = state.keyRepeatCount > 0 ? 180 : 170;
+    let targetVel = [0, 0, 0];
+
+    if (state.mode === 'SMOOTH' && state.allHeld && (nowMs - state.lastKeyMs) < holdWindowMs) {
+      const [ax, ay, az] = state.lastKeyAxis;
+      const mag = Math.hypot(ax, ay, az);
+      if (mag > 0.01) {
+        const s = mag > 1 ? 1 / mag : 1;
+        targetVel = [ax * s * state.speedMmS, ay * s * state.speedMmS, az * s * state.speedMmS];
+      }
+    }
+
+    const maxAccel = 260 * DT;
+    for (let a = 0; a < 3; a++) {
+      const diff = targetVel[a] - state.vel[a];
+      if (Math.abs(diff) <= maxAccel) state.vel[a] = targetVel[a];
+      else state.vel[a] += Math.sign(diff) * maxAccel;
+    }
+
+    const speed = Math.hypot(state.vel[0], state.vel[1], state.vel[2]);
+    if (speed < 0.2) {
+      if (state.motorsMoving) {
+        state.vel = [0, 0, 0];
+        // One settling pass if residual error > 0.05 mm
+        const settle = sync.computeRatesForPose({ pos: state.pos, rot: state.rot }, DT);
+        state.lastErrorsMm = settle.errorsMm;
+        const maxErr = Math.max(...Object.values(settle.errorsMm).map(Math.abs));
+        if (maxErr > 0.05 && settle.anyNonZero) {
+          sendBoardSpeeds(boards, motors, settle.hzByMotor, opts.sim);
+        } else {
+          sync.zeroRates();
+          sendBoardSpeeds(boards, motors, {}, opts.sim);
+          state.motorsMoving = false;
+          renderHud();
+        }
+      }
+      return;
+    }
+
+    const delta = [state.vel[0] * DT, state.vel[1] * DT, state.vel[2] * DT];
+    const adv = tryAdvancePose(state.pos, delta);
+
+    for (let a = 0; a < 3; a++) {
+      if (Math.abs(adv.pos[a] - state.pos[a]) < 1e-4) state.vel[a] = 0;
+    }
+    state.pos = adv.pos;
+    if (adv.wrench) state.lastWrench = adv.wrench;
+    if (adv.limited) {
+      state.status = `LIMIT: ${adv.limited}`;
+    }
+
+    const res = sync.computeRatesForPose({ pos: state.pos, rot: state.rot }, DT);
+    state.lastErrorsMm = res.errorsMm;
+    sendBoardSpeeds(boards, motors, res.hzByMotor, opts.sim);
+    state.motorsMoving = res.anyNonZero;
+
+    renderCounter++;
+    if (renderCounter % 2 === 0) renderHud();
+  }, LOOP_MS);
+
+  process.stdout.write('\x1b[2J\x1b[H\x1b[?25l');
+  renderHud();
+
+  return await new Promise((resolve) => {
+    const cleanupAndResolve = (action) => {
+      clearInterval(timer);
+      if (process.stdin.isTTY) {
+        process.stdin.removeListener('data', onData);
+        try { process.stdin.setRawMode(false); } catch {}
+        process.stdin.pause();
+      }
+      process.stdout.write('\x1b[?25h\n');
+      resolve(action);
+    };
+
+    const triggerMoveInput = (screenDx, screenDy, dz) => {
+      if (!state.allHeld) {
+        state.status = 'Motors are RELEASED — press L to LOCK holding torque before moving.';
+        renderHud();
+        return;
+      }
+      const [rx, ry] = viewTransformXY(screenDx, screenDy, state.viewAngleDeg);
+
+      if (state.mode === 'STEP') {
+        if (state.busy) return;
+        const stepMm = STEP_SIZES_MM[state.stepIdx];
+        const target = [
+          state.pos[0] + rx * stepMm,
+          state.pos[1] + ry * stepMm,
+          state.pos[2] + dz * stepMm,
+        ];
+        const durMs = clamp(Math.round((stepMm / Math.max(15, state.speedMmS)) * 1000 * 1.4), 180, 900);
+        moveSmoothTo(target, durMs, `Step ${stepMm} mm`);
+        return;
+      }
+
+      // SMOOTH mode
+      const now = Date.now();
+      const sameDir =
+        state.lastKeyAxis[0] === rx &&
+        state.lastKeyAxis[1] === ry &&
+        state.lastKeyAxis[2] === dz;
+      if (sameDir && (now - state.lastKeyMs) < 550) {
+        state.keyRepeatCount++;
+      } else {
+        state.keyRepeatCount = 0;
+      }
+      state.lastKeyAxis = [rx, ry, dz];
+      state.lastKeyMs = now;
+      const axisName = dz !== 0 ? (dz > 0 ? '+Z UP' : '-Z DOWN') : `XY (${rx > 0 ? '+X' : rx < 0 ? '-X' : ''}${ry > 0 ? '+Y' : ry < 0 ? '-Y' : ''})`;
+      state.status = `Moving ${axisName} at ${state.speedMmS} mm/s`;
+    };
+
+    const onData = async (key) => {
+      if (key === '\u0003') { // Ctrl+C
+        haltMotionKeepHold('Exiting...');
+        cleanupAndResolve('quit');
+        return;
+      }
+      if (key === '\u001b[A') { triggerMoveInput(0, 0, +1); return; } // Up arrow -> +Z
+      if (key === '\u001b[B') { triggerMoveInput(0, 0, -1); return; } // Down arrow -> -Z
+      if (key === '\u001b[C') { // Right arrow -> speed / step up
+        if (state.mode === 'SMOOTH') {
+          state.speedMmS = clamp(state.speedMmS + 5, 10, 80);
+          state.status = `Speed -> ${state.speedMmS} mm/s`;
+        } else {
+          state.stepIdx = clamp(state.stepIdx + 1, 0, STEP_SIZES_MM.length - 1);
+          state.status = `Step size -> ${STEP_SIZES_MM[state.stepIdx]} mm`;
+        }
+        renderHud();
+        return;
+      }
+      if (key === '\u001b[D') { // Left arrow -> speed / step down
+        if (state.mode === 'SMOOTH') {
+          state.speedMmS = clamp(state.speedMmS - 5, 10, 80);
+          state.status = `Speed -> ${state.speedMmS} mm/s`;
+        } else {
+          state.stepIdx = clamp(state.stepIdx - 1, 0, STEP_SIZES_MM.length - 1);
+          state.status = `Step size -> ${STEP_SIZES_MM[state.stepIdx]} mm`;
+        }
+        renderHud();
+        return;
+      }
+
+      if (key === '\t') {
+        haltMotionKeepHold();
+        state.mode = state.mode === 'SMOOTH' ? 'STEP' : 'SMOOTH';
+        state.status = state.mode === 'SMOOTH'
+          ? `Switched to SMOOTH flight (${state.speedMmS} mm/s)`
+          : `Switched to EXACT STEP mode (${STEP_SIZES_MM[state.stepIdx]} mm per tap)`;
+        renderHud();
+        return;
+      }
+      if (key === ' ') {
+        haltMotionKeepHold('FROZEN — all 8 motors locked in place.');
+        return;
+      }
+
+      const k = key.toLowerCase();
+      if (k === 'w') { triggerMoveInput(0, +1, 0); return; }
+      if (k === 's') { triggerMoveInput(0, -1, 0); return; }
+      if (k === 'a') { triggerMoveInput(-1, 0, 0); return; }
+      if (k === 'd') { triggerMoveInput(+1, 0, 0); return; }
+
+      if (k === '+' || k === '=') {
+        if (state.mode === 'SMOOTH') {
+          state.speedMmS = clamp(state.speedMmS + 5, 10, 80);
+          state.status = `Speed -> ${state.speedMmS} mm/s`;
+        } else {
+          state.stepIdx = clamp(state.stepIdx + 1, 0, STEP_SIZES_MM.length - 1);
+          state.status = `Step size -> ${STEP_SIZES_MM[state.stepIdx]} mm`;
+        }
+        renderHud();
+        return;
+      }
+      if (k === '-' || k === '_') {
+        if (state.mode === 'SMOOTH') {
+          state.speedMmS = clamp(state.speedMmS - 5, 10, 80);
+          state.status = `Speed -> ${state.speedMmS} mm/s`;
+        } else {
+          state.stepIdx = clamp(state.stepIdx - 1, 0, STEP_SIZES_MM.length - 1);
+          state.status = `Step size -> ${STEP_SIZES_MM[state.stepIdx]} mm`;
+        }
+        renderHud();
+        return;
+      }
+
+      if (k === 'v') {
+        state.viewAngleDeg = (state.viewAngleDeg + 90) % 360;
+        state.status = `WASD view rotated -> ${state.viewAngleDeg}°`;
+        renderHud();
+        return;
+      }
+
+      if (k === 'h') {
+        haltMotionKeepHold();
+        state.pos = kinCfg.homePos.slice();
+        state.rot = (kinCfg.homeRotDeg || [0, 0, 0]).slice();
+        sync.resetHome({ pos: state.pos, rot: state.rot });
+        state.lastErrorsMm = {};
+        state.lastWrench = checkPoseFeasible({ pos: state.pos, rot: state.rot }, kinCfg).wrench;
+        state.status = `Home zeroed at (${state.pos.join(', ')}) mm — all 8 cable accumulators reset.`;
+        renderHud();
+        return;
+      }
+
+      if (k === 'g') {
+        if (!state.allHeld) {
+          state.status = 'Motors are RELEASED — press L to LOCK before returning home.';
+          renderHud();
+          return;
+        }
+        if (!state.busy) {
+          moveSmoothTo(kinCfg.homePos.slice(), 900, 'Returning Home');
+        }
+        return;
+      }
+
+      if (k === 'l') {
+        haltMotionKeepHold();
+        const nextHold = !state.allHeld;
+        await setAllHold(boards, motors, nextHold, opts.sim);
+        state.allHeld = nextHold;
+        state.status = nextHold
+          ? 'All 8 motors LOCKED (holding torque ON).'
+          : 'All 8 motors RELEASED (FREE — cables can move by hand).';
+        renderHud();
+        return;
+      }
+
+      if (k === 'x' || key === '\u001b') {
+        haltMotionKeepHold();
+        for (const b of boards) {
+          if (!opts.sim) b.client.send('STOP');
+        }
+        for (const m of Object.values(motors)) m.held = false;
+        state.allHeld = false;
+        state.status = 'E-STOP RELEASED — all 8 motors FREE.';
+        renderHud();
+        return;
+      }
+
+      if (k === 'm') {
+        haltMotionKeepHold('Opening pulley mapping wizard...');
+        cleanupAndResolve('remap');
+        return;
+      }
+
+      if (k === 'q') {
+        haltMotionKeepHold('Stopping & exiting...');
+        cleanupAndResolve('quit');
+      }
+    };
+
+    if (process.stdin.isTTY) {
+      process.stdin.setRawMode(true);
+      process.stdin.resume();
+      process.stdin.setEncoding('utf8');
+      process.stdin.on('data', onData);
+    } else {
+      process.on('SIGINT', () => shutdownFn().then(() => process.exit(0)));
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Entry Point
+// ---------------------------------------------------------------------------
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.help) {
+    console.log('Usage: node kinematics_cli.js [--ports=COM7,COM13,COM11,COM14] [--skip-map] [--sim] [--check] [--speed=30]');
+    console.log('');
+    console.log('  Step 1: Interactive motor-by-motor pulley routing wizard (with live cable wiggle test).');
+    console.log('  Step 2: Exact zero-drift 8-cable kinematics controller (WASD = XY, Up/Down = Z).');
+    return;
+  }
+
+  const kinCfg = loadKinematicsConfig();
+  const boardConfig = loadBoardConfig();
+
+  let devices;
+  if (opts.sim) {
+    devices = (boardConfig.boards.length ? boardConfig.boards : [1, 2, 3, 4].map((b) => ({ board: b, fallbackPort: `SIM${b}`, motors: [] }))).map((b, bi) => ({
+      port: `SIM${b.board || bi + 1}`,
+      serial: b.serial || `SIM_${bi + 1}`,
+      boardNum: Number(b.board || bi + 1),
+      cfgEntry: b,
+    }));
+  } else {
+    devices =
+      opts.ports === 'auto'
+        ? detectXiaoDevices(boardConfig.boards)
+        : opts.ports.split(',').map((s) => s.trim()).filter(Boolean).map((port, i) => ({
+            port,
+            serial: '',
+            boardNum: i + 1,
+            cfgEntry: boardConfig.boards.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port) || null,
+          }));
+    if (devices.length === 0) {
+      throw new Error('No Seeed XIAO RP2040 boards detected on USB. Plug in the USB hub or run with --sim.');
+    }
+  }
+
+  const boards = devices.map((d, bi) => ({
+    index: d.boardNum ?? (bi + 1),
+    port: d.port,
+    serial: d.serial,
+    cfgEntry: d.cfgEntry,
+    client: opts.sim ? new MockClient(d.port) : new XiaoClient(d.port),
+    motorIds: [bi * 2 + 1, bi * 2 + 2],
+  }));
+
+  const motors = {};
+  for (let bi = 0; bi < boards.length; bi++) {
+    const b = boards[bi];
+    for (let ch = 1; ch <= 2; ch++) {
+      const id = bi * 2 + ch;
+      const mCfg = Array.isArray(b.cfgEntry?.motors) ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
+      const fixedMres = mCfg && mCfg.fixedMres ? Number(mCfg.fixedMres) : null;
+      const pulley = (mCfg && mCfg.corner && kinCfg.pulleys[mCfg.corner]) ? mCfg.corner : (DEFAULT_PULLEY_BY_MOTOR[id] || 'TOP_FR');
+      motors[id] = {
+        id,
+        board: b,
+        ch,
+        cfg: mCfg,
+        online: opts.sim ? (mCfg ? mCfg.sgThresh !== null : true) : false,
+        mres: fixedMres || 8,
+        fixedMres,
+        fullSteps: (mCfg && Number(mCfg.fullSteps)) || DEFAULT_FULL_STEPS,
+        reelDir: (mCfg && Number(mCfg.reelDir) === -1) ? -1 : 1,
+        pulley,
+        held: false,
+        lastHz: 0,
+      };
+    }
+
+    if (!opts.sim) {
+      b.client.onLine = (line) => {
+        if (line.startsWith('TMC_SCAN ')) {
+          try {
+            const list = JSON.parse(line.slice(9));
+            for (const d of list) {
+              if (d.motor === 1 || d.motor === 2) {
+                const gid = b.motorIds[d.motor - 1];
+                const m = motors[gid];
+                m.online = Boolean(d.connected);
+                if (d.connected) {
+                  m.mres = d.mres || 8;
+                  m.held = Boolean(d.hold);
+                } else {
+                  m.mres = m.fixedMres || (d.motor === 2 ? 32 : 8);
+                }
+              }
+            }
+          } catch {}
+        }
+      };
+    }
+  }
+
+  let shuttingDown = false;
+  async function shutdown() {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    process.stdout.write('\x1b[?25h');
+    await Promise.all(boards.map(async (b) => {
+      try {
+        if (!opts.sim) b.client.send('STOP');
+        await b.client.close();
+      } catch {}
+    }));
+  }
+
+  console.log(opts.sim
+    ? `Starting CDPR Kinematics CLI in SIMULATION mode (${Object.keys(motors).length} virtual motors)...`
+    : `Connecting to ${boards.length} Seeed XIAO RP2040 board(s) (${boards.map((b) => `B${b.index}:${b.port}`).join(', ')})...`);
+
+  try {
+    if (!opts.sim) {
+      // Open serial ports strictly SEQUENTIALLY. Windows usbser fails on some boards (e.g. COM14,
+      // non-unique serial "7&...") with "A device attached to the system is not functioning" if they
+      // are opened AFTER the others, so open non-unique-serial boards first, and if any port fails,
+      // close everything and restart the sequence with the failing port at the front.
+      let openOrder = boards.slice().sort((a, b) => Number(/&/.test(b.serial)) - Number(/&/.test(a.serial)));
+      for (let round = 1; round <= 3; round++) {
+        let failed = null;
+        for (const b of openOrder) {
+          try {
+            await b.client.connect();
+          } catch (err) {
+            failed = { b, err };
+            break;
+          }
+        }
+        if (!failed) break;
+        for (const b of boards) {
+          const prevOnLine = b.client.onLine;
+          b.client.closeNow();
+          b.client = new XiaoClient(b.port);
+          b.client.onLine = prevOnLine;
+        }
+        if (round === 3) throw failed.err;
+        openOrder = [failed.b, ...openOrder.filter((x) => x !== failed.b)];
+        await sleep(800);
+      }
+      // Handshake all boards in parallel once every port is open
+      await Promise.all(boards.map(async (b) => {
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          try {
+            await b.client.command('HELLO', (l) => l.startsWith('READY LIVE4 '), 2000);
+            break;
+          } catch (err) {
+            if (attempt === 4) throw err;
+            await sleep(300);
+          }
+        }
+        await b.client.command('TMC_REINIT', (l) => l.startsWith('TMC_SCAN '), 3500);
+        for (const id of b.motorIds) {
+          const m = motors[id];
+          if (m.online) {
+            await b.client.command(`TMC_CURRENT ${m.ch} ${opts.irun} ${opts.ihold} 20`, (l) => l.startsWith('TMC_OK '), 2000);
+          }
+          await b.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 2000);
+          m.held = true;
+        }
+      }));
+    } else {
+      for (const m of Object.values(motors)) m.held = true;
+    }
+
+    const sync = new StepSynchronizer(kinCfg, motors, MAX_RATE_HZ);
+
+    if (opts.check) {
+      printKinematicTable(motors, kinCfg, sync);
+      const homeChk = checkPoseFeasible({ pos: kinCfg.homePos, rot: [0, 0, 0] }, kinCfg);
+      console.log(
+        `Home pose (${kinCfg.homePos.join(', ')}) mm feasibility: ` +
+        `${homeChk.ok ? 'OK' : 'FAIL (' + homeChk.reason + ')'}` +
+        (homeChk.wrench ? ` | Tensions: ${homeChk.wrench.minTension.toFixed(2)}..${homeChk.wrench.maxTension.toFixed(2)} N` : '')
+      );
+      await shutdown();
+      return;
+    }
+
+    // Interactive lifecycle: Pulley Wizard -> WASD/Arrow Flight (can press M anytime to remap)
+    let runWizard = !opts.skipMap;
+    while (true) {
+      if (runWizard) {
+        const ok = await runPulleyMappingWizard(motors, boardConfig, kinCfg, sync, opts.sim);
+        if (!ok) break;
+        sync.resetHome({ pos: kinCfg.homePos, rot: kinCfg.homeRotDeg || [0, 0, 0] });
+      }
+      const nextAction = await runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, shutdown);
+      if (nextAction === 'remap') {
+        runWizard = true;
+        continue;
+      }
+      break;
+    }
+
+    await shutdown();
+    console.log('Motors safely stopped. Goodbye!');
+  } catch (err) {
+    await shutdown();
+    throw err;
+  }
+}
+
+main().catch((err) => {
+  process.stdout.write('\x1b[?25h');
+  console.error(`\nError: ${err.message}`);
+  process.exit(1);
+});

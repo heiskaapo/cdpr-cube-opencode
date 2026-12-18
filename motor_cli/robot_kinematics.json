@@ -1,0 +1,108 @@
+{
+  "name": "CDPR Cube 3030 (8-Cable Exact Geometry)",
+  "units": "mm",
+  "coordinateFrame": "Z-up; XY centered in 500x500 mm inner opening; Z=0 bottom of lower 3030 rail",
+  "frame": {
+    "railMm": 30.0,
+    "innerWidthMm": 500.0,
+    "innerDepthMm": 500.0,
+    "outerWidthMm": 560.0,
+    "outerDepthMm": 560.0,
+    "outerHeightMm": 480.0,
+    "botRailTopZMm": 30.0,
+    "topRailBotZMm": 450.0
+  },
+  "spool": {
+    "drumRadiusMm": 10.0,
+    "pulleyRadiusMm": 0.0
+  },
+  "endEffector": {
+    "name": "OnePlus 8 Phone Cradle (long axis along Y)",
+    "payloadMassKg": 0.225,
+    "halfXMm": 46.0,
+    "halfYMm": 95.0,
+    "halfZMm": 8.0
+  },
+  "physics": {
+    "gravityMps2": 9.81,
+    "minTensionN": 0.35,
+    "maxTensionN": 18.0,
+    "minCableLengthMm": 45.0,
+    "minCableGapMm": 6.0,
+    "frameMarginMm": 18.0
+  },
+  "homePos": [0, 0, 240],
+  "homeRotDeg": [0, 0, 0],
+  "bounds": {
+    "xMin": -120,
+    "xMax": 120,
+    "yMin": -115,
+    "yMax": 115,
+    "zMin": 110,
+    "zMax": 370,
+    "rollMin": -25,
+    "rollMax": 25,
+    "pitchMin": -25,
+    "pitchMax": 25,
+    "yawMin": -30,
+    "yawMax": 30
+  },
+  "pulleys": {
+    "TOP_FL": {
+      "num": 1,
+      "label": "Top Front-Left",
+      "layer": "TOP",
+      "anchor": [-216.0, -265.0, 445.5],
+      "lug": [-46.0, -95.0, 5.0]
+    },
+    "TOP_FR": {
+      "num": 2,
+      "label": "Top Front-Right",
+      "layer": "TOP",
+      "anchor": [216.0, -265.0, 445.5],
+      "lug": [46.0, -95.0, 5.0]
+    },
+    "TOP_BR": {
+      "num": 3,
+      "label": "Top Back-Right",
+      "layer": "TOP",
+      "anchor": [216.0, 265.0, 445.5],
+      "lug": [46.0, 95.0, 5.0]
+    },
+    "TOP_BL": {
+      "num": 4,
+      "label": "Top Back-Left",
+      "layer": "TOP",
+      "anchor": [-216.0, 265.0, 445.5],
+      "lug": [-46.0, 95.0, 5.0]
+    },
+    "BOT_FL": {
+      "num": 5,
+      "label": "Bottom Front-Left",
+      "layer": "BOT",
+      "anchor": [-216.0, -265.0, 34.5],
+      "lug": [-46.0, -95.0, -5.0]
+    },
+    "BOT_FR": {
+      "num": 6,
+      "label": "Bottom Front-Right",
+      "layer": "BOT",
+      "anchor": [216.0, -265.0, 34.5],
+      "lug": [46.0, -95.0, -5.0]
+    },
+    "BOT_BR": {
+      "num": 7,
+      "label": "Bottom Back-Right",
+      "layer": "BOT",
+      "anchor": [216.0, 265.0, 34.5],
+      "lug": [46.0, 95.0, -5.0]
+    },
+    "BOT_BL": {
+      "num": 8,
+      "label": "Bottom Back-Left",
+      "layer": "BOT",
+      "anchor": [-216.0, 265.0, 34.5],
+      "lug": [-46.0, 95.0, -5.0]
+    }
+  }
+}
