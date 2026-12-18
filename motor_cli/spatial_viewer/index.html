@@ -51,8 +51,9 @@
     #camWrap.expanded { width: min(58vw, 680px); }
     #stream {
       width: 100%; height: 100%;
-      object-fit: cover; display: block;
+      object-fit: contain; display: block;
       opacity: 0; transition: opacity 0.2s ease;
+      background: #070b12;
     }
     #stream.live { opacity: 1; }
     #cvOverlay {
@@ -415,22 +416,28 @@
     });
 
     // -----------------------------------------------------------------------
-    // Live 30 mm Aluminum Extrusion Beam Vision Tracker (pure HTML5 Canvas)
-    // Detects high-contrast bright beam edges against dark table, measures:
-    //   - angleDeg (beam line slope -> roll/yaw misalignment)
-    //   - centerY  (normalized 0..1 -> vertical Z/pitch error)
-    //   - widthPx  (apparent 30 mm beam width -> distance/scale)
-    //   - taperPx  (rightWidth - leftWidth -> viewing yaw angle)
+    // Live 3030 Aluminum Extrusion Beam Vision Tracker (pure HTML5 Canvas)
+    // Tuned for bright silver 3030 beam with center T-slot groove on dark table:
+    //   1. Keeps exact native aspect ratio (works for both portrait & landscape)
+    //   2. Finds strongest OUTER dark->bright top edge & bright->dark bottom edge
+    //      using signed vertical gradient (bridges right across the center T-slot!)
+    //   3. Outlier-rejected linear fit ignores wires crossing underneath
+    //   4. Maps drawn overlay lines into exact object-fit:contain image rect
     // -----------------------------------------------------------------------
     const cvCanvas = document.createElement('canvas');
-    cvCanvas.width = 240;
-    cvCanvas.height = 135;
     const cvCtx = cvCanvas.getContext('2d', { willReadFrequently: true });
     const overlay = document.getElementById('cvOverlay');
     const ovCtx = overlay.getContext('2d');
     const cvInfo = document.getElementById('cvInfo');
     let savedTarget = null;
     let lastVisionPost = 0;
+
+    function median(arr) {
+      if (!arr.length) return 0;
+      const s = arr.slice().sort((a, b) => a - b);
+      const m = s.length >> 1;
+      return s.length & 1 ? s[m] : (s[m - 1] + s[m]) / 2;
+    }
 
     function fitLine(pts) {
       const n = pts.length;
@@ -444,86 +451,160 @@
       return { m, b };
     }
 
+    function fitRobustLine(pts, tolPx = 3.5) {
+      if (pts.length < 4) return fitLine(pts);
+      const medY = median(pts.map((p) => p[1]));
+      const inliers = pts.filter((p) => Math.abs(p[1] - medY) <= Math.max(tolPx * 3, 10));
+      const f1 = fitLine(inliers.length >= 3 ? inliers : pts);
+      if (!f1) return null;
+      const refined = pts.filter((p) => Math.abs(p[1] - (f1.m * p[0] + f1.b)) <= tolPx);
+      return fitLine(refined.length >= 3 ? refined : inliers.length >= 3 ? inliers : pts);
+    }
+
     function detectBeam() {
       const img = document.getElementById('stream');
-      if (!img.classList.contains('live') || !img.naturalWidth) return;
-      const W = cvCanvas.width, H = cvCanvas.height;
+      if (!img.classList.contains('live') || !img.naturalWidth || !img.naturalHeight) return;
+
+      // Preserve exact native aspect ratio at ~200px max dimension (fast & crisp)
+      const natW = img.naturalWidth, natH = img.naturalHeight;
+      const scale = Math.min(1, 220 / Math.max(natW, natH));
+      const W = Math.max(40, Math.round(natW * scale));
+      const H = Math.max(40, Math.round(natH * scale));
+      if (cvCanvas.width !== W || cvCanvas.height !== H) {
+        cvCanvas.width = W;
+        cvCanvas.height = H;
+      }
       try {
         cvCtx.drawImage(img, 0, 0, W, H);
       } catch {
         return;
       }
+
       const data = cvCtx.getImageData(0, 0, W, H).data;
-      const luma = (x, y) => {
+      const rawLuma = (x, y) => {
         const i = (y * W + x) * 4;
         return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
       };
 
       const topPts = [];
       const botPts = [];
-      const numCols = 14;
+      const numCols = 16;
+      const yStart = Math.round(H * 0.06);
+      const yEnd = Math.round(H * 0.91); // skip very bottom frame rail edge
+
       for (let c = 0; c < numCols; c++) {
-        const x = Math.round(W * (0.14 + (0.72 * c) / (numCols - 1)));
-        // Estimate adaptive threshold from column quantiles (bright aluminum vs dark table)
-        let sum = 0, minV = 255, maxV = 0;
+        const x = Math.round(W * (0.08 + (0.84 * c) / (numCols - 1)));
         const col = new Float32Array(H);
+        let minV = 255, maxV = 0;
         for (let y = 0; y < H; y++) {
-          const v = luma(x, y);
+          // 3-pixel horizontal average to suppress wires & sensor noise
+          const x0 = Math.max(0, x - 1), x1 = Math.min(W - 1, x + 1);
+          const v = (rawLuma(x0, y) + rawLuma(x, y) + rawLuma(x1, y)) / 3;
           col[y] = v;
-          sum += v;
-          if (v < minV) minV = v;
-          if (v > maxV) maxV = v;
+          if (y >= yStart && y <= yEnd) {
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+          }
         }
         const contrast = maxV - minV;
         if (contrast < 35) continue;
-        const thresh = (sum / H) + contrast * 0.18;
 
-        // Find longest bright horizontal run (the 30 mm aluminum beam band)
-        let bestLen = 0, bestS = -1, bestE = -1;
-        let curS = -1;
-        for (let y = 2; y < H - 2; y++) {
-          if (col[y] >= thresh) {
-            if (curS < 0) curS = y;
-          } else if (curS >= 0) {
-            const len = y - curS;
-            if (len > bestLen) { bestLen = len; bestS = curS; bestE = y - 1; }
-            curS = -1;
+        // Compute bright-aluminum threshold (upper part of dark-table vs bright-bar range)
+        const beamThresh = minV + contrast * 0.45;
+        const gradThresh = Math.max(12, contrast * 0.18);
+
+        // Find the outermost dark->bright (top) edge above a sustained bright aluminum region
+        let topY = -1;
+        for (let y = yStart + 3; y < yEnd - 8; y++) {
+          const g = (col[y + 1] + col[y + 2]) - (col[y - 2] + col[y - 1]);
+          if (g > gradThresh && col[y - 3] < beamThresh && col[y + 3] >= beamThresh) {
+            // Confirm it's genuinely the outer beam lip (sustained bright aluminum, not a glare speck)
+            let brightCount = 0;
+            for (let k = 2; k <= 7 && y + k < H; k++) {
+              if (col[y + k] >= beamThresh) brightCount++;
+            }
+            if (brightCount >= 4) {
+              // Sub-pixel refine around peak gradient
+              let bestY = y, bestG = g;
+              for (let k = Math.max(yStart + 2, y - 2); k <= Math.min(yEnd - 4, y + 2); k++) {
+                const gk = (col[k + 1] + col[k + 2]) - (col[k - 2] + col[k - 1]);
+                if (gk > bestG) { bestG = gk; bestY = k; }
+              }
+              topY = bestY;
+              break;
+            }
           }
         }
-        if (curS >= 0 && (H - 2 - curS) > bestLen) {
-          bestLen = H - 2 - curS; bestS = curS; bestE = H - 3;
+        if (topY < 0) continue;
+
+        // Find the strongest bright->dark (bottom) edge below topY (bridges cleanly over the center T-slot!)
+        const minBeamH = Math.max(8, Math.round(H * 0.06));
+        const maxBeamH = Math.round(H * 0.55);
+        let bestBotY = -1, bestBotScore = -1;
+        for (let y = topY + minBeamH; y <= Math.min(yEnd - 3, topY + maxBeamH); y++) {
+          const gNeg = (col[y - 2] + col[y - 1]) - (col[y + 1] + col[y + 2]);
+          if (gNeg > gradThresh && col[y - 3] >= beamThresh && col[y + 3] < beamThresh) {
+            // Confirm dark table continues below (not the inner T-slot, which pops back bright!)
+            let darkBelow = 0;
+            for (let k = 3; k <= 12 && y + k < H; k++) {
+              if (col[y + k] < beamThresh) darkBelow++;
+            }
+            const score = gNeg * (0.5 + darkBelow / 10);
+            if (darkBelow >= 6 && score > bestBotScore) {
+              bestBotScore = score;
+              bestBotY = y;
+            }
+          }
         }
-        if (bestLen >= 5 && bestLen <= H * 0.65) {
-          topPts.push([x, bestS]);
-          botPts.push([x, bestE]);
+        if (bestBotY > topY) {
+          topPts.push([x, topY]);
+          botPts.push([x, bestBotY]);
         }
       }
 
-      overlay.width = overlay.clientWidth || W;
-      overlay.height = overlay.clientHeight || H;
-      ovCtx.clearRect(0, 0, overlay.width, overlay.height);
-      const sx = overlay.width / W;
-      const sy = overlay.height / H;
+      // Compute exact drawn image rect for object-fit:contain so overlay lines match pixel-for-pixel
+      const cw = overlay.clientWidth || W;
+      const ch = overlay.clientHeight || H;
+      overlay.width = cw;
+      overlay.height = ch;
+      ovCtx.clearRect(0, 0, cw, ch);
+
+      const imgAspect = natW / natH;
+      const boxAspect = cw / ch;
+      let drawW, drawH, offX, offY;
+      if (imgAspect > boxAspect) {
+        drawW = cw;
+        drawH = cw / imgAspect;
+        offX = 0;
+        offY = (ch - drawH) / 2;
+      } else {
+        drawH = ch;
+        drawW = ch * imgAspect;
+        offX = (cw - drawW) / 2;
+        offY = 0;
+      }
+      const mapX = (x) => offX + (x / W) * drawW;
+      const mapY = (y) => offY + (y / H) * drawH;
 
       // Draw saved Home target reference line (dashed green)
       if (savedTarget) {
-        const cy = savedTarget.centerY * overlay.height;
+        const cy = offY + savedTarget.centerY * drawH;
         const rad = (savedTarget.angleDeg * Math.PI) / 180;
-        const dy = Math.tan(rad) * (overlay.width / 2);
+        const dy = Math.tan(rad) * (drawW / 2);
         ovCtx.save();
-        ovCtx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
-        ovCtx.setLineDash([5, 4]);
-        ovCtx.lineWidth = 1.5;
+        ovCtx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
+        ovCtx.setLineDash([6, 4]);
+        ovCtx.lineWidth = 1.6;
         ovCtx.beginPath();
-        ovCtx.moveTo(0, cy - dy);
-        ovCtx.lineTo(overlay.width, cy + dy);
+        ovCtx.moveTo(offX, cy - dy);
+        ovCtx.lineTo(offX + drawW, cy + dy);
         ovCtx.stroke();
         ovCtx.restore();
       }
 
-      const fTop = fitLine(topPts);
-      const fBot = fitLine(botPts);
-      let payload = { ok: false, angleDeg: 0, centerY: 0.5, widthPx: 0, taperPx: 0, confidence: topPts.length / numCols };
+      const fTop = fitRobustLine(topPts);
+      const fBot = fitRobustLine(botPts);
+      let payload = { ok: false, angleDeg: 0, centerY: 0.5, widthPx: 0, taperPx: 0, confidence: Number((topPts.length / numCols).toFixed(2)) };
 
       if (fTop && fBot && topPts.length >= 4) {
         const yTL = fTop.b, yTR = fTop.m * W + fTop.b;
@@ -535,30 +616,41 @@
         const centerY = ((yTL + yTR + yBL + yBR) / 4) / H;
         const widthPx = (wL + wR) / 2;
         const taperPx = wR - wL;
-        const ok = widthPx >= 5 && widthPx <= H * 0.65;
+        const ok = widthPx >= H * 0.05 && widthPx <= H * 0.6;
 
+        // Report width scaled to native image pixels (so mm/px is resolution-independent)
+        const nativeScale = natH / H;
         payload = {
           ok,
           angleDeg: Number(angleDeg.toFixed(2)),
           centerY: Number(centerY.toFixed(4)),
-          widthPx: Number(widthPx.toFixed(1)),
-          taperPx: Number(taperPx.toFixed(2)),
+          widthPx: Number((widthPx * nativeScale).toFixed(1)),
+          taperPx: Number((taperPx * nativeScale).toFixed(2)),
           confidence: Number((topPts.length / numCols).toFixed(2)),
         };
 
-        // Draw detected top & bottom beam edges
+        // Draw detected outer top & bottom beam edges + faint centerline
         ovCtx.save();
-        ovCtx.strokeStyle = ok ? 'rgba(56, 189, 248, 0.92)' : 'rgba(250, 204, 21, 0.8)';
-        ovCtx.lineWidth = 1.6;
+        ovCtx.strokeStyle = ok ? 'rgba(56, 189, 248, 0.95)' : 'rgba(250, 204, 21, 0.85)';
+        ovCtx.lineWidth = 2.0;
         ovCtx.beginPath();
-        ovCtx.moveTo(0, yTL * sy); ovCtx.lineTo(overlay.width, yTR * sy);
-        ovCtx.moveTo(0, yBL * sy); ovCtx.lineTo(overlay.width, yBR * sy);
+        ovCtx.moveTo(mapX(0), mapY(yTL)); ovCtx.lineTo(mapX(W), mapY(yTR));
+        ovCtx.moveTo(mapX(0), mapY(yBL)); ovCtx.lineTo(mapX(W), mapY(yBR));
+        ovCtx.stroke();
+        // Thin centerline
+        ovCtx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        ovCtx.lineWidth = 1.0;
+        ovCtx.setLineDash([4, 4]);
+        ovCtx.beginPath();
+        ovCtx.moveTo(mapX(0), mapY((yTL + yBL) / 2));
+        ovCtx.lineTo(mapX(W), mapY((yTR + yBR) / 2));
         ovCtx.stroke();
         ovCtx.restore();
 
-        const mmPerPx = ok ? (30.0 / widthPx).toFixed(2) : '—';
+        const natWidthPx = widthPx * nativeScale;
+        const mmPerPx = ok ? (30.0 / natWidthPx).toFixed(2) : '—';
         cvInfo.textContent = ok
-          ? `30mm=${widthPx.toFixed(0)}px (${mmPerPx})  ${angleDeg >= 0 ? '+' : ''}${angleDeg.toFixed(1)}°  y=${(centerY * 100).toFixed(0)}%`
+          ? `30mm=${natWidthPx.toFixed(0)}px (${mmPerPx})  ${angleDeg >= 0 ? '+' : ''}${angleDeg.toFixed(1)}°  y=${(centerY * 100).toFixed(0)}%`
           : 'Beam low conf';
       } else {
         cvInfo.textContent = 'No beam detected';
