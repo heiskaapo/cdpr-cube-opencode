@@ -363,6 +363,29 @@ class PhoneImuBridge {
         const url = new URL(req.url || '/', `http://127.0.0.1:${this.port}`);
         const p = url.pathname;
 
+        if (p === '/manifest.webmanifest' && req.method === 'GET') {
+          const manifest = {
+            name: 'CDPR Sensor',
+            short_name: 'CDPR Sensor',
+            start_url: '/phone',
+            display: 'standalone',
+            background_color: '#070b12',
+            theme_color: '#070b12',
+            orientation: 'portrait',
+            icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+          };
+          res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
+          res.end(JSON.stringify(manifest));
+          return;
+        }
+
+        if (p === '/icon.svg' && req.method === 'GET') {
+          const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="28" fill="#070b12"/><rect x="24" y="24" width="80" height="80" rx="10" fill="none" stroke="#38bdf8" stroke-width="6"/><line x1="24" y1="24" x2="64" y2="64" stroke="#34d399" stroke-width="4"/><line x1="104" y1="24" x2="64" y2="64" stroke="#34d399" stroke-width="4"/><line x1="24" y1="104" x2="64" y2="64" stroke="#34d399" stroke-width="4"/><line x1="104" y1="104" x2="64" y2="64" stroke="#34d399" stroke-width="4"/><circle cx="64" cy="64" r="10" fill="#22c55e"/></svg>';
+          res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+          res.end(svg);
+          return;
+        }
+
         if ((p === '/' || p === '/phone' || p === '/phone.html') && req.method === 'GET') {
           try {
             const target = fs.existsSync(CAM_PHONE_HTML_PATH) ? CAM_PHONE_HTML_PATH : PHONE_HTML_PATH;
