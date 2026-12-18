@@ -55,7 +55,8 @@ scene.background = new THREE.Color(0x070b12);
 scene.fog = new THREE.FogExp2(0x070b12, 0.32);
 
 const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.02, 20);
-camera.position.set(0.68, 0.34, 0.78);
+// Default side-view perspective (90 deg: looking from -X toward +X so W/S = X, A/D = Y)
+camera.position.set(-0.78, 0.34, 0.62);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -323,6 +324,7 @@ const imuTargetQuat = new THREE.Quaternion();
 const smoothImuAcc = new THREE.Vector3();
 
 let ringMode = true;
+let viewYawDeg = 90; // 90 deg side perspective by default: W/S -> X, A/D -> Y (press V to rotate 90 deg)
 let score = 0;
 let streak = 0;
 let targetPosMm = [70, 50, 290];
@@ -546,13 +548,20 @@ const keyEls = {
 };
 
 function currentAxes() {
-  const vx = (heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0) -
-             (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? 1 : 0);
-  const vy = (heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0) -
-             (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0);
+  const right = (heldKeys.has('KeyD') || heldKeys.has('ArrowRight') ? 1 : 0) -
+                (heldKeys.has('KeyA') || heldKeys.has('ArrowLeft') ? 1 : 0);
+  const fwd = (heldKeys.has('KeyW') || heldKeys.has('ArrowUp') ? 1 : 0) -
+              (heldKeys.has('KeyS') || heldKeys.has('ArrowDown') ? 1 : 0);
   const vz = (heldKeys.has('KeyE') || heldKeys.has('PageUp') ? 1 : 0) -
              (heldKeys.has('KeyQ') || heldKeys.has('PageDown') ? 1 : 0);
   const vyaw = (heldKeys.has('KeyZ') ? 1 : 0) - (heldKeys.has('KeyC') ? 1 : 0);
+
+  // Rotate horizontal WASD into robot XY according to current viewing side (90° default: W/S=X, A/D=Y)
+  const rad = (viewYawDeg * Math.PI) / 180;
+  const c = Math.round(Math.cos(rad));
+  const s = Math.round(Math.sin(rad));
+  const vx = right * c + fwd * s;
+  const vy = -right * s + fwd * c;
   return { vx, vy, vz, vyaw };
 }
 
@@ -635,6 +644,15 @@ window.addEventListener('keydown', (e) => {
     }
     if (e.code === 'KeyH') { post('/api/home-level', { recenter: true }); return; }
     if (e.code === 'KeyT') { drawer.classList.toggle('hidden'); return; }
+    if (e.code === 'KeyV') {
+      viewYawDeg = (viewYawDeg + 90) % 360;
+      const camAngles = { 0: [0.55, 0.34, 0.85], 90: [-0.78, 0.34, 0.62], 180: [-0.55, 0.34, -0.85], 270: [0.78, 0.34, -0.62] };
+      const cp = camAngles[viewYawDeg];
+      camera.position.set(cp[0], cp[1], cp[2]);
+      controls.target.set(0, 0, 0);
+      statusLine.textContent = `View perspective rotated -> ${viewYawDeg}° (WASD aligned to camera)`;
+      return;
+    }
   }
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyZ', 'KeyC', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.code)) {
     e.preventDefault();
