@@ -574,6 +574,32 @@ function forwardKinematics(measuredLengthsByPulley, cfg, initialPose = null, max
   };
 }
 
+function getTuning(cfg) {
+  const t = cfg?.tuning || {};
+  return {
+    startZMm: Number.isFinite(Number(t.startZMm)) ? Number(t.startZMm) : (cfg?.homePos?.[2] ?? 240.0),
+    xPer100Mm: Number(t.xPer100Mm) || 0.0,
+    yPer100Mm: Number(t.yPer100Mm) || 0.0,
+    zTopPer100Mm: Number(t.zTopPer100Mm) || 0.0,
+    zBotPer100Mm: Number(t.zBotPer100Mm) || 0.0,
+  };
+}
+
+// Per-axis tension compensation (positive = extra reel-in mm to tighten cable)
+function computeTensionCorrectionMm(pose, homePose, pulleyId, cfg) {
+  const t = getTuning(cfg);
+  const dx = Math.abs((pose.pos[0] || 0) - (homePose.pos[0] || 0));
+  const dy = Math.abs((pose.pos[1] || 0) - (homePose.pos[1] || 0));
+  const dz = (pose.pos[2] || 0) - (homePose.pos[2] || 0);
+  const isTop = String(pulleyId).startsWith('TOP_');
+  const zRate = isTop ? t.zTopPer100Mm : t.zBotPer100Mm;
+  return (
+    t.xPer100Mm * (dx / 100.0) +
+    t.yPer100Mm * (dy / 100.0) +
+    zRate * (dz / 100.0)
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Zero-Drift 8-Motor Kinematic Step Synchronizer
 // Tracks exact continuous cable lengths & cumulative microsteps per motor so
@@ -585,11 +611,16 @@ class StepSynchronizer {
     this.motors = motorMap; // { [id]: { id, pulley, fullSteps, mres, reelDir } }
     this.maxRateHz = maxRateHz;
     this.spoolCircMm = 2 * Math.PI * ((cfg.spool && Number(cfg.spool.drumRadiusMm)) || 10.0);
-    this.homePose = { pos: cfg.homePos.slice(), rot: (cfg.homeRotDeg || [0, 0, 0]).slice() };
+    const t = getTuning(cfg);
+    this.homePose = { pos: [cfg.homePos[0], cfg.homePos[1], t.startZMm], rot: (cfg.homeRotDeg || [0, 0, 0]).slice() };
     this.homeLengths = {};    // motorId -> mm
     this.trackedSteps = {};   // motorId -> cumulative reel-in microsteps (positive = shorter cable)
     this.lastCmdHz = {};      // motorId -> signed firmware Hz sent on previous tick
     this.resetHome(this.homePose);
+  }
+
+  refreshConfig() {
+    this.spoolCircMm = 2 * Math.PI * ((this.cfg.spool && Number(this.cfg.spool.drumRadiusMm)) || 10.0);
   }
 
   stepsPerMm(motorId) {
@@ -598,8 +629,10 @@ class StepSynchronizer {
   }
 
   resetHome(pose = null) {
+    this.refreshConfig();
+    const t = getTuning(this.cfg);
     this.homePose = {
-      pos: (pose?.pos || this.cfg.homePos).slice(),
+      pos: (pose?.pos || [this.cfg.homePos[0], this.cfg.homePos[1], t.startZMm]).slice(),
       rot: (pose?.rot || this.cfg.homeRotDeg || [0, 0, 0]).slice(),
     };
     const ik = inverseKinematics(this.homePose, this.cfg);
@@ -636,7 +669,8 @@ class StepSynchronizer {
     for (const id of ids) {
       const m = this.motors[id];
       const spm = this.stepsPerMm(id);
-      const targetLen = ik[m.pulley].lengthMm;
+      const corrMm = computeTensionCorrectionMm(targetPose, this.homePose, m.pulley, this.cfg);
+      const targetLen = ik[m.pulley].lengthMm - corrMm;
       const targetSteps = (this.homeLengths[id] - targetLen) * spm;
       const deltaSteps = targetSteps - (this.trackedSteps[id] || 0);
       errorsMm[id] = deltaSteps / spm;
@@ -695,5 +729,7 @@ module.exports = {
   solveWrenchTensions,
   checkPoseFeasible,
   forwardKinematics,
+  getTuning,
+  computeTensionCorrectionMm,
   StepSynchronizer,
 };

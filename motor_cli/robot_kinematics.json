@@ -16,6 +16,13 @@
     "drumRadiusMm": 10.0,
     "pulleyRadiusMm": 0.0
   },
+  "tuning": {
+    "startZMm": 240.0,
+    "xPer100Mm": 0.0,
+    "yPer100Mm": 0.0,
+    "zTopPer100Mm": 0.0,
+    "zBotPer100Mm": 0.0
+  },
   "endEffector": {
     "name": "OnePlus 8 Phone Cradle (long axis along Y)",
     "payloadMassKg": 0.225,

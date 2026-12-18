@@ -9,8 +9,11 @@ const {
   clamp,
   normalizePulleyInput,
   loadKinematicsConfig,
+  saveKinematicsConfig,
   inverseKinematics,
   checkPoseFeasible,
+  getTuning,
+  computeTensionCorrectionMm,
   StepSynchronizer,
 } = require('./cdpr_kinematics');
 
@@ -519,8 +522,20 @@ function viewTransformXY(dx, dy, viewAngleDeg) {
 async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, shutdownFn) {
   const motorIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
 
+  const initTuning = getTuning(kinCfg);
+  const startHomePos = [kinCfg.homePos[0], kinCfg.homePos[1], initTuning.startZMm];
+
+  const TUNE_PARAMS = [
+    { key: 'startZMm',     label: 'Start Z (Home height)', unit: 'mm',       step: 5,   min: 110, max: 370, target: 'tuning' },
+    { key: 'drumRadiusMm', label: 'Spool Drum Radius',     unit: 'mm',       step: 0.2, min: 5,   max: 20,  target: 'spool' },
+    { key: 'zTopPer100Mm', label: 'Z-Up TOP Tension Corr', unit: 'mm/100mm', step: 1,   min: -40, max: 60,  target: 'tuning' },
+    { key: 'zBotPer100Mm', label: 'Z-Up BOT Tension Corr', unit: 'mm/100mm', step: 1,   min: -40, max: 60,  target: 'tuning' },
+    { key: 'xPer100Mm',    label: 'X-Axis Tension Corr',   unit: 'mm/100mm', step: 1,   min: -30, max: 40,  target: 'tuning' },
+    { key: 'yPer100Mm',    label: 'Y-Axis Tension Corr',   unit: 'mm/100mm', step: 1,   min: -30, max: 40,  target: 'tuning' },
+  ];
+
   const state = {
-    pos: kinCfg.homePos.slice(),
+    pos: startHomePos.slice(),
     rot: (kinCfg.homeRotDeg || [0, 0, 0]).slice(),
     vel: [0, 0, 0],
     mode: 'SMOOTH',          // SMOOTH | STEP
@@ -529,6 +544,8 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     trimMotorId: null,       // null = normal 3D flight; 1..8 = individual cable tensioning
     trimStepIdx: 2,          // TRIM_SIZES_MM[2] = 5 mm
     trimmedMm: {},           // motorId -> cumulative manual tension delta (mm, + = tightened)
+    tuneOpen: false,         // C = toggle axis tension & start-Z tuning panel
+    tuneIdx: 0,
     viewAngleDeg: 0,         // 0, 90, 180, 270
     motorsMoving: false,
     allHeld: true,
@@ -538,8 +555,8 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     lastKeyMs: 0,
     keyRepeatCount: 0,
     lastErrorsMm: {},
-    lastWrench: checkPoseFeasible({ pos: kinCfg.homePos, rot: [0, 0, 0] }, kinCfg).wrench,
-    status: 'READY — W/A/S/D = XY, ↑/↓ = Z, 1-8 = Tension individual cable, Space = Freeze.',
+    lastWrench: checkPoseFeasible({ pos: startHomePos, rot: [0, 0, 0] }, kinCfg).wrench,
+    status: 'READY — W/A/S/D=XY, ↑/↓=Z, C=Tune Tension/Z, 1-8=Trim Cable, Space=Freeze.',
     reenterWizard: false,
   };
 
@@ -555,11 +572,13 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     const connBadge = opts.sim
       ? `${C.yellow}${C.bold}SIMULATION${C.reset}`
       : (state.allHeld ? `${C.green}${C.bold}LIVE · 8/8 LOCKED${C.reset}` : `${C.red}${C.bold}LIVE · RELEASED${C.reset}`);
-    const modeBadge = state.trimMotorId
-      ? `${C.yellow}${C.bold}TENSION M${state.trimMotorId} ${motors[state.trimMotorId].pulley} (${trimMm} mm)${C.reset}`
-      : (state.mode === 'SMOOTH'
-        ? `${C.cyan}SMOOTH (${state.speedMmS} mm/s)${C.reset}`
-        : `${C.yellow}EXACT STEP (${stepMm} mm)${C.reset}`);
+    const modeBadge = state.tuneOpen
+      ? `${C.cyan}${C.bold}TUNE TENSION / START Z${C.reset}`
+      : (state.trimMotorId
+        ? `${C.yellow}${C.bold}TENSION M${state.trimMotorId} ${motors[state.trimMotorId].pulley} (${trimMm} mm)${C.reset}`
+        : (state.mode === 'SMOOTH'
+          ? `${C.cyan}SMOOTH (${state.speedMmS} mm/s)${C.reset}`
+          : `${C.yellow}EXACT STEP (${stepMm} mm)${C.reset}`));
     const tensionBadge = wrench && wrench.feasible
       ? `${C.green}TAUT (${wrench.minTension.toFixed(1)}..${wrench.maxTension.toFixed(1)} N)${C.reset}`
       : `${C.red}LIMIT${C.reset}`;
@@ -581,11 +600,12 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     }
 
     out.push('');
-    out.push(`${C.bold}  Motor  Pulley   Port   MRES   L (mm)    ΔL (mm)   Trim(mm)  Rate(Hz)   T (N)   Hold${C.reset}`);
+    out.push(`${C.bold}  Motor  Pulley   Port   MRES   L (mm)    ΔL (mm)   Corr(mm)  Trim(mm)  Rate(Hz)   T (N)   Hold${C.reset}`);
     for (const id of motorIds) {
       const m = motors[id];
       const len = ik[m.pulley].lengthMm;
       const dLen = len - sync.homeLengths[id];
+      const corr = computeTensionCorrectionMm({ pos: state.pos, rot: state.rot }, sync.homePose, m.pulley, kinCfg);
       const trim = state.trimmedMm[id] || 0;
       const hz = m.lastHz || 0;
       const tVal = wrench?.tensionsByPulley?.[m.pulley];
@@ -596,22 +616,41 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       const marker = selected ? `${C.yellow}${C.bold}▸${C.reset}` : ' ';
       const idStr = selected ? `${C.yellow}${C.bold}${padR('M' + id, 5)}${C.reset}` : padR('M' + id, 5);
       const pulleyStr = selected ? `${C.yellow}${C.bold}${padR(m.pulley, 7)}${C.reset}` : `${C.bold}${padR(m.pulley, 7)}${C.reset}`;
+      const corrStr = Math.abs(corr) < 0.05 ? `${C.dim}${padL('0.0', 7)}${C.reset}` : `${corr > 0 ? C.cyan : C.yellow}${padL((corr > 0 ? '+' : '') + corr.toFixed(1), 7)}${C.reset}`;
       const trimStr = trim === 0 ? `${C.dim}${padL('0.0', 7)}${C.reset}` : `${trim > 0 ? C.green : C.yellow}${padL((trim > 0 ? '+' : '') + trim.toFixed(1), 7)}${C.reset}`;
       out.push(
         `${marker} ${idStr}  ${pulleyStr}  ${padR(m.board.port, 5)}  ` +
         `${padR('1/' + m.mres, 5)}  ${padL(len.toFixed(1), 7)}   ` +
         `${padL((dLen >= 0 ? '+' : '') + dLen.toFixed(1), 7)}   ` +
-        `${trimStr}   ${hzColor}${padL(hz, 8)}${C.reset}   ${tStr}   ${holdStr}`
+        `${corrStr}   ${trimStr}   ${hzColor}${padL(hz, 8)}${C.reset}   ${tStr}   ${holdStr}`
       );
     }
 
+    if (state.tuneOpen) {
+      out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
+      out.push(`${C.cyan}${C.bold}Axis Tension & Geometry Tuning${C.reset} ${C.dim}(saved to robot_kinematics.json; + = tighter reel-in)${C.reset}`);
+      TUNE_PARAMS.forEach((p, i) => {
+        const val = p.target === 'spool'
+          ? (kinCfg.spool?.drumRadiusMm ?? 10.0)
+          : getTuning(kinCfg)[p.key];
+        const sel = i === state.tuneIdx;
+        const ptr = sel ? `${C.cyan}${C.bold}▸${C.reset}` : ' ';
+        const lbl = sel ? `${C.cyan}${C.bold}${padR(p.label, 23)}${C.reset}` : padR(p.label, 23);
+        const vStr = `${sel ? C.yellow + C.bold : C.white}${padL(val.toFixed(p.step < 1 ? 1 : 0), 6)} ${p.unit}${C.reset}`;
+        out.push(`${ptr} ${lbl} ${vStr}`);
+      });
+    }
+
     out.push(`${C.dim}${'─'.repeat(86)}${C.reset}`);
-    if (state.trimMotorId) {
+    if (state.tuneOpen) {
+      out.push(`${C.bold}Tuning:${C.reset}   ${C.cyan}↑/↓${C.reset}=Select Param  ${C.cyan}←/→ or -/+${C.reset}=Adjust & Save  ${C.cyan}R${C.reset}=Zero Corrections  ${C.cyan}C/Esc/Enter${C.reset}=Done`);
+      out.push(`          ${C.dim}Tip: Set Start Z to where you pretensioned (e.g. 120–150 mm if near bottom).${C.reset}`);
+    } else if (state.trimMotorId) {
       const m = motors[state.trimMotorId];
       out.push(`${C.bold}Tension:${C.reset}  ${C.cyan}T / ↑ / +${C.reset}=Tighten (${trimMm} mm)  ${C.cyan}↓ / -${C.reset}=Loosen  ${C.cyan}←/→${C.reset}=Trim Step  ${C.cyan}F${C.reset}=Flip Dir (${m.reelDir > 0 ? '+IN' : '-IN'})`);
       out.push(`          ${C.cyan}1-8${C.reset}=Switch Motor  ${C.cyan}0 / Esc / Tab${C.reset}=Back to Flight  ${C.cyan}H${C.reset}=Zero Home  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
     } else {
-      out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}1-8${C.reset}=Tension Cable`);
+      out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}1-8${C.reset}=Trim  ${C.cyan}C${C.reset}=Tune Tension/Z`);
       out.push(`          ${C.cyan}V${C.reset}=View  ${C.cyan}H${C.reset}=Set Home  ${C.cyan}G${C.reset}=Go Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}L${C.reset}=Lock/Free  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}M${C.reset}=Remap  ${C.cyan}Q${C.reset}=Quit`);
     }
     out.push(`${C.yellow}Status:${C.reset}   ${padR(state.status, 76)}`);
@@ -864,10 +903,89 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       state.status = `Moving ${axisName} at ${state.speedMmS} mm/s`;
     };
 
+    const adjustTuneParam = (dir) => {
+      const p = TUNE_PARAMS[state.tuneIdx];
+      if (!kinCfg.tuning) kinCfg.tuning = getTuning(kinCfg);
+      if (!kinCfg.spool) kinCfg.spool = { drumRadiusMm: 10.0, pulleyRadiusMm: 0.0 };
+      const obj = p.target === 'spool' ? kinCfg.spool : kinCfg.tuning;
+      const cur = Number(obj[p.key]) || 0;
+      const next = Number(clamp(cur + dir * p.step, p.min, p.max).toFixed(2));
+      obj[p.key] = next;
+      try { saveKinematicsConfig(kinCfg); } catch {}
+      sync.refreshConfig();
+      if (p.key === 'startZMm') {
+        state.pos = [kinCfg.homePos[0], kinCfg.homePos[1], next];
+        state.trimmedMm = {};
+        sync.resetHome({ pos: state.pos, rot: state.rot });
+        state.lastWrench = checkPoseFeasible({ pos: state.pos, rot: state.rot }, kinCfg).wrench;
+        state.status = `Start Z -> ${next} mm (saved & Home re-zeroed to physical height).`;
+      } else {
+        state.status = `${p.label} -> ${next.toFixed(p.step < 1 ? 1 : 0)} ${p.unit} (saved).`;
+      }
+      renderHud();
+    };
+
     const onData = async (key) => {
       if (key === '\u0003') { // Ctrl+C
         haltMotionKeepHold('Exiting...');
         cleanupAndResolve('quit');
+        return;
+      }
+
+      // C toggles Axis Tension & Start-Z Tuning panel
+      if (key.toLowerCase() === 'c' && !state.trimMotorId) {
+        haltMotionKeepHold();
+        state.tuneOpen = !state.tuneOpen;
+        state.status = state.tuneOpen
+          ? 'TUNING: ↑/↓ select param, ←/→ adjust & save, C/Esc/Enter when done.'
+          : 'Tuning closed & saved — test ↑/↓ and W/A/S/D now!';
+        renderHud();
+        return;
+      }
+
+      // Tuning panel key handling
+      if (state.tuneOpen) {
+        const kl = key.toLowerCase();
+        if (key === '\u001b[A' || kl === 'w') {
+          state.tuneIdx = (state.tuneIdx - 1 + TUNE_PARAMS.length) % TUNE_PARAMS.length;
+          renderHud();
+          return;
+        }
+        if (key === '\u001b[B' || key === '\t' || kl === 's') {
+          state.tuneIdx = (state.tuneIdx + 1) % TUNE_PARAMS.length;
+          renderHud();
+          return;
+        }
+        if (key === '\u001b[C' || key === '+' || key === '=') {
+          adjustTuneParam(+1);
+          return;
+        }
+        if (key === '\u001b[D' || key === '-' || key === '_') {
+          adjustTuneParam(-1);
+          return;
+        }
+        if (kl === 'r') {
+          if (!kinCfg.tuning) kinCfg.tuning = getTuning(kinCfg);
+          kinCfg.tuning.xPer100Mm = 0;
+          kinCfg.tuning.yPer100Mm = 0;
+          kinCfg.tuning.zTopPer100Mm = 0;
+          kinCfg.tuning.zBotPer100Mm = 0;
+          try { saveKinematicsConfig(kinCfg); } catch {}
+          state.status = 'Reset all axis tension corrections to 0.0 (saved).';
+          renderHud();
+          return;
+        }
+        if (key === '\u001b' || key === '\r' || key === '\n') {
+          state.tuneOpen = false;
+          state.status = 'Tuning closed & saved — test ↑/↓ and W/A/S/D now!';
+          renderHud();
+          return;
+        }
+        if (kl === 'q') {
+          haltMotionKeepHold('Stopping & exiting...');
+          cleanupAndResolve('quit');
+          return;
+        }
         return;
       }
 
@@ -931,7 +1049,8 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         }
         if (kl === 'h') {
           haltMotionKeepHold();
-          state.pos = kinCfg.homePos.slice();
+          const tz = getTuning(kinCfg).startZMm;
+          state.pos = [kinCfg.homePos[0], kinCfg.homePos[1], tz];
           state.rot = (kinCfg.homeRotDeg || [0, 0, 0]).slice();
           state.trimmedMm = {};
           sync.resetHome({ pos: state.pos, rot: state.rot });
@@ -1043,7 +1162,8 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
 
       if (k === 'h') {
         haltMotionKeepHold();
-        state.pos = kinCfg.homePos.slice();
+        const tz = getTuning(kinCfg).startZMm;
+        state.pos = [kinCfg.homePos[0], kinCfg.homePos[1], tz];
         state.rot = (kinCfg.homeRotDeg || [0, 0, 0]).slice();
         state.trimmedMm = {};
         sync.resetHome({ pos: state.pos, rot: state.rot });
@@ -1061,7 +1181,8 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
           return;
         }
         if (!state.busy) {
-          moveSmoothTo(kinCfg.homePos.slice(), 900, 'Returning Home');
+          const tz = getTuning(kinCfg).startZMm;
+          moveSmoothTo([kinCfg.homePos[0], kinCfg.homePos[1], tz], 900, 'Returning Home');
         }
         return;
       }
