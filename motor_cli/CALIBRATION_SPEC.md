@@ -2,6 +2,17 @@
 
 Captured on 2026-12-19 via operator alignment (`/grill-me`). Defines the physical ground truth, operational requirements, and known codebase gaps for spatial localization, autonomous homing, and skip-based cable tensioning on the 8-cable CDPR Cube (`motor_cli/`).
 
+## Rail identification (operator update, 2026-12-19)
+
+Physical order along the mounted phone, from back to front:
+
+1. Back end beam, beyond the camera-side marked rail.
+2. Plus (+) rail, on the rear camera end of the phone.
+3. Minus (-) rail, on the charging port end of the phone.
+4. Front beam, beyond the charging-port-side marked rail.
+
+The [reference photo](rail_reference_20261219_162842.jpg) shows a partial minus marking at the lower left. The plus mark is outside this crop. The order above comes from the operator. A cropped view can contain any subset of the beams. Do not assign identity from screen height alone or interpret + and - as coordinate signs. Exact mark coordinates and robot axis signs remain unverified. Keep this photo separate from calibrated home frames.
+
 ## 1. Spatial Location & Physical Geometry
 
 - **Anchor geometry (confirmed):** Exact measured wire-exit points are fixed, zero-radius hooks/eyelets (`pulleyRadiusMm = 0`) at a `22.5 × 32 × 27 cm` span (`±112.5, ±160, 0 / 270 mm`) inside the `50 × 50 cm` 3030 aluminum frame, matching [robot_kinematics.json](robot_kinematics.json).
@@ -23,7 +34,7 @@ Captured on 2026-12-19 via operator alignment (`/grill-me`). Defines the physica
 
 - **Startup state:** Arbitrary unknown pose—including **resting flat on the desk**, off-center, or tilted—with **zero manual prep**.
 - **Blind lift-off from desk:** Keep all 8 cables held and slowly raise all 4 `TOP` cables while paying out all 4 `BOT` cables at an equal rate until the bottom 3030 rails enter camera view.
-- **Allowed visual references:** Strictly the existing rig—bare 3030 aluminum rails and the single existing blue sharpie `+` mark. **No** extra sharpie/tape marks, **no** printed fiducial tags (ArUco/AprilTag), and **no** added electronics/sensors.
+- **Allowed visual references:** Strictly the existing rig—bare 3030 aluminum rails and the existing plus and minus markings. **No** extra sharpie/tape marks, **no** printed fiducial tags (ArUco/AprilTag), and **no** added electronics/sensors.
 - **Target accuracy:** **`±1–2 mm`** position and **`< 0.5°`** orientation.
 - **Reference image caveat:** The current `homing_frame.jpg` (captured `2026-12-18T21:59:15Z`) is **not** true physical Home—it came from a failed `H` run that ended at `rollDeg: 5.94`, `pitchDeg: 1.78`, `widthPx: 0`, and `cross.ok: false` (`homing_target.json` / `calibration_report.json`).
 

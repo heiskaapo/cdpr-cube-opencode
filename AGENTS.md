@@ -34,3 +34,6 @@
   - **Visuals First, Minimal Copy:** Let graphics, motion, color cues, and clean inline callouts explain the concept—avoid multi-paragraph prose, repetitive legends, sticky navbars, and long below-the-fold text sections unless the user explicitly asks for written documentation.
   - **Generous Breathing Room:** Use subtle floating glass/transparent overlays that stay out of the canvas's way, concise 1–4 word labels, and hide advanced telemetry/controls behind a single toggle or hover inspector.
 
+
+## Robot rail identification
+For camera, homing, or localization work, read the rail identification section of motor_cli/CALIBRATION_SPEC.md first. The back-to-front order is back end beam, plus rail (camera end), minus rail (charging port end), front beam.
