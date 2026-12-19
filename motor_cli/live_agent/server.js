@@ -17,8 +17,12 @@ const fs = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
 const path = require('node:path');
-const { Rig, sleep, clamp } = require('./rig');
-const { CODER_TOOLS, executeCoderTool, runCoderAgent } = require('./coder_agent');
+const { RigProxy, sleep, clamp } = require('./rig_proxy');
+const CODER_MODULE_PATH = require.resolve('./coder_agent');
+function loadCoderAgent() {
+  try { delete require.cache[CODER_MODULE_PATH]; } catch {}
+  return require('./coder_agent');
+}
 
 // ---------------------------------------------------------------- env / args
 const ENV_PATH = path.join(__dirname, '.env');
@@ -52,7 +56,7 @@ const DELEGATION = (process.env.CDPR_LIVE_DELEGATION || (META_KEY ? 'client' : '
 const API_KEY = process.env.OPENAI_API_KEY || '';
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 
-const rig = new Rig({ sim: SIM });
+const rig = new RigProxy({ sim: SIM });
 let armed = SIM; // SIM counts as armed; LIVE waits for the browser ARM button.
 
 // ------------------------------------------------------------------ prompts
@@ -389,7 +393,7 @@ async function executeTool(name, a = {}) {
     }
     case 'zero_home': {
       needArmed();
-      return { zeroed: true, ...rig.zeroHome() };
+      return { zeroed: true, ...(await rig.zeroHome()) };
     }
     case 'set_all_hold': {
       needArmed();
@@ -643,24 +647,6 @@ function looksLikeCodingRequest(text) {
   return /\b(coding agent|coder agent|modify (the )?(code|software|program|script|ui|web|app|kinematics|server|rig)|edit (the )?(code|file|software|script|ui|rig|server)|change (the )?(code|software|program|default speed|ui|layout|behavior|kinematics|limit|motor assignment)|fix (the )?(bug|code|software|fault|program|behavior)|update (the )?(code|software|program|backend|frontend|ui)|flip (the )?motor|swap (the )?motor|reassign motor|motor assignment|read (the )?code|source code|rig\.js|server\.js|index\.html|boards\.json)\b/i.test(s);
 }
 
-let restartPending = false;
-function scheduleOperationalRestart(reason) {
-  if (restartPending) return;
-  restartPending = true;
-  console.log(`[reload] Scheduling clean server restart (exit 42): ${reason}`);
-  setTimeout(async () => {
-    try { cancelOp(); } catch {}
-    try { rig.freeze(false); } catch {}
-    try { armed = false; } catch {}
-    try { if (process.stdin && process.stdin.isTTY) process.stdin.setRawMode(false); } catch {}
-    try { sbSend({ type: 'session.close', event_id: `reload_${Date.now()}` }); } catch {}
-    try { if (sideband && sideband.ws) sideband.ws.close(); } catch {}
-    try { await rig.close(); } catch {}
-    server.close(() => process.exit(42));
-    setTimeout(() => process.exit(42), 1000).unref();
-  }, 1200);
-}
-
 function coderHooks() {
   return {
     getRobotStatus: async () => executeTool('get_robot_status', {}),
@@ -673,16 +659,17 @@ function coderHooks() {
         agentState.coder.lastEdited = [rel, ...agentState.coder.lastEdited].slice(0, 8);
       }
     },
-    onHotReload: (reason) => {
-      console.log(`[reload] Hot-reloading operational kinematics/config: ${reason}`);
+    onHotReload: async (reason) => {
+      console.log(`[reload] Hot-reloading operational kinematics/config in worker: ${reason}`);
       return rig.reloadConfig();
     },
-    onScheduleRestart: (reason) => {
-      // Immediately freeze motion & disarm when operational core files changed
+    onRestartWorker: async (reason) => {
+      // Freeze motion & disarm LIVE, then restart ONLY rig_worker.js.
+      // server.js + GPT-Live-1.2 voice connection stay 100% alive!
       cancelOp();
       rig.freeze(false);
       if (!rig.sim) armed = false;
-      scheduleOperationalRestart(reason);
+      return rig.restart(reason);
     },
   };
 }
@@ -693,6 +680,7 @@ async function invokeMuseCoder(task, history = []) {
   agentState.coder.lastAt = new Date().toISOString();
   console.log(`[route:coder] ${String(task).slice(0, 220)}`);
   try {
+    const { runCoderAgent } = loadCoderAgent();
     const res = await runCoderAgent({
       task,
       history,
@@ -963,7 +951,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/health') {
       return sendJson(res, {
         ok: true, mode: rig.sim ? 'SIM' : 'LIVE', armed,
-        apiKey: Boolean(API_KEY), rigConnected: rig.connected,
+        hostPid: process.pid, workerPid: rig.workerPid,
+        rigConnected: rig.connected, rigRestarting: rig.restarting,
+        apiKey: Boolean(API_KEY),
         delegation: DELEGATION,
         backend: DELEGATION === 'client' ? `muse:${MUSE_MODEL}` : `responses:${BACKEND_MODEL}`,
         coderBackend: `muse:${CODER_MODEL}`,
@@ -991,6 +981,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (p === '/api/tools' && req.method === 'GET') {
+      const { CODER_TOOLS } = loadCoderAgent();
       return sendJson(res, {
         tools: TOOLS.map((t) => t.name),
         ops: TOOLS.map((t) => t.name),
@@ -1005,6 +996,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/coder/tool' && req.method === 'POST') {
       const body = await readBody(req);
       try {
+        const { executeCoderTool } = loadCoderAgent();
         const out = await executeCoderTool(String(body.name || ''), body.arguments || {}, coderHooks());
         return sendJson(res, out);
       } catch (e) {

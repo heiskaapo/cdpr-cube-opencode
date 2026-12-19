@@ -5,7 +5,7 @@ description: Operate the CDPR robot by voice through motor_cli/live_agent (GPT-L
 
 # CDPR Live Voice Operation
 
-App: `motor_cli/live_agent/` — `server.js` (HTTP ABI + GPT-Live session), `rig.js` (sole serial owner), `index.html` (browser console + WebRTC + tool executor).
+App: `motor_cli/live_agent/` — **isolated 2-process design**: `server.js` (permanent HTTP/GPT-Live voice host on `:8790` + Muse OPS/CODER router — never restarts on operational code edits) communicates over Node IPC (`rig_proxy.js`) with `rig_worker.js` (hot-swappable operational child owning `rig.js`, `cdpr_kinematics.js`, `boards.json`, and the 4 USB serial ports), plus `index.html` and `architecture.html`.
 
 Start live motors directly (requires all 4 boards, see cdpr-motor-bringup skill):
 ```powershell

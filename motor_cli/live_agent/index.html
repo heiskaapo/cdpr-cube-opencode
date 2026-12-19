@@ -474,7 +474,9 @@ async function pollStatus() {
       knownUiVersion = s.uiVersion;
     }
     const pill = $('modePill');
-    pill.textContent = s.mode === 'SIM' ? 'SIM' : (s.armed ? 'LIVE · ARMED' : 'LIVE');
+    pill.textContent = s.rig && s.rig.restarting
+      ? 'RELOADING RIG…'
+      : (s.mode === 'SIM' ? 'SIM' : (s.armed ? 'LIVE · ARMED' : 'LIVE'));
     pill.className = 'pill glass ' + (s.mode === 'SIM' ? 'sim' : (s.armed ? 'armed' : 'live'));
     const armBtn = $('armBtn');
     armBtn.hidden = s.mode !== 'LIVE';

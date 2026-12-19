@@ -170,10 +170,10 @@
     <text class="group-label" x="324" y="45">3 AI Systems (Shared Meta MODEL_API_KEY)</text>
 
     <rect class="group-box" x="308" y="372" width="414" height="388" />
-    <text class="group-label" x="324" y="397">Local Router &amp; Tool Runtime (server.js :8790)</text>
+    <text class="group-label" x="324" y="397">Permanent Voice Host (server.js :8790 · Never Drops)</text>
 
     <rect class="group-box" x="744" y="20"  width="618" height="292" />
-    <text class="group-label" x="760" y="45">Operational Motors (rig.js → 4× XIAO → 8× TMC2209)</text>
+    <text class="group-label" x="760" y="45">Isolated Operational Worker (rig_worker.js via IPC · Hot-Swappable)</text>
 
     <rect class="group-box" x="744" y="330" width="618" height="196" />
     <text class="group-label" x="760" y="355">Operational Software Repo (Modified by Muse CODER)</text>
@@ -232,7 +232,7 @@
 
     <!-- Repo hot-reload / exit-42 back into rig/server -->
     <path class="edge coder" d="M 1052 374 L 1052 300" marker-end="url(#arr-teal)" style="stroke-dasharray:4 4;" />
-    <text class="e-label" x="1062" y="324" style="fill:#5eead4;">hot-reload / exit 42</text>
+    <text class="e-label" x="1062" y="324" style="fill:#5eead4;">IPC worker swap (0 voice drop)</text>
 
     <!-- OPS Tool Gate <-> phone_hub <-> OnePlus 8 -->
     <path class="edge sensor" d="M 505 704 L 766 654" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
@@ -429,7 +429,7 @@ async function poll() {
     const liveOk = Boolean(h.ok && h.rigConnected);
     $('liveDot').className = 'dot ' + (liveOk ? 'ok' : 'warn');
     $('liveText').textContent = `CDPR 3-System Architecture · ${h.mode}${h.mode === 'LIVE' ? (h.armed ? ' ARMED' : ' (disarmed)') : ''}`;
-    $('liveSummary').textContent = `OPS + CODER: ${h.backend} (shared key=${h.metaKey}) · cam ${s.phone.camOnline ? s.phone.camFps + 'fps' : 'off'} · IMU ${s.phone.online ? s.phone.sampleRateHz + 'Hz' : 'off'}`;
+    $('liveSummary').textContent = `Host PID ${h.hostPid || '?'} (voice) · Worker PID ${h.workerPid || '?'} (motors${h.rigRestarting ? ' RELOADING' : ''}) · cam ${s.phone.camOnline ? s.phone.camFps + 'fps' : 'off'} · IMU ${s.phone.online ? s.phone.sampleRateHz + 'Hz' : 'off'}`;
 
     const ag = h.agents || { active: 'idle', ops: {}, coder: {} };
     $('nodeOps').classList.toggle('running', ag.active === 'ops');

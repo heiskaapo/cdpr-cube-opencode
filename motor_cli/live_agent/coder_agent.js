@@ -70,10 +70,9 @@ function checkBoardsJsonWarnings(absPath) {
   return null;
 }
 
-const CORE_RESTART_FILES = new Set([
-  'motor_cli/live_agent/server.js',
+const WORKER_RESTART_FILES = new Set([
   'motor_cli/live_agent/rig.js',
-  'motor_cli/live_agent/coder_agent.js',
+  'motor_cli/live_agent/rig_worker.js',
   'motor_cli/xiao_boards.js',
 ]);
 const HOT_RELOAD_FILES = new Set([
@@ -173,11 +172,12 @@ const CODER_TOOLS = [
     type: 'function',
     function: {
       name: 'apply_operational_update',
-      description: 'Apply edited operational code. For kinematics/config changes, reloads in-place without dropping COM ports. Set restartServer=true after editing rig.js or server.js so cdpr-live cleanly restarts with the new code (motors stay safely frozen and disarmed).',
+      description: 'Apply edited operational code WITHOUT dropping the GPT-Live-1.2 voice connection. For boards.json / kinematics / config changes, hot-reloads inside rig_worker.js (<50 ms, COM ports stay open). Set restartWorker=true after editing rig.js, rig_worker.js, or xiao_boards.js to cleanly restart ONLY the isolated operational motor worker while voice stays 100% connected (LIVE disarms for safety).',
       parameters: {
         type: 'object',
         properties: {
-          restartServer: { type: 'boolean', description: 'true if rig.js or server.js was edited and needs a clean process reload; false for index.html, SKILL.md, or kinematics reload' },
+          restartWorker: { type: 'boolean', description: 'true to restart the isolated rig_worker.js process cleanly without dropping voice; false for instant in-place config/kinematics reload' },
+          restartServer: { type: 'boolean', description: 'Alias for restartWorker (restarts only the isolated operational worker so voice never drops)' },
           reason: { type: 'string', description: 'Short summary of what changed' },
         },
         additionalProperties: false,
@@ -190,20 +190,19 @@ const CODER_SYSTEM_PROMPT = `You are the **CDPR Coding Agent** (Muse Ember 1.1),
 - The **Operational Agent** runs the physical motors and reads live sensors.
 - **You (the Coding Agent)** inspect, diagnose, and modify the operational software inside the \`cdpr-robot\` repository when the user reports a fault or asks to change behavior.
 
-Key operational files:
-- \`motor_cli/live_agent/rig.js\`: 25 Hz IK control loop, StepSynchronizer, moveTo/jog/tighten/hold/freeze, board connection.
-- \`motor_cli/live_agent/server.js\`: GPT-Live bridge, 11 operational tools, clamps/limits, safety gates, sideband delegation.
-- \`motor_cli/live_agent/index.html\`: 50/50 3D simulation + camera console UI.
-- \`motor_cli/cdpr_kinematics.js\` & \`motor_cli/robot_kinematics.json\`: anchor/lug geometry, bounds, wrench feasibility, tuning.
-- \`motor_cli/boards.json\`: XIAO RP2040 board serials, corners, reelDir, fixedMres (Board 2 M4 is STEP/DIR 1/32 — never break this).
-- \`.agents/skills/cdpr-live-voice/SKILL.md\`: operational instructions fed to the Operational Agent.
+Key operational files (ISOLATED from the permanent GPT-Live voice host \`server.js\`):
+- \`motor_cli/live_agent/rig.js\` & \`rig_worker.js\`: isolated operational motor worker (25 Hz IK loop, constant-feed tightening, moveTo/jog/hold/freeze, board connection). Editing these and calling \`apply_operational_update({ restartWorker: true })\` restarts ONLY the worker — the GPT-Live voice call NEVER drops!
+- \`motor_cli/cdpr_kinematics.js\` & \`motor_cli/robot_kinematics.json\`: anchor/lug geometry, bounds, wrench feasibility, tuning (hot-reloads in-place without dropping COM ports).
+- \`motor_cli/boards.json\`: XIAO RP2040 board serials, corners, reelDir, fixedMres (Board 2 M4 is STEP/DIR 1/32 — never break this; hot-reloads in-place).
+- \`motor_cli/live_agent/index.html\` & \`.agents/skills/cdpr-live-voice/SKILL.md\`: read live from disk (no restart needed).
+- \`motor_cli/live_agent/server.js\`: permanent GPT-Live voice host. Avoid modifying \`server.js\` for motor/motion changes so voice never needs a host restart; keep motor behavior inside \`rig.js\` / \`rig_worker.js\` / \`boards.json\` / \`cdpr_kinematics.js\`.
 
 Rules:
 1. A live snapshot of \`motor_cli/boards.json\` and the \`motor_cli/live_agent/\` file list is ALREADY pre-injected below — skip redundant \`list_files\` / \`read_file\` calls when you already have the exact text, and batch multiple independent \`read_file\` or \`edit_file\` calls in a SINGLE turn to minimize latency!
 2. Always read any other target file BEFORE editing it. Never guess unseen line contents.
 3. Keep edits minimal, clean, and surgical. Never weaken safety invariants (ARM LIVE gate, Spacebar/STOP freeze, single-op queue, Board 2 M4 1/32 fixedMres, no .env access).
 4. When swapping or reassigning corners in \`motor_cli/boards.json\`, ALWAYS update ALL affected boards in one turn so all 8 corners (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BR, BOT_BR, TOP_BL, BOT_BL) stay unique.
-5. ALWAYS call \`apply_operational_update\` after editing ANY operational file (\`boards.json\`, \`robot_kinematics.json\`, \`cdpr_kinematics.js\` -> \`restartServer: false\` for instant in-place reload, or \`restartServer: true\` if you edited \`rig.js\` or \`server.js\`).
+5. ALWAYS call \`apply_operational_update\` after editing ANY operational file (\`boards.json\`, \`robot_kinematics.json\`, \`cdpr_kinematics.js\` -> \`restartWorker: false\` for instant in-place reload; \`rig.js\`, \`rig_worker.js\`, \`xiao_boards.js\` -> \`restartWorker: true\` to restart ONLY the isolated operational worker with zero voice drop).
 6. End with a crisp 1–3 sentence spoken summary of exactly what you changed, verified, and reloaded/restarted.`;
 
 async function executeCoderTool(name, args, hooks = {}) {
@@ -301,24 +300,29 @@ async function executeCoderTool(name, args, hooks = {}) {
       return { path: rel, status, diff };
     }
     case 'apply_operational_update': {
-      // Syntax-check core operational JS files before reloading/restarting
-      for (const relJs of ['motor_cli/live_agent/server.js', 'motor_cli/live_agent/rig.js', 'motor_cli/cdpr_kinematics.js']) {
+      // Syntax-check core operational JS files before reloading/restarting worker
+      for (const relJs of ['motor_cli/live_agent/rig.js', 'motor_cli/live_agent/rig_worker.js', 'motor_cli/cdpr_kinematics.js']) {
         const chk = syntaxCheckJs(path.join(REPO_ROOT, relJs));
         if (!chk.ok) throw new Error(`Refusing update — syntax error in ${relJs}: ${chk.error}`);
       }
-      const restartServer = Boolean(a.restartServer);
+      const wantRestart = Boolean(a.restartWorker || a.restartServer);
       const reason = String(a.reason || 'operational code updated');
-      if (restartServer) {
-        if (typeof hooks.onScheduleRestart === 'function') hooks.onScheduleRestart(reason);
+      if (wantRestart) {
+        if (typeof hooks.onRestartWorker !== 'function') {
+          throw new Error('Isolated worker restart hook unavailable');
+        }
+        const info = await hooks.onRestartWorker(reason);
         return {
           applied: true,
-          mode: 'restart_scheduled',
-          note: 'Motors will freeze, server will reload cleanly via cdpr-live (exit 42), and LIVE will start disarmed for safety.',
+          mode: 'worker_restarted',
+          voiceConnectionKept: true,
+          note: 'Only the isolated operational rig_worker restarted; GPT-Live voice stayed connected. LIVE is disarmed for safety.',
           reason,
+          ...info,
         };
       }
-      const reloaded = typeof hooks.onHotReload === 'function' ? hooks.onHotReload(reason) : { hotReloaded: true };
-      return { applied: true, mode: 'hot_reload', reason, ...reloaded };
+      const reloaded = typeof hooks.onHotReload === 'function' ? await hooks.onHotReload(reason) : { hotReloaded: true };
+      return { applied: true, mode: 'hot_reload', voiceConnectionKept: true, reason, ...reloaded };
     }
     default:
       throw new Error(`unknown coder tool ${name}`);
@@ -355,7 +359,7 @@ async function runCoderAgent({
   const editedFiles = [];
   let appliedUpdate = false;
   let hotReloaded = false;
-  let restartScheduled = false;
+  let workerRestarted = false;
   let restartReason = '';
   const localHooks = {
     getRobotStatus: hooks.getRobotStatus,
@@ -363,16 +367,16 @@ async function runCoderAgent({
       if (!editedFiles.includes(rel)) editedFiles.push(rel);
       if (hooks.onFileEdited) hooks.onFileEdited(rel);
     },
-    onHotReload: (reason) => {
+    onHotReload: async (reason) => {
       appliedUpdate = true;
       hotReloaded = true;
       return hooks.onHotReload ? hooks.onHotReload(reason) : { hotReloaded: true };
     },
-    onScheduleRestart: (reason) => {
+    onRestartWorker: async (reason) => {
       appliedUpdate = true;
-      restartScheduled = true;
+      workerRestarted = true;
       restartReason = reason;
-      if (hooks.onScheduleRestart) hooks.onScheduleRestart(reason);
+      return hooks.onRestartWorker ? hooks.onRestartWorker(reason) : { restartedWorker: true };
     },
   };
 
@@ -427,16 +431,16 @@ async function runCoderAgent({
 
   // Guarantee edits are never stranded on disk if Muse forgot to call apply_operational_update
   if (editedFiles.length && !appliedUpdate) {
-    const needsRestart = editedFiles.some((f) => CORE_RESTART_FILES.has(f));
+    const needsWorkerRestart = editedFiles.some((f) => WORKER_RESTART_FILES.has(f));
     const needsHotReload = editedFiles.some((f) => HOT_RELOAD_FILES.has(f));
-    if (needsRestart) {
+    if (needsWorkerRestart) {
       await executeCoderTool('apply_operational_update', {
-        restartServer: true,
-        reason: `Auto-restarting after editing ${editedFiles.join(', ')}`,
+        restartWorker: true,
+        reason: `Auto-restarting isolated worker after editing ${editedFiles.join(', ')}`,
       }, localHooks);
     } else if (needsHotReload) {
       await executeCoderTool('apply_operational_update', {
-        restartServer: false,
+        restartWorker: false,
         reason: `Auto-reloading after editing ${editedFiles.join(', ')}`,
       }, localHooks);
     }
@@ -446,7 +450,8 @@ async function runCoderAgent({
     summary: finalText || 'Coding task completed.',
     editedFiles,
     hotReloaded,
-    restartScheduled,
+    workerRestarted,
+    voiceConnectionKept: true,
     restartReason,
   };
 }
