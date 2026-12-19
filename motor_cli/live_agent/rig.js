@@ -236,9 +236,11 @@ class Rig {
             const d = JSON.parse(line.slice(7));
             const m = this.motors[motorIdFor(b.index, d.motor)];
             if (m && d.motor >= 1 && d.motor <= 2) {
-              if (d.connected) m.online = true;
-              if (d.mres) m.mres = d.mres;
-              if (d.irun) m.irun = d.irun;
+              if (d.connected) {
+                m.online = true;
+                if (d.mres && !m.fixedMres) m.mres = d.mres;
+                if (d.irun) m.irun = d.irun;
+              }
               if (typeof d.hold === 'boolean') m.held = d.hold;
             }
           }
