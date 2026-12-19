@@ -226,11 +226,11 @@ class RigProxy {
   }
 
   async tighten(params = {}, opts = {}) {
-    return this._call('tighten', params, { signal: opts.signal });
+    return this._call('tighten', params, { timeoutMs: 180000, signal: opts.signal });
   }
 
   async reelCables(params = {}, opts = {}) {
-    return this._call('reelCables', params, { signal: opts.signal });
+    return this._call('reelCables', params, { timeoutMs: 180000, signal: opts.signal });
   }
 
   async goHome(opts = {}) {

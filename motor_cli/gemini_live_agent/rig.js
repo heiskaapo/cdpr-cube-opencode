@@ -43,13 +43,11 @@ const MOVE_MAX_SPEED_MM_S = 80;
 const MOVE_ACCEL_MM_S2 = 140;
 const MOVE_ROT_SPEED_DEG_S = 25;
 
-// Cable reel defaults (trapezoidal accel -> steady cruise -> decel)
+// Cable reel defaults (trapezoidal accel -> steady cruise -> decel; no per-call mm cap)
 const REEL_FEED_MM_S = 12;
 const REEL_FEED_MIN_MM_S = 1;
 const REEL_FEED_MAX_MM_S = 30;
 const REEL_ACCEL_MM_S2 = 50;
-const REEL_SINGLE_MAX_MM = 40;
-const REEL_ALL_MAX_MM = 15;
 
 const DEFAULT_PULLEY_BY_MOTOR = [
   null,
@@ -606,8 +604,8 @@ class Rig {
       REEL_FEED_MIN_MM_S, REEL_FEED_MAX_MM_S);
     if (motorId !== null && motorId !== undefined && motorId !== '' && motorId !== 'all') {
       const id = Number(motorId);
-      const amt = clamp(Number(amountMm) || 0, -REEL_SINGLE_MAX_MM, REEL_SINGLE_MAX_MM);
-      if (amt === 0) throw new Error('amountMm must be non-zero');
+      const amt = Number(amountMm) || 0;
+      if (!Number.isFinite(amt) || amt === 0) throw new Error('amountMm must be finite and non-zero');
       const r = await this.reelMotorsMm([{ motorId: id, mmSigned: amt }], { signal, feedMmS: feed });
       const actualMm = r.actualMmByMotor[id] || 0;
       return {
@@ -615,8 +613,8 @@ class Rig {
         durationMs: r.durationMs, cruiseMmS: r.cruiseMmS, trimmedMm: this.trimmedMm[id] || 0,
       };
     }
-    const per = clamp(Number(amountMm) || 0, -REEL_ALL_MAX_MM, REEL_ALL_MAX_MM);
-    if (per === 0) throw new Error('amountMm must be non-zero');
+    const per = Number(amountMm) || 0;
+    if (!Number.isFinite(per) || per === 0) throw new Error('amountMm must be finite and non-zero');
     const moves = Object.keys(this.motors).map(Number).sort((a, b) => a - b)
       .map((id) => ({ motorId: id, mmSigned: per }));
     const r = await this.reelMotorsMm(moves, { signal, feedMmS: feed });
@@ -752,5 +750,4 @@ module.exports = {
   Rig, sleep, clamp, LOOP_MS, buildTrapezoidProfile,
   MOVE_DEFAULT_SPEED_MM_S, MOVE_MIN_SPEED_MM_S, MOVE_MAX_SPEED_MM_S,
   REEL_FEED_MM_S, REEL_FEED_MIN_MM_S, REEL_FEED_MAX_MM_S,
-  REEL_SINGLE_MAX_MM, REEL_ALL_MAX_MM,
 };

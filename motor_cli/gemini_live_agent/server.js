@@ -27,7 +27,6 @@ const { acceptWebSocketUpgrade } = require('./ws_server');
 const {
   MOVE_DEFAULT_SPEED_MM_S, MOVE_MIN_SPEED_MM_S, MOVE_MAX_SPEED_MM_S,
   REEL_FEED_MM_S, REEL_FEED_MIN_MM_S, REEL_FEED_MAX_MM_S,
-  REEL_SINGLE_MAX_MM, REEL_ALL_MAX_MM,
 } = require('./rig');
 
 // ---------------------------------------------------------------- env / args
@@ -182,7 +181,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
   ),
   gTool(
     'tighten_cable',
-    `Continuously reel cable(s) in to tighten (positive amountMm) or out to loosen (negative amountMm) using a smooth trapezoidal profile (ramp-up -> steady feed -> ramp-down). Prefer passing corner (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR — already in operator view: FL=front-left, FR=front-right, BL=back-left, BR=back-right) OR motorId 1..8 for one cable (clamped to ±${REEL_SINGLE_MAX_MM} mm). Omit both corner and motorId to reel all 8 cables together smoothly (clamped to ±${REEL_ALL_MAX_MM} mm per cable). Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
+    `Continuously reel cable(s) in to tighten (positive amountMm) or out to loosen (negative amountMm) using a smooth trapezoidal profile (ramp-up -> steady feed -> ramp-down), with no per-call distance limit. Prefer passing corner (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR — already in operator view: FL=front-left, FR=front-right, BL=back-left, BR=back-right) OR motorId 1..8 for one cable. Omit both corner and motorId to reel all 8 cables together smoothly. Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
     {
       corner: {
         type: 'STRING',
@@ -190,14 +189,14 @@ const GEMINI_FUNCTION_DECLARATIONS = [
         description: 'Preferred: cable corner in operator perspective (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR). Omit both corner and motorId for all 8 cables.',
       },
       motorId: gInt('Optional Motor ID 1..8 if the operator explicitly names a motor number. Ignored if corner is set.'),
-      amountMm: gNum(`Cable length to reel in mm. Positive tightens (reels in), negative loosens (reels out). Clamped to ±${REEL_SINGLE_MAX_MM} mm single cable, ±${REEL_ALL_MAX_MM} mm all cables.`),
+      amountMm: gNum('Cable length to reel in mm. Positive tightens (reels in), negative loosens (reels out). Any distance can be executed in one continuous move.'),
       feedMmS: gNum(`Steady reel cruise speed in mm/s (${REEL_FEED_MIN_MM_S}..${REEL_FEED_MAX_MM_S}, default ${REEL_FEED_MM_S})`),
     },
     ['amountMm']
   ),
   gTool(
     'reel_cables',
-    `Simultaneously reel any chosen subset of cables (1..8) by individual signed amounts in ONE synchronized smooth trapezoidal move (ramp-up -> steady cruise -> ramp-down). Specify each move by corner (preferred: TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR — already in operator view) or motorId 1..8. Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
+    `Simultaneously reel any chosen subset of cables (1..8) by individual signed amounts in ONE synchronized smooth trapezoidal move (ramp-up -> steady cruise -> ramp-down), with no per-call distance limit. Specify each move by corner (preferred: TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR — already in operator view) or motorId 1..8. Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
     {
       moves: {
         type: 'ARRAY',
@@ -211,7 +210,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
               description: 'Preferred: cable corner in operator view (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR).',
             },
             motorId: gInt('Optional Motor ID 1..8 (used if corner is omitted).'),
-            amountMm: gNum(`Signed cable reel in mm (+ tightens, - loosens, clamped to ±${REEL_SINGLE_MAX_MM} mm)`),
+            amountMm: gNum('Signed cable reel in mm (+ tightens, - loosens), any distance.'),
           },
           required: ['amountMm'],
         },
@@ -525,13 +524,10 @@ async function executeTool(name, a = {}) {
       if (!Number.isFinite(amount) || amount === 0) throw new Error('tighten_cable needs a non-zero amountMm (positive tightens)');
       const motorId = resolveMotorByCornerOrId(a.motorId, a.corner);
       const feedMmS = clamp(Number(a.feedMmS) || REEL_FEED_MM_S, REEL_FEED_MIN_MM_S, REEL_FEED_MAX_MM_S);
-      const effectiveAmount = motorId
-        ? clamp(amount, -REEL_SINGLE_MAX_MM, REEL_SINGLE_MAX_MM)
-        : clamp(amount, -REEL_ALL_MAX_MM, REEL_ALL_MAX_MM);
       const beforePhone = summarizePhone(await phoneSnapshot(true));
       const pulley = motorId && rig.motors[motorId] ? rig.motors[motorId].pulley : 'all';
-      const op = startOp('tighten', (signal) => rig.tighten({ motorId, amountMm: effectiveAmount, feedMmS }, { signal }));
-      return waitForOpWithFeedback(op, beforePhone, { motorId: motorId || 'all', corner: pulley, pulley, amountMm: effectiveAmount, feedMmS });
+      const op = startOp('tighten', (signal) => rig.tighten({ motorId, amountMm: amount, feedMmS }, { signal }));
+      return waitForOpWithFeedback(op, beforePhone, { motorId: motorId || 'all', corner: pulley, pulley, amountMm: amount, feedMmS });
     }
     case 'reel_cables': {
       needArmed();
@@ -540,7 +536,8 @@ async function executeTool(name, a = {}) {
       const cleaned = [];
       for (const mv of rawMoves) {
         const motorId = resolveMotorByCornerOrId(mv && mv.motorId, mv && mv.corner);
-        const amountMm = clamp(Number(mv && mv.amountMm) || 0, -REEL_SINGLE_MAX_MM, REEL_SINGLE_MAX_MM);
+        const amountMm = Number(mv && mv.amountMm) || 0;
+        if (!Number.isFinite(amountMm)) throw new Error('amountMm must be finite');
         if (!motorId) {
           throw new Error(`Each move in reel_cables needs corner or motorId (got ${JSON.stringify(mv)})`);
         }
