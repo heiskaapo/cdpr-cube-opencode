@@ -31,7 +31,16 @@ function resolveSafePath(relPath) {
 }
 
 function syntaxCheckJs(absPath) {
-  if (!absPath.toLowerCase().endsWith('.js')) return { ok: true };
+  const lower = absPath.toLowerCase();
+  if (lower.endsWith('.json')) {
+    try {
+      JSON.parse(fs.readFileSync(absPath, 'utf8'));
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: `Invalid JSON: ${e.message}` };
+    }
+  }
+  if (!lower.endsWith('.js')) return { ok: true };
   try {
     execFileSync(process.execPath, ['--check', absPath], { timeout: 5000, stdio: 'pipe' });
     return { ok: true };
@@ -40,6 +49,38 @@ function syntaxCheckJs(absPath) {
     return { ok: false, error: err.trim().slice(0, 600) };
   }
 }
+
+function checkBoardsJsonWarnings(absPath) {
+  if (path.basename(absPath).toLowerCase() !== 'boards.json') return null;
+  try {
+    const cfg = JSON.parse(fs.readFileSync(absPath, 'utf8'));
+    const seen = new Map();
+    const dups = [];
+    for (const b of cfg.boards || []) {
+      for (const m of b.motors || []) {
+        const id = (Number(b.board) - 1) * 2 + Number(m.ch);
+        if (seen.has(m.corner)) dups.push(`${m.corner} (M${seen.get(m.corner)} & M${id})`);
+        else seen.set(m.corner, id);
+      }
+    }
+    if (dups.length) {
+      return `Duplicate corner assignments in boards.json: ${dups.join(', ')}. Make sure to complete the swap on the other motor too!`;
+    }
+  } catch {}
+  return null;
+}
+
+const CORE_RESTART_FILES = new Set([
+  'motor_cli/live_agent/server.js',
+  'motor_cli/live_agent/rig.js',
+  'motor_cli/live_agent/coder_agent.js',
+  'motor_cli/xiao_boards.js',
+]);
+const HOT_RELOAD_FILES = new Set([
+  'motor_cli/boards.json',
+  'motor_cli/robot_kinematics.json',
+  'motor_cli/cdpr_kinematics.js',
+]);
 
 const CODER_TOOLS = [
   {
@@ -158,11 +199,12 @@ Key operational files:
 - \`.agents/skills/cdpr-live-voice/SKILL.md\`: operational instructions fed to the Operational Agent.
 
 Rules:
-1. Always read the relevant code BEFORE editing. Never guess line contents.
+1. Always read the relevant code/config BEFORE editing. Never guess line contents.
 2. Keep edits minimal, clean, and surgical. Never weaken safety invariants (ARM LIVE gate, Spacebar/STOP freeze, single-op queue, Board 2 M4 1/32 fixedMres, no .env access).
-3. Never commit secrets. \`edit_file\` automatically checks JS syntax and reverts invalid JS.
-4. After editing \`rig.js\`, \`server.js\`, or \`cdpr_kinematics.js\`, call \`apply_operational_update\` (\`restartServer: true\` for rig.js/server.js, \`false\` for kinematics/config/UI/SKILL.md).
-5. End with a crisp 1–3 sentence spoken summary of exactly what you changed (or diagnosed) and whether a reload/restart was triggered.`;
+3. When swapping or reassigning corners in \`motor_cli/boards.json\`, ALWAYS update BOTH motors so all 8 corners (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BR, BOT_BR, TOP_BL, BOT_BL) stay unique.
+4. ALWAYS call \`apply_operational_update\` after editing ANY operational file (\`boards.json\`, \`robot_kinematics.json\`, \`cdpr_kinematics.js\` -> \`restartServer: false\` for instant in-place reload, or \`restartServer: true\` if you edited \`rig.js\` or \`server.js\` or if the user explicitly asks to restart the server).
+5. After applying a hot-reload, call \`get_robot_status\` to verify the live motor mapping/state actually reflects your change before claiming success!
+6. End with a crisp 1–3 sentence spoken summary of exactly what you changed, verified, and reloaded/restarted.`;
 
 async function executeCoderTool(name, args, hooks = {}) {
   const a = args || {};
@@ -236,14 +278,16 @@ async function executeCoderTool(name, args, hooks = {}) {
       const check = syntaxCheckJs(abs);
       if (!check.ok) {
         fs.writeFileSync(abs, before, 'utf8');
-        throw new Error(`Syntax check failed in ${rel} (edit reverted): ${check.error}`);
+        throw new Error(`Validation failed in ${rel} (edit reverted): ${check.error}`);
       }
       if (typeof hooks.onFileEdited === 'function') hooks.onFileEdited(rel);
+      const warning = checkBoardsJsonWarnings(abs);
       return {
         ok: true,
         path: rel,
-        syntaxChecked: abs.toLowerCase().endsWith('.js'),
+        syntaxChecked: abs.toLowerCase().endsWith('.js') || abs.toLowerCase().endsWith('.json'),
         deltaChars: after.length - before.length,
+        ...(warning ? { warning } : {}),
       };
     }
     case 'get_robot_status': {
@@ -301,15 +345,23 @@ async function runCoderAgent({
   ];
 
   const editedFiles = [];
+  let appliedUpdate = false;
+  let hotReloaded = false;
   let restartScheduled = false;
   let restartReason = '';
   const localHooks = {
+    getRobotStatus: hooks.getRobotStatus,
     onFileEdited: (rel) => {
       if (!editedFiles.includes(rel)) editedFiles.push(rel);
       if (hooks.onFileEdited) hooks.onFileEdited(rel);
     },
-    onHotReload: hooks.onHotReload,
+    onHotReload: (reason) => {
+      appliedUpdate = true;
+      hotReloaded = true;
+      return hooks.onHotReload ? hooks.onHotReload(reason) : { hotReloaded: true };
+    },
     onScheduleRestart: (reason) => {
+      appliedUpdate = true;
       restartScheduled = true;
       restartReason = reason;
       if (hooks.onScheduleRestart) hooks.onScheduleRestart(reason);
@@ -365,9 +417,27 @@ async function runCoderAgent({
     }
   }
 
+  // Guarantee edits are never stranded on disk if Muse forgot to call apply_operational_update
+  if (editedFiles.length && !appliedUpdate) {
+    const needsRestart = editedFiles.some((f) => CORE_RESTART_FILES.has(f));
+    const needsHotReload = editedFiles.some((f) => HOT_RELOAD_FILES.has(f));
+    if (needsRestart) {
+      await executeCoderTool('apply_operational_update', {
+        restartServer: true,
+        reason: `Auto-restarting after editing ${editedFiles.join(', ')}`,
+      }, localHooks);
+    } else if (needsHotReload) {
+      await executeCoderTool('apply_operational_update', {
+        restartServer: false,
+        reason: `Auto-reloading after editing ${editedFiles.join(', ')}`,
+      }, localHooks);
+    }
+  }
+
   return {
     summary: finalText || 'Coding task completed.',
     editedFiles,
+    hotReloaded,
     restartScheduled,
     restartReason,
   };

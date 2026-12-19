@@ -509,11 +509,45 @@ class Rig {
     const t = kin.getTuning(this.kinCfg);
     this.homePos = [this.kinCfg.homePos[0], this.kinCfg.homePos[1], t.startZMm];
     this.homeRot = (this.kinCfg.homeRotDeg || [0, 0, 0]).slice();
+
+    // Re-apply board & per-motor settings (corner/pulley, reelDir, fullSteps, fixedMres)
+    // onto live motor objects without dropping USB serial connections.
+    for (const b of this.boards) {
+      const bCfg = (this.boardConfig.boards || []).find((x) => Number(x.board) === Number(b.index));
+      if (bCfg) b.cfgEntry = bCfg;
+      for (const ch of [1, 2]) {
+        const id = motorIdFor(b.index, ch);
+        const m = this.motors[id];
+        if (!m) continue;
+        const mCfg = Array.isArray(b.cfgEntry?.motors)
+          ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
+        m.cfg = mCfg;
+        const fixedMres = mCfg && mCfg.fixedMres ? Number(mCfg.fixedMres) : null;
+        m.fixedMres = fixedMres;
+        if (fixedMres) m.mres = fixedMres;
+        m.fullSteps = (mCfg && Number(mCfg.fullSteps)) || DEFAULT_FULL_STEPS;
+        m.reelDir = (mCfg && Number(mCfg.reelDir) === -1) ? -1 : 1;
+        if (mCfg && mCfg.corner && this.kinCfg.pulleys[mCfg.corner]) {
+          m.pulley = mCfg.corner;
+        }
+      }
+    }
+
     if (this.connected) {
       this.sync = new kin.StepSynchronizer(this.kinCfg, this.motors, MAX_RATE_HZ);
       this.sync.resetHome({ pos: this.pose.pos.slice(), rot: this.pose.rot.slice() });
     }
-    return { reloaded: true, homeMm: this.homePos, bounds: this.kinCfg.bounds };
+    return {
+      reloaded: true,
+      homeMm: this.homePos,
+      bounds: this.kinCfg.bounds,
+      motors: Object.keys(this.motors).map(Number).sort((a, c) => a - c).map((id) => ({
+        id,
+        pulley: this.motors[id].pulley,
+        reelDir: this.motors[id].reelDir,
+        mres: this.motors[id].mres,
+      })),
+    };
   }
 
   async close() {

@@ -533,7 +533,7 @@ const agentState = {
 function looksLikeCodingRequest(text) {
   const s = String(text || '').toLowerCase();
   if (!s) return false;
-  return /\b(coding agent|coder agent|modify (the )?(code|software|program|script|ui|web|app|kinematics|server|rig)|edit (the )?(code|file|software|script|ui|rig|server)|change (the )?(code|software|program|default speed|ui|layout|behavior|kinematics|limit)|fix (the )?(bug|code|software|fault|program|behavior)|update (the )?(code|software|program|backend|frontend|ui)|read (the )?code|source code|rig\.js|server\.js|index\.html|boards\.json)\b/i.test(s);
+  return /\b(coding agent|coder agent|modify (the )?(code|software|program|script|ui|web|app|kinematics|server|rig)|edit (the )?(code|file|software|script|ui|rig|server)|change (the )?(code|software|program|default speed|ui|layout|behavior|kinematics|limit|motor assignment)|fix (the )?(bug|code|software|fault|program|behavior)|update (the )?(code|software|program|backend|frontend|ui)|flip (the )?motor|swap (the )?motor|reassign motor|motor assignment|read (the )?code|source code|rig\.js|server\.js|index\.html|boards\.json)\b/i.test(s);
 }
 
 let restartPending = false;
