@@ -209,8 +209,19 @@ class XiaoClient {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  const checkOnly=process.argv.includes('--check');
+  const {read,tension}=require('./auto_calibrate');
+  const trial=process.argv.includes('--tension-first');
+  if(trial) opts.maxBoxes=1;
+  async function observe() {
+    const s=await fetchJson(opts.hub+'/api/status');
+    const r=read(s);
+    if(!r.pair || !r.widthPx || !Number.isFinite(r.gap) || !Number.isFinite(r.centerY))
+      throw Error('Need two visible rails for tension feedback');
+    return r;
+  }
   if (opts.help) {
-    console.log('Usage: cdpr-learn [--sim] [--hub=http://127.0.0.1:8789] [--max-boxes=N] [--probe-mm=1.5] [--apply-corr] [--fresh]');
+    console.log('Usage: cdpr-learn [--check] [--tension-first] [--sim] [--hub=http://127.0.0.1:8789] [--max-boxes=N] [--probe-mm=1.5] [--apply-corr] [--fresh]');
     console.log('');
     console.log('Endless expanding-box learner (gyro + accel + camera beam/+ mark ONLY; NO motor tension feedback).');
     console.log('Controls: Space=Pause/Resume  L=Apply Learned Corr  H=Center  D=Open /learn Charts  X=E-Stop  Q=Quit');
@@ -230,6 +241,17 @@ async function main() {
     }));
   } else {
     const devices = detectXiaoDevices(boardConfig.boards);
+    const faults=[];
+    for(const d of devices) console.log(d.port,'->',d.boardNum ?? 'UNASSIGNED');
+    for(const b of boardConfig.boards) {
+      if(devices.filter(d=>d.boardNum===b.board).length!==1) faults.push('Verify board '+b.board+' USB mapping');
+    }
+    if(devices.length!==4 || devices.some(d=>!d.cfgEntry)) faults.push('Require four mapped boards');
+    if(trial || checkOnly) {
+      try { await observe(); } catch(e) {faults.push(e.message);}
+    }
+    if(faults.length) throw Error(faults.join(' / '));
+    if(checkOnly) { console.log('Board and sensor check passed. No motor commands sent.'); return; }
     if (devices.length === 0) {
       throw new Error('No Seeed XIAO RP2040 boards found on USB (or COM ports busy). Run with --sim to test without hardware.');
     }
@@ -261,6 +283,8 @@ async function main() {
   const motorIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
 
   if (!opts.sim) {
+    if(new Set(Object.values(pulleysByMotor)).size!==8 || motorIds.some(id=>!motors[id].cfg?.dirVerified))
+      throw Error('Verify all eight cable assignments and reel directions');
     // Open serial ports strictly sequentially (non-unique serial boards like COM14 first!)
     const openOrder = boards.slice().sort((a, b) => Number(/&/.test(b.serial)) - Number(/&/.test(a.serial)));
     for (const b of openOrder) await b.client.connect();
@@ -323,6 +347,7 @@ async function main() {
   };
 
   const pushViewer = (calPatch = null) => {
+    if(opts.sim) return;
     postJson(`${opts.hub}/api/robot`, {
       pos: curPos.slice(),
       bounds: kinCfg.bounds,
@@ -508,6 +533,45 @@ async function main() {
     console.log(`  Hub: ${opts.hub} | Center: [${center.join(', ')}] mm | Dashboard: ${opts.hub}/learn`);
   }
 
+  let tensionLog=[];
+  if(trial && !opts.sim) {
+    // Relative trial only. A fixed starting pose is not an absolute position measurement.
+    const check=()=>{ if(ui.stopping || ui.estopped || ui.paused) throw Error('Tension trial interrupted'); };
+    try {
+      await tension(motorIds,async(id,round)=>{
+        check();
+        const a=await observe();
+        check();
+        if(a.spin>=2) throw Error('Wait for a stationary cradle');
+        const m=motors[id],hz=Math.round(sync.stepsPerMm(id)*2.5)*m.reelDir;
+        if(!Number.isFinite(hz) || !hz || Math.abs(hz)>14000) throw Error('Invalid reel rate');
+        const start=Date.now();
+        try {
+          m.board.client.send('LIVE '+(m.ch===1?hz+' 0':'0 '+hz));
+          await sleep(200);
+        } finally { sendSpeeds({}); }
+        check();
+        await sleep(300);
+        const b=await observe();
+        check();
+        if(b.at<=start+200 || b.imu<=start+200) throw Error('Missing post-pull samples');
+        const plateau=Math.hypot(b.centerY-a.centerY,b.gap-a.gap)<b.w*.003 &&
+          Math.max(Math.abs(b.roll-a.roll),Math.abs(b.pitch-a.pitch),Math.abs(b.yaw-a.yaw))<.18;
+        const evidence=plateau && b.spin<2 && b.snapAt>=start && b.snapAt<=start+300;
+        const entry={id,round,start,plateau,evidence,before:a,after:b};
+        tensionLog.push(entry);
+        fs.appendFileSync(path.join(__dirname,'tension_trials.jsonl'),JSON.stringify(entry)+'\n');
+        return evidence;
+      });
+      check();
+      await observe();
+      check();
+    } catch(e) {
+      sendSpeeds({});
+      await shutdown();
+      throw e;
+    }
+  }
   const homeIk = inverseKinematics({ pos: center, rot: [0, 0, 0] }, kinCfg);
 
   outer:
@@ -540,6 +604,9 @@ async function main() {
         ui.status = `Moving to ${c.label} [${c.pos.map((v) => v.toFixed(0)).join(', ')}] mm`;
         renderHud();
 
+        if(trial && !opts.sim) {
+          try { await observe(); } catch(e) { await shutdown(); throw e; }
+        }
         await moveSmoothTo(c.pos, opts.sim ? 12 : 620);
         await sleep(opts.sim ? 2 : opts.settleMs);
 
@@ -606,6 +673,8 @@ async function main() {
           cornerIdx: c.idx,
           cornerLabel: c.label,
           posMm: c.pos.slice(),
+          ...(trial ? {reference:'nominal center, unmeasured',tensionPulls:tensionLog.length,
+            relativeMm:c.pos.map((v,i)=>v-center[i])} : {}),
           gyro: { roll: Number(baseSnap.roll.toFixed(2)), pitch: Number(baseSnap.pitch.toFixed(2)), yaw: Number(baseSnap.yaw.toFixed(1)) },
           accel: { ax: Number(baseSnap.ax.toFixed(2)), ay: Number(baseSnap.ay.toFixed(2)), az: Number(baseSnap.az.toFixed(2)) },
           vision: {

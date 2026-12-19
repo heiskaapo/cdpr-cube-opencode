@@ -34,7 +34,13 @@ function readSensorSnapshot(snap) {
       crossOk: false, crossX: 0.5, crossY: 0.5,
     };
   }
-  const v = snap.vision || {};
+  const r = snap.rails;
+  const v = r ? {
+    ok: snap.camOnline && r.pair && Date.now()-snap.frameAt<500,
+    visSeq:snap.frameSeq, angleDeg:r.yaw, centerY:r.centerY/r.h,
+    topEdgeY:r.a?.y/r.h, botEdgeY:r.b?.y/r.h, widthPx:r.widthPx,
+    cross:r.cross && {ok:true,x:r.cross.x/r.w,y:r.cross.y/r.h},
+  } : snap.vision || {};
   const c = v.cross || {};
   const l = snap.latest || {};
   return {
