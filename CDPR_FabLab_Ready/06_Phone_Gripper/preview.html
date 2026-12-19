@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CDPR · Phone gripper</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#153a44;font:15px system-ui;background:#eef3f3;overflow:hidden}
+header,footer{position:fixed;left:5vw;pointer-events:none}header{top:5vh}b{letter-spacing:.18em;font-size:12px;color:#147671}
+h1{font-size:clamp(23px,3vw,42px);letter-spacing:-.04em;margin:5px 0}
+footer{bottom:4vh;display:flex;align-items:center;gap:14px;flex-wrap:wrap;width:90vw}
+label,button{pointer-events:auto;background:white;border-radius:22px;border:0;display:flex;align-items:center;padding:11px 17px;gap:10px;font:inherit;color:inherit}
+input{accent-color:#e1682d;width:clamp(70px,16vw,220px)}button{cursor:pointer}output{min-width:32px}
+</style>
+<header><b>CDPR &nbsp; / &nbsp; 01</b><h1>Phone gripper</h1>OnePlus 8 &nbsp; · &nbsp; STS3215</header>
+<footer><label>Jaw <input type="range" min="0" max="46" value="25" id="angle"><output id="deg"></output></label>
+<button id="split">Explode</button><button id="front">Front</button><button id="home">Reset</button></footer>
+<script src="../05_PCB_3D_Soldering_Viewer/vendor/three-bundle.js"></script>
+<script src="geometry.js"></script>
+<script>
+const T=THREE,scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.1,2000)
+camera.up.set(0,0,1)
+const renderer=new T.WebGLRenderer({antialias:true,alpha:true})
+renderer.setPixelRatio(Math.min(2,devicePixelRatio))
+document.body.appendChild(renderer.domElement)
+const control=new T.OrbitControls(camera,renderer.domElement)
+control.target.set(0,0,-28)
+scene.add(new T.HemisphereLight(0xffffff,0xc0d4ed,1.9))
+for(const [x,y,z,i] of [[120,-220,190,2],[-90,100,-80,1.1]]){
+ let l=new T.DirectionalLight(0xfff9f0,i);l.position.set(x,y,z);scene.add(l)
+}
+const offsets={Phone:[0,0,37],Bar1:[-40,0,55],Bar2:[-40,0,55],Yoke:[0,0,-40],
+Servo:[0,58,-40],Boss:[0,58,-40],Rear:[0,30,-82],Horn:[0,-43,-40],
+Finger:[0,-88,-40],Pin1:[0,-53,0],Pin2:[0,-53,0]}
+const all=new Map()
+for(const [name,col,pos,idx] of parts){
+ const g=new T.BufferGeometry()
+ g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals()
+ let m=new T.Mesh(g,new T.MeshStandardMaterial({color:'#'+col,roughness:.65}))
+ m.add(new T.LineSegments(new T.EdgesGeometry(g,28),new T.LineBasicMaterial({color:0x102733,transparent:true,opacity:.38})))
+ if(name==='Finger')g.translate(-axis[0],0,-axis[2])
+ if(name==='Finger')m.children[0].geometry.translate(-axis[0],0,-axis[2])
+ scene.add(m);all.set(name,m)
+}
+let exploded=false
+function draw(){renderer.render(scene,camera)}
+function update(){
+ for(const [name,m] of all){
+  m.position.fromArray(offsets[name]||[0,0,0]).multiplyScalar(+exploded)
+  if(name==='Finger'){m.position.add(new T.Vector3(...axis));m.rotation.y=-Number(angle.value)*Math.PI/180}
+ }
+ deg.value=angle.value+'°';split.textContent=exploded?'Assemble':'Explode';draw()
+}
+function resize(){
+ let a=innerWidth/innerHeight,h=Math.max(137,132/a)*(exploded?1.32:1)
+ Object.assign(camera,{left:-a*h,right:a*h,top:h,bottom:-h})
+ camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);draw()
+}
+function view(x,y,z){camera.position.set(x,y,z);camera.zoom=1;control.target.set(0,0,-28);control.update();resize()}
+control.addEventListener('change',draw)
+angle.max=travel;angle.oninput=update;split.onclick=()=>{exploded=!exploded;update();resize()}
+front.onclick=()=>view(0,-400,-28)
+home.onclick=()=>{exploded=false;angle.value=25;update();view(255,-390,115)}
+window.onresize=resize;home.click()
+</script></html>
