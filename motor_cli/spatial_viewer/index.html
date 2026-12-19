@@ -621,6 +621,7 @@
       return fitLine(refined.length >= 3 ? refined : inliers.length >= 3 ? inliers : pts);
     }
 
+    let rails;
     function detectBeam() {
       const img = document.getElementById('stream');
       if (!img.classList.contains('live') || !img.naturalWidth || !img.naturalHeight) return;
@@ -746,6 +747,25 @@
       const mapX = (x) => offX + (x / W) * drawW;
       const mapY = (y) => offY + (y / H) * drawH;
 
+      if (rails) {
+        cvInfo.textContent = rails.pair
+          ? 'Gap '+rails.gap.toFixed(1)+' px / 30 mm = '+rails.widthPx+' px / '+(rails.cross?'Blue + locked':'Seeking +')
+          : 'Seeking both rails';
+        if (!rails.pair) return;
+        ovCtx.strokeStyle='#38efcb';
+        ovCtx.lineWidth=2;
+        for (const edge of [rails.a,rails.b]) {
+          ovCtx.beginPath();
+          for(const k of [-.5,.5]) ovCtx.lineTo(offX+(k+.5)*drawW,offY+(edge.y+edge.m*k*rails.w)*drawH/rails.h);
+          ovCtx.stroke();
+        }
+        if(rails.cross) {
+          ovCtx.beginPath();
+          ovCtx.arc(offX+rails.cross.x*drawW/rails.w,offY+rails.cross.y*drawH/rails.h,10,0,Math.PI*2);
+          ovCtx.stroke();
+        }
+        return;
+      }
       // Draw saved Home target horizontal edge guides (dashed green = perfect straight beam)
       if (savedTarget) {
         const tTop = (savedTarget.topEdgeY ?? (savedTarget.centerY - 0.1)) * drawH;
@@ -945,7 +965,7 @@
     async function poll() {
       try {
         const res = await fetch('/api/status', { cache: 'no-store' });
-        if (res.ok) updateScene(await res.json());
+        if (res.ok) { const status=await res.json(); rails=status.camOnline && status.rails; updateScene(status); }
       } catch {}
       setTimeout(poll, 80);
     }

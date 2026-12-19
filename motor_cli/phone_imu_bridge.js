@@ -294,7 +294,8 @@ class PhoneImuBridge {
     this.connected = online;
     return {
       online,
-      imuSeq: this.imuSeq,
+      imuSeq: this.imuSeq, imuAt:this.lastSeenMs, frameAt:this.lastCamMs,
+      frameSeq:this.lastCamSeq, rails:this.rails, snapAt:this.snapAt,
       sampleRateHz: online ? this.sampleRateHz : 0,
       camOnline,
       camFps: camOnline ? this.camFps : 0,
@@ -410,7 +411,7 @@ class PhoneImuBridge {
         if ((p === '/' || p === '/phone' || p === '/phone.html') && req.method === 'GET') {
           try {
             const target = fs.existsSync(CAM_PHONE_HTML_PATH) ? CAM_PHONE_HTML_PATH : PHONE_HTML_PATH;
-            const html = fs.readFileSync(target, 'utf8');
+            const html = fs.readFileSync(target,'utf8').replace('<head>',()=>'<head><script>' + fs.readFileSync(path.join(__dirname,'rail_tracker.js'),'utf8') + '</script>');
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
             res.end(html);
           } catch {
@@ -458,13 +459,15 @@ class PhoneImuBridge {
           req.on('end', () => {
             const buf = Buffer.concat(chunks);
             if (buf.length > 200) {
-              if (seq > 0 && seq <= this.lastCamSeq && (this.lastCamSeq - seq) < 1000) {
+              if (Date.now()-this.lastCamMs < 1200 && seq > 0 && seq <= this.lastCamSeq && (this.lastCamSeq - seq) < 1000) {
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ ok: true, dropped: true, fps: this.camFps }));
                 return;
               }
               if (seq > 0) this.lastCamSeq = seq;
               const now = Date.now();
+              try { this.rails = JSON.parse(req.headers['x-rails'] || 'null'); }
+              catch { this.rails = null; }
               this.latestJpeg = buf;
               this.lastCamMs = now;
               this.camWinCount++;
@@ -512,6 +515,7 @@ class PhoneImuBridge {
               const samples = Array.isArray(data.samples) ? data.samples : [];
               const now = Date.now();
               if (samples.length > 0) {
+                if(samples.some(v=>v.hasLinAcc && Math.hypot(v.ax,v.ay,v.az)>1.5)) this.snapAt=now;
                 const s = samples[samples.length - 1];
                 const gx = Number(s.gx) || 0;
                 const gy = Number(s.gy) || 0;
@@ -530,7 +534,7 @@ class PhoneImuBridge {
                   gamma: Number(s.gamma) || 0,
                   roll,
                   pitch,
-                  hasLinAcc: Boolean(s.hasLinAcc),
+                  hasLinAcc: Boolean(s.hasLinAcc), hasGyro:s.hasGyro===true,
                 };
                 this.rateWinCount += samples.length;
                 if (now - this.rateWinStart >= 1000) {
@@ -623,6 +627,10 @@ class PhoneImuBridge {
         }
 
         if (p === '/api/vision/save-home' && req.method === 'POST') {
+          if (!this.rails?.cross || !this.rails.pair || Date.now()-this.lastCamMs>500 ||
+              Date.now()-this.lastSeenMs>500 || Math.max(Math.abs(this.latest.roll),Math.abs(this.latest.pitch),Math.abs(this.rails.yaw))>=0.5) {
+            res.writeHead(409); res.end('Require level phone and fresh rail pair + mark'); return;
+          }
           let frameSaved = false;
           if (this.latestJpeg && this.latestJpeg.length > 200) {
             try {
@@ -782,14 +790,14 @@ class PhoneImuBridge {
       });
       const onData = (chunk) => {
         const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i.exec(chunk.toString());
-        if (m && m[0] !== this.tunnelUrl) {
+        if (m && !/^https:\/\/api\./i.test(m[0]) && m[0] !== this.tunnelUrl) {
           this.tunnelUrl = m[0];
         }
       };
       this.tunnelProc.stdout.on('data', onData);
       this.tunnelProc.stderr.on('data', onData);
       this.tunnelProc.on('error', () => { this.tunnelProc = null; });
-      this.tunnelProc.on('exit', () => { this.tunnelProc = null; });
+      this.tunnelProc.on('exit', () => { this.tunnelProc = null; this.tunnelUrl = null; });
     } catch {
       this.tunnelProc = null;
     }

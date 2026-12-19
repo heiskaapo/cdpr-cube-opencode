@@ -235,7 +235,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log('Usage: cable-tension [--ports=COM7,COM13,COM11,COM14] [--rpm=25] [--irun=12] [--max-ms=12000] [--check]');
-    console.log('Hybrid 8-cable CDPR tensioning CLI: StallGuard4 auto-tension on UART boards + guided manual jog on STEP/DIR boards.');
+    console.log('Manual 8-cable tensioning. Use cdpr H for camera + IMU tensioning.');
     return;
   }
 
@@ -321,7 +321,7 @@ async function main() {
       for (const id of b.motorIds) {
         const m = motors[id];
         const mark = (app.guidedManualId === id || (app.verifyMode && app.selected === id)) ? '!' : (app.selected === id ? '>' : ' ');
-        const modeTag = m.online ? 'SG4 AUTO  ' : 'MANUAL JOG';
+        const modeTag = 'MANUAL JOG';
         const dirTag = (m.reelDir > 0 ? '+IN' : '-IN') + (m.dirVerified ? ' OK' : ' ??');
         const stepTag = `1/${String(m.mres).padEnd(2)} ${m.fullSteps === 400 ? '0.9d' : '1.8d'}`;
         const holdTag = m.held ? 'HELD' : 'FREE';
@@ -346,16 +346,16 @@ async function main() {
           ? `  >> MANUAL STEP: M${app.guidedManualId} (Board ${motors[app.guidedManualId].board.index}) — other ${totalMotors - 1} HELD · tap [I]/[O] or [C]/[X], then [Enter] to LOCK`
           : app.pretensionMode
             ? `  >> PRETENSION MODE (${heldCount}/${totalMotors} HELD): select [1..${totalMotors}], tap [I]/[O]/[N]/[M] or toggle [C] IN / [X] OUT`
-            : `  SELECTED: M${sel.id} (Board ${sel.board.index} · ${sel.board.port} ch${sel.ch} · ${sel.online ? 'StallGuard4 Auto' : 'Manual STEP/DIR'})` +
+            : `  SELECTED: M${sel.id} (Board ${sel.board.index} · ${sel.board.port} ch${sel.ch} · ${'Manual STEP/DIR'})` +
               `  [${heldCount}/${totalMotors} HELD` + (unverifiedCount > 0 ? `, ${unverifiedCount} dir ?? -> V]` : ']');
 
     rows.push(
       '--------------------------------------------------------------------------------',
       banner,
       `    [P]           Pretension mode (LOCKS all ${totalMotors} motors, then jog/reel any cable)`,
-      `    [G]           Guided ALL ${totalMotors} cables (locks all ${totalMotors} first -> Auto SG4 -> Manual)`,
+      `    [G]           Camera tensioning instructions`,
       `    [V]           Verify spool directions M1..M${totalMotors} ([N]/[M] tiny nudge, [Y] OK, [F] Flip)`,
-      `    [1]..[${totalMotors}]      Select cable  |  [T] Auto-tension selected (others stay HELD)`,
+      `    [1]..[${totalMotors}]      Select cable  |  [T] Manually tension selected (others stay HELD)`,
       '    [I] / [O]     Pretension IN / OUT (200ms, auto-HOLD)  |  [N] / [M]  Tiny (100ms)',
       '    [C] / [X]     Continuous slow IN / OUT (toggle; others stay HELD) | [Enter] Stop & LOCK',
       '    [F] / [Y]     Flip / Confirm spool dir (saved)        |  [E] Toggle 1.8d/0.9d (saved)',
@@ -521,59 +521,6 @@ async function main() {
     render();
   }
 
-  async function autoTensionOne(id) {
-    const m = motors[id];
-    if (!m.online) return 'manual';
-    app.selected = id;
-    m.state = 'TENSIONING';
-    m.sgVal = null;
-    const hz = clamp(rpmToHz(app.rpm, m.mres, m.fullSteps), 150, MAX_RATE_HZ) * m.reelDir;
-    app.status = `Auto-tensioning M${id} (Board ${m.board.index} · ${hz} p/s, SG thr=${m.sgThresh})... [Space] aborts`;
-    render();
-
-    const startLine = await m.board.client.command(
-      `TMC_TENSION ${m.ch} ${hz} ${m.sgThresh} ${app.maxMs} 1`,
-      (l) => l === 'TMC_TENSION_START' || l.startsWith('ERR '),
-      2500
-    );
-    if (startLine.startsWith('ERR ')) {
-      m.state = 'ABORTED';
-      app.status = `M${id} tension error: ${startLine}`;
-      render();
-      return 'error';
-    }
-
-    try {
-      const done = await m.board.client.waitFor(
-        (l) => l.startsWith('TMC_TENSION_TRIP ') || l.startsWith('TMC_TENSION_DONE') || l === 'IDLE',
-        app.maxMs + 2000
-      );
-      if (done.startsWith('TMC_TENSION_TRIP ')) {
-        const parts = done.split(' ');
-        m.sgVal = Number(parts[2]);
-        m.state = 'TAUT';
-        m.held = true;
-        app.status = `M${id} TAUT & HELD (SG=${m.sgVal} <= ${m.sgThresh})`;
-        render();
-        return 'taut';
-      }
-      m.state = 'TIMEOUT';
-      m.held = true;
-      app.status = `M${id} timed out before SG <= ${m.sgThresh} (HELD — tap [I] or raise SG threshold)`;
-      render();
-      return 'timeout';
-    } catch (err) {
-      if (app.abortRequested) {
-        m.state = 'ABORTED';
-        m.held = false;
-      } else {
-        m.state = 'TIMEOUT';
-      }
-      render();
-      return 'aborted';
-    }
-  }
-
   function advanceGuidedManual() {
     if (app.guidedQueue.length === 0) {
       app.guidedManualId = null;
@@ -622,50 +569,9 @@ async function main() {
   }
 
   async function runGuidedAll() {
-    if (app.busy) return;
     if (app.continuousId !== null) await stopContinuousKeepHold();
-    const unverified = Object.values(motors).filter((m) => !m.dirVerified);
-    if (unverified.length > 0) {
-      startDirVerify();
-      app.status = `${unverified.length} cable direction(s) unverified (??) — check them safely with [N]/[M] + [Y]/[F] first!`;
-      render();
-      return;
-    }
-    app.verifyMode = false;
-    app.pretensionMode = false;
-    app.busy = true;
-    app.abortRequested = false;
-    app.guidedManualId = null;
-    app.guidedQueue = [];
-
-    app.status = `Locking all ${totalMotors} motors (HOLD ON) before tensioning...`;
+    app.status = 'Camera + IMU tensioning: exit this CLI and press H in cdpr.';
     render();
-    await ensureAllHeld();
-
-    const allIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
-    const autoIds = allIds.filter((id) => motors[id].online);
-    const manualIds = allIds.filter((id) => !motors[id].online);
-
-    app.status = `All ${totalMotors} HELD -> Starting guided tensioning: ${autoIds.length} StallGuard4 auto + ${manualIds.length} manual...`;
-    render();
-
-    for (const id of autoIds) {
-      if (app.abortRequested) break;
-      const res = await autoTensionOne(id);
-      if (app.abortRequested || res === 'aborted') break;
-    }
-
-    if (app.abortRequested) {
-      app.busy = false;
-      app.guidedManualId = null;
-      app.guidedQueue = [];
-      app.status = 'Guided tensioning ABORTED. All motors released.';
-      render();
-      return;
-    }
-
-    app.guidedQueue = manualIds;
-    advanceGuidedManual();
   }
 
   async function tensionSelected() {
@@ -673,18 +579,10 @@ async function main() {
     if (app.continuousId !== null) await stopContinuousKeepHold();
     await ensureAllHeld();
     const m = motors[app.selected];
-    if (!m.online) {
-      app.guidedManualId = m.id;
-      app.guidedQueue = [];
-      m.state = 'MANUAL';
-      app.status = `Manual cable M${m.id} (other ${totalMotors - 1} HELD): tap [I]/[O] or [C]/[X], then [Enter] to LOCK`;
-      render();
-      return;
-    }
-    app.busy = true;
-    app.abortRequested = false;
-    await autoTensionOne(m.id);
-    app.busy = false;
+    app.guidedManualId = m.id;
+    app.guidedQueue = [];
+    m.state = 'MANUAL';
+    app.status = 'Manual M'+m.id+' [I]/[O], [Enter] to lock';
     render();
   }
 
@@ -756,7 +654,7 @@ async function main() {
     for (const b of boards) {
       const summary = b.motorIds.map((id) => {
         const m = motors[id];
-        const mode = m.online ? `SG4_AUTO,1/${m.mres},thr=${m.sgThresh}` : `MANUAL_JOG,HW=1/${m.mres}`;
+        const mode = 'MANUAL_JOG,1/'+m.mres;
         return `M${id}(ch${m.ch}:${mode},dir=${m.reelDir > 0 ? '+IN' : '-IN'},${m.fullSteps}st)`;
       }).join(' | ');
       console.log(`BOARD ${b.index} [${b.port}]: ${summary}`);
@@ -765,12 +663,10 @@ async function main() {
     return;
   }
 
-  const autoCount = Object.values(motors).filter((m) => m.online).length;
-  const manualCount = totalMotors - autoCount;
   const unv = Object.values(motors).filter((m) => !m.dirVerified).length;
   app.status = unv > 0
-    ? `Ready · ${boards.length} boards (${autoCount} SG4, ${manualCount} manual) · Press [V] to verify ${unv} spool direction(s) first`
-    : `Ready · ${boards.length} boards (${autoCount} SG4, ${manualCount} manual) · Press [G] for guided 8-cable tensioning`;
+    ? `Ready · ${boards.length} boards · Press [V] to verify ${unv} spool direction(s) first`
+    : `Ready · ${boards.length} boards · Use cdpr H for automatic tensioning`;
   render();
 
   if (process.stdin.isTTY) {

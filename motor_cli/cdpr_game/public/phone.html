@@ -105,7 +105,7 @@
     const hudTag = document.getElementById('hudTag');
     const vid = document.getElementById('vid');
     const cap = document.getElementById('cap');
-    const ctx = cap.getContext('2d');
+    const ctx = cap.getContext('2d',{willReadFrequently:true});
     const btnStart = document.getElementById('btnStart');
     const btnFlip = document.getElementById('btnFlip');
     const hint = document.getElementById('hint');
@@ -151,7 +151,7 @@
         ax, ay, az, gx, gy, gz,
         rx: Number(r.alpha) || 0, ry: Number(r.beta) || 0, rz: Number(r.gamma) || 0,
         alpha: orient.alpha, beta: orient.beta, gamma: orient.gamma,
-        hasLinAcc,
+        hasLinAcc, hasGyro: [r.alpha,r.beta,r.gamma].every(Number.isFinite),
       });
       if (imuQueue.length > 40) imuQueue.splice(0, imuQueue.length - 40);
       vxEl.textContent = (hasLinAcc ? ax : gx).toFixed(2);
@@ -311,7 +311,7 @@
 
     // High-speed pipelined MJPEG fallback (runs whenever WebRTC is connecting/unavailable, ~25-30 FPS)
     async function captureFrame() {
-      if (!running || rtcLive || camInflight >= 4 || !mediaStream || vid.readyState < 2) return;
+      if (vid.currentTime === cap.lastTime || !running || rtcLive || camInflight >= 4 || !mediaStream || vid.readyState < 2) return;
       camInflight++;
       const seq = ++camSeq;
       const ctrl = new AbortController();
@@ -319,18 +319,21 @@
       try {
         const vw = vid.videoWidth || 640;
         const vh = vid.videoHeight || 360;
-        const targetW = 384;
+        const targetW = Math.min(vw, 720);
         const targetH = Math.max(160, Math.round((vh / vw) * targetW));
         if (cap.width !== targetW || cap.height !== targetH) {
           cap.width = targetW;
           cap.height = targetH;
         }
         ctx.drawImage(vid, 0, 0, cap.width, cap.height);
-        const blob = await new Promise((r) => cap.toBlob(r, 'image/jpeg', 0.55));
+        const tracking = typeof trackRails === 'function' && vid.currentTime !== cap.lastTime
+          ? trackRails(ctx.getImageData(0,0,targetW,targetH)) : null;
+        cap.lastTime = vid.currentTime;
+        const blob = await new Promise((r) => cap.toBlob(r, 'image/jpeg', 0.8));
         if (blob && !rtcLive) {
           const res = await fetch('/api/cam', {
             method: 'POST',
-            headers: { 'Content-Type': 'image/jpeg', 'X-Seq': String(seq) },
+            headers: { 'Content-Type': 'image/jpeg', 'X-Seq': String(seq), 'X-Rails': JSON.stringify(tracking) },
             body: blob,
             signal: ctrl.signal,
           });
@@ -405,7 +408,7 @@
 
     async function openCamera(deviceId = null) {
       await stopCamera();
-      const fpsPref = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30, min: 25, max: 60 } };
+      const fpsPref = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, min: 25, max: 60 } };
       const attempts = [];
       if (deviceId) {
         attempts.push({ deviceId: { exact: deviceId }, ...fpsPref });

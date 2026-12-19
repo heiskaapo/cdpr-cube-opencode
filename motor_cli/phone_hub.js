@@ -10,7 +10,7 @@
  * as often as you want — the phone connection NEVER drops!
  */
 
-const { PhoneImuBridge } = require('./phone_imu_bridge');
+const { PhoneImuBridge, renderQrTerminal } = require('./phone_imu_bridge');
 
 const PORT = Number(process.env.CDPR_IMU_PORT || 8789);
 const NO_TUNNEL = process.argv.includes('--no-tunnel') || process.env.NO_TUNNEL === '1';
@@ -36,6 +36,7 @@ async function main() {
     const s = bridge.getSnapshot();
     if (!printedTunnel && s.tunnelUrl) {
       printedTunnel = true;
+      try { console.log(renderQrTerminal(s.tunnelUrl).join('\n')); } catch {}
       console.log(`  HTTPS phone URL: ${s.tunnelUrl}`);
     }
   }, 500);

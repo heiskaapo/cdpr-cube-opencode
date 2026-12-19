@@ -777,7 +777,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
       out.push(`          ${C.cyan}1-8${C.reset}=Switch Motor  ${C.cyan}0 / Esc / Tab${C.reset}=Back to Flight  ${C.cyan}H${C.reset}=Zero Home  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
     } else {
       out.push(`${C.bold}Controls:${C.reset} ${C.cyan}W/A/S/D${C.reset}=XY  ${C.cyan}↑/↓${C.reset}=Z Up/Down  ${C.cyan}←/→${C.reset}=Speed/Step  ${C.cyan}Tab${C.reset}=Mode  ${C.cyan}1-8${C.reset}=Trim  ${C.cyan}C${C.reset}=Tune Tension/Z`);
-      out.push(`          ${C.cyan}I/K${C.reset}=Pitch  ${C.cyan}V${C.reset}=View  ${C.cyan}P${C.reset}=QR  ${C.cyan}O${C.reset}=Cam  ${C.cyan}U${C.reset}=Copy URL  ${C.cyan}H${C.reset}=Auto-Tension+Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
+      out.push(`          ${C.cyan}I/K${C.reset}=Pitch  ${C.cyan}V${C.reset}=View  ${C.cyan}P${C.reset}=QR  ${C.cyan}O${C.reset}=Cam  ${C.cyan}U${C.reset}=Copy URL  ${C.cyan}Shift+B${C.reset}=Teach  H=Auto-Tension+Home  ${C.cyan}Space${C.reset}=Freeze  ${C.cyan}X${C.reset}=E-Stop  ${C.cyan}Q${C.reset}=Quit`);
     }
     out.push(`${C.yellow}Status:${C.reset}   ${padR(state.status, 76)}`);
 
@@ -840,6 +840,10 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
 
     for (let k = 1; k <= steps; k++) {
       if (state.abortMove) break;
+      if (state.calibrating) {
+        try { state.monitor(); }
+        catch (err) { haltMotionKeepHold(err.message); throw err; }
+      }
       const nowNs = process.hrtime.bigint();
       const actualDt = Number(nowNs - prevNs) / 1e9;
       prevNs = nowNs;
@@ -1068,6 +1072,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
     };
 
     const onData = async (key) => {
+      if (state.calibrating && ![' ', 'x','X','\u001b','\u0003'].includes(key)) return;
       if (key === '\u0003') { // Ctrl+C
         haltMotionKeepHold('Exiting...');
         cleanupAndResolve('quit');
@@ -1361,7 +1366,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         return;
       }
 
-      if (k === 'h') {
+      if (k === 'h' || k === 'g' || key === 'B') {
         if (!state.allHeld) {
           state.status = 'Motors are RELEASED — press L to LOCK before auto-tension + homing.';
           renderHud();
@@ -1372,11 +1377,35 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
         state.abortMove = false;
         state.busy = true;
         try {
+          state.calibrating = true;
           const rep = await runUnifiedAutoCalibrate({
+            monitor: fn => { state.monitor=fn; },
+            teach: key === 'B',
+            pulse: async (mm, check) => {
+              const duration = 200;
+              const rates = Object.fromEntries(Object.values(motors).map(m => {
+                const hz = Math.round((mm[m.id] || 0)*sync.stepsPerMm(m.id)*m.reelDir*1000/duration);
+                if (!Number.isFinite(hz) || Math.abs(hz)>25000) throw Error('Invalid pulse');
+                return [m.id,hz];
+              }));
+              try {
+                check();
+                for (const board of boards) {
+                  if (!opts.sim) board.client.send('LIVE '+board.motorIds.map(id=>rates[id]).join(' '));
+                }
+                const until = Date.now()+duration;
+                while (Date.now()<until) {
+                  await sleep(20);
+                  check();
+                }
+              } finally {
+                if (state.allHeld) sendBoardSpeeds(boards,motors,{},opts.sim);
+              }
+            },
             motors,
             kinCfg,
             phoneBridge,
-            nudgeMotorMm: (m, mm) => nudgeMotorMm(m, sync, mm, opts.sim),
+
             moveSmoothTo: (pos, ms, lbl, rot) => {
               state.busy = false;
               return moveSmoothTo(pos, ms, lbl, rot).finally(() => { state.busy = true; });
@@ -1398,80 +1427,14 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
             state.status = rep.message;
           }
         } catch (err) {
+          phoneBridge?.setCalibrationState({phase:'aborted',message:err.message});
           state.status = `Auto-calibrate error: ${err.message}`;
         } finally {
+          state.monitor=null;
+          state.calibrating = false;
           state.busy = false;
           lastTickNs = process.hrtime.bigint();
           renderHud();
-        }
-        return;
-      }
-
-      if (k === 'g') {
-        if (!state.allHeld) {
-          state.status = 'Motors are RELEASED — press L to LOCK before returning home.';
-          renderHud();
-          return;
-        }
-        if (!state.busy) {
-          state.homingStage = 0;
-          const tz = getTuning(kinCfg).startZMm;
-          await moveSmoothTo([kinCfg.homePos[0], kinCfg.homePos[1], tz], 900, 'Homing', [0, 0, 0]);
-
-          // Decoupled 2-pass visual homing:
-          //   Pass 1 (Frame 1: XY Roll + Yaw) -> straight 0.0° beam & 0.0 px taper, Pitch held fixed
-          //   Pass 2 (Frame 2: Pitch + Z)     -> match saved gyro pitch & beam centerY from Pitch frame
-          if (phoneBridge && !state.abortMove) {
-            const tgt = phoneBridge.homingTarget;
-            if (tgt && tgt.widthPx > 0) {
-              const pitchRef = tgt.pitchFrame || tgt;
-              const targetPitch = pitchRef.gyroPitch ?? (tgt.gyroOffset?.pitch || 0);
-
-              // Pass 1: Roll & Yaw only (keeps Pitch locked)
-              for (let iter = 1; iter <= 12; iter++) {
-                if (state.abortMove) break;
-                const v = phoneBridge.getVisionSnapshot();
-                if (!v.ok) break;
-                const errRoll = v.angleDeg;
-                const errYawPx = v.taperPx;
-                if (Math.abs(errRoll) < 0.8 && Math.abs(errYawPx) < 3.0) break;
-                const nextRot = [
-                  clamp(state.rot[0] + clamp(-errRoll * 0.5, -2.0, 2.0), kinCfg.bounds.rollMin, kinCfg.bounds.rollMax),
-                  state.rot[1],
-                  clamp(state.rot[2] + clamp(-errYawPx * 0.22, -2.0, 2.0), kinCfg.bounds.yawMin, kinCfg.bounds.yawMax),
-                ];
-                await moveSmoothTo(state.pos.slice(), 220, `Home Pass 1/2 (Roll/Yaw #${iter})`, nextRot);
-                await sleep(160);
-              }
-
-              // Pass 2: Pitch & Z only (keeps Roll & Yaw locked from Pass 1)
-              for (let iter = 1; iter <= 14; iter++) {
-                if (state.abortMove) break;
-                const snap = phoneBridge.getSnapshot();
-                const v = snap.vision;
-                if (!v.ok) break;
-                const errY = v.centerY - pitchRef.centerY;
-                const errPitch = snap.online ? (snap.latest.pitch - targetPitch) : 0;
-                if (Math.abs(errY) < 0.015 && Math.abs(errPitch) < 1.2) {
-                  state.status = `HOMED ✓ 2-pass aligned (R=${v.angleDeg.toFixed(1)}° P=${errPitch.toFixed(1)}° Z=${state.pos[2].toFixed(1)}mm)`;
-                  renderHud();
-                  break;
-                }
-                const nextZ = clamp(
-                  state.pos[2] + clamp(errY * 55.0, -3.0, 3.0),
-                  kinCfg.bounds.zMin + 10,
-                  kinCfg.bounds.zMax - 15
-                );
-                const nextRot = [
-                  state.rot[0],
-                  clamp(state.rot[1] + clamp(-errPitch * 0.45, -2.0, 2.0), kinCfg.bounds.pitchMin, kinCfg.bounds.pitchMax),
-                  state.rot[2],
-                ];
-                await moveSmoothTo([state.pos[0], state.pos[1], nextZ], 220, `Home Pass 2/2 (Pitch/Z #${iter})`, nextRot);
-                await sleep(160);
-              }
-            }
-          }
         }
         return;
       }

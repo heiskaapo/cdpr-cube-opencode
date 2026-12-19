@@ -19,3 +19,5 @@ fp-info-cache
 *.kicad_prl
 *-backups/
 .history/
+
+/motor_cli/down_camera.local.json
