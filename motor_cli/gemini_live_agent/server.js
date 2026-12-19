@@ -114,7 +114,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
   ),
   gTool(
     'move_robot',
-    `Move the phone cradle smoothly (trapezoidal ramp-up -> steady cruise -> ramp-down) to an absolute 6-DOF pose in millimetres and degrees. Omit any field to keep its current value. Waits until physical motion finishes plus 80 ms settle and returns before/after/delta IMU and vision telemetry. Allowed pose box: X -55..55, Y -55..55, Z 0..270, roll -25..25, pitch -25..25, yaw -30..30.`,
+    `Move the phone cradle smoothly (trapezoidal ramp-up -> steady cruise -> ramp-down) to an absolute 6-DOF pose in millimetres and degrees. Omit any field to keep its current value. Returns immediately when physical motion completes with state="ready" (ready=true) plus pose and before/after/delta IMU & vision telemetry. Allowed pose box: X -55..55, Y -55..55, Z 0..270, roll -25..25, pitch -25..25, yaw -30..30.`,
     {
       xMm: gNum('Target X position in mm (-55..55)'),
       yMm: gNum('Target Y position in mm (-55..55)'),
@@ -127,7 +127,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
   ),
   gTool(
     'jog_robot',
-    `Relative smooth trapezoidal move from the current pose: dxMm/dyMm/dzMm in mm (each clamped to -80..80), dRollDeg/dPitchDeg/dYawDeg in degrees (each clamped to -20..20). Waits for physical completion + settle and returns before/after/delta IMU and vision feedback.`,
+    `Relative smooth trapezoidal move from the current pose: dxMm/dyMm/dzMm in mm (each clamped to -80..80), dRollDeg/dPitchDeg/dYawDeg in degrees (each clamped to -20..20). Returns immediately when physical motion completes with state="ready" (ready=true) plus pose and before/after/delta IMU & vision feedback.`,
     {
       dxMm: gNum('Relative delta X in mm (-80..80)'),
       dyMm: gNum('Relative delta Y in mm (-80..80)'),
@@ -140,7 +140,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
   ),
   gTool(
     'tighten_cable',
-    `Continuously reel cable(s) in to tighten (positive amountMm) or out to loosen (negative amountMm) using a smooth trapezoidal profile (ramp-up -> steady feed -> ramp-down). Specify motorId 1..8 for one cable (clamped to ±${REEL_SINGLE_MAX_MM} mm), or omit motorId to reel all 8 cables together smoothly (clamped to ±${REEL_ALL_MAX_MM} mm per cable). Waits for completion + settle and returns before/after/delta IMU & vision readings so you can see slack vs taut response.`,
+    `Continuously reel cable(s) in to tighten (positive amountMm) or out to loosen (negative amountMm) using a smooth trapezoidal profile (ramp-up -> steady feed -> ramp-down). Specify motorId 1..8 for one cable (clamped to ±${REEL_SINGLE_MAX_MM} mm), or omit motorId to reel all 8 cables together smoothly (clamped to ±${REEL_ALL_MAX_MM} mm per cable). Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
     {
       motorId: gInt('Motor ID 1..8 (check motor->pulley mapping in status). Omit to reel all 8 cables together.'),
       amountMm: gNum(`Cable length to reel in mm. Positive tightens (reels in), negative loosens (reels out). Clamped to ±${REEL_SINGLE_MAX_MM} mm single cable, ±${REEL_ALL_MAX_MM} mm all cables.`),
@@ -150,7 +150,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
   ),
   gTool(
     'reel_cables',
-    `Simultaneously reel any chosen subset of cables (1..8) by individual signed amounts in ONE synchronized smooth trapezoidal move (ramp-up -> steady cruise -> ramp-down). Ideal for tightening multiple slack cables or balancing roll/pitch in one continuous motion instead of pulsing one motor at a time. Waits for completion + settle and returns before/after/delta IMU & vision readings.`,
+    `Simultaneously reel any chosen subset of cables (1..8) by individual signed amounts in ONE synchronized smooth trapezoidal move (ramp-up -> steady cruise -> ramp-down). Ideal for tightening multiple slack cables or balancing roll/pitch in one continuous motion instead of pulsing one motor at a time. Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
     {
       moves: {
         type: 'ARRAY',
@@ -170,7 +170,7 @@ const GEMINI_FUNCTION_DECLARATIONS = [
   ),
   gTool(
     'go_home',
-    `Smoothly move the cradle back to the configured home pose and zero home there. Waits for completion + settle and returns before/after/delta telemetry.`,
+    `Smoothly move the cradle back to the configured home pose and zero home there. Returns immediately when motion finishes with state="ready" (ready=true) and before/after/delta telemetry.`,
     {
       speedMmS: gNum(`Cruise speed in mm/s (${MOVE_MIN_SPEED_MM_S}..${MOVE_MAX_SPEED_MM_S}, default ${MOVE_DEFAULT_SPEED_MM_S})`),
     }
@@ -226,8 +226,8 @@ function buildSystemInstruction(initialSnap) {
     'Coordinates: millimetres, Z-up, origin centered between cable anchors in XY; Z=0 bottom anchor plane, Z=270 top anchor plane. Allowed pose box: X -55..55, Y -55..55, Z 0..270, roll -25..25, pitch -25..25, yaw -30..30 deg. The phone camera points straight down.',
     '',
     'CRITICAL ACCURACY & TIMING RULES:',
-    '- NEVER say an action is done, moved, tightened, or finished BEFORE you actually call the tool and receive its completed toolResponse. Only report results verified in toolResponse.',
-    '- All motion tools (`move_robot`, `jog_robot`, `tighten_cable`, `reel_cables`, `go_home`) execute with smooth continuous trapezoidal motion (ramp-up -> steady cruise -> ramp-down) and WAIT until physical motion + settle finish, returning `before`, `after`, and `delta` IMU & vision readings.',
+    '- NEVER say an action is done, moved, tightened, or finished BEFORE you receive its toolResponse with `state: "ready"` (`ready: true`). Only announce completion after the tool returns ready.',
+    '- Every motor tool (`move_robot`, `jog_robot`, `tighten_cable`, `reel_cables`, `go_home`) executes smooth continuous trapezoidal motion (ramp-up -> steady cruise -> ramp-down) and returns `state: "ready"` (`ready: true`) the instant the motors finish — no extra wait or polling is needed.',
     '- Prefer smooth, decisive continuous moves over tiny twitchy pulses: for example, if the user asks to tighten a cable by 15 mm or move up 30 mm, issue it in ONE clean tool call (or use `reel_cables` to adjust multiple cables together simultaneously) rather than breaking it into tiny 1–2 mm pulses.',
     '- For closed-loop goals (tensioning unknown slack, leveling tilt, aligning with vision), check `delta.tiltResponseDeg` / `delta.accelShift` / `after.rollDeg` / `after.pitchDeg` after each move and iterate until sensors confirm the goal.',
     '- If mode is SIM, state clearly that motion is simulated and nothing physical moved. If LIVE is not armed, tools will refuse — tell the operator to press ARM LIVE in the browser.',
@@ -246,7 +246,7 @@ async function phoneSnapshot(forceFresh = false) {
   if (!forceFresh && hubCache.data && Date.now() - hubCache.at < 100) return hubCache.data;
   let data = null;
   try {
-    const res = await fetch(`${HUB_URL}/api/status`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${HUB_URL}/api/status`, { signal: AbortSignal.timeout(250) });
     if (res.ok) data = await res.json();
   } catch {}
   hubCache = { at: Date.now(), data };
@@ -388,11 +388,12 @@ function startOp(kind, fn) {
 
 async function waitForOpWithFeedback(op, beforePhone, extra = {}) {
   await op.done;
-  if (op.status === 'completed') {
-    await sleep(80);
-  }
   const afterPhone = summarizePhone(await phoneSnapshot(true));
+  const isReady = op.status === 'completed';
   return {
+    state: isReady ? 'ready' : op.status,
+    ready: isReady,
+    done: isReady,
     operationId: op.id,
     status: op.status,
     error: op.error || null,
@@ -527,8 +528,14 @@ async function executeTool(name, a = {}) {
     }
     case 'get_operation': {
       const op = ops.get(String(a.operationId || currentOpId || ''));
-      if (!op) return { error: 'no such operation', operationId: a.operationId || null };
-      return publicOp(op);
+      if (!op) return { state: 'ready', ready: true, done: true, error: 'no such operation', operationId: a.operationId || null };
+      const isReady = op.status === 'completed';
+      return {
+        state: isReady ? 'ready' : op.status,
+        ready: op.status !== 'running',
+        done: isReady,
+        ...publicOp(op),
+      };
     }
     case 'look_at_robot_camera': {
       const phone = summarizePhone(await phoneSnapshot(true));
@@ -557,10 +564,24 @@ async function callTool(name, argsObj) {
   try {
     const out = await executeTool(name, argsObj || {});
     const { _jpegBase64, ...clean } = out || {};
-    return { output: clean, jpegBase64: _jpegBase64 || null };
+    const withState = {
+      state: 'ready',
+      ready: true,
+      done: true,
+      ...clean,
+    };
+    return { output: withState, jpegBase64: _jpegBase64 || null };
   } catch (e) {
-    const payload = { error: String((e && e.message) || e) };
-    if (e && e.busyOpId) payload.runningOperationId = e.busyOpId;
+    const payload = {
+      state: 'error',
+      ready: false,
+      done: false,
+      error: String((e && e.message) || e),
+    };
+    if (e && e.busyOpId) {
+      payload.state = 'busy';
+      payload.runningOperationId = e.busyOpId;
+    }
     return { output: payload, jpegBase64: null };
   }
 }
