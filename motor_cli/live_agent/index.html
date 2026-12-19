@@ -59,6 +59,10 @@
       <button id="vidOff" disabled>Video off</button>
     </div>
     <video id="selfview" autoplay muted playsinline></video>
+    <div class="row">
+      <input id="typedInput" type="text" placeholder="Type a command instead of speaking…" style="flex:1;min-width:0;background:#222b33;color:#e8edf2;border:1px solid #3a4652;border-radius:8px;padding:7px 10px;" />
+      <button id="typedSend" disabled>Send</button>
+    </div>
     <div class="row"><button id="stopBtn" class="stop">■ STOP</button></div>
     <div class="row">
       <button data-tool="go_home" data-args="{}">Home</button>
@@ -211,6 +215,7 @@ function setCallUi(on) {
   startBtn.disabled = on;
   endBtn.disabled = !on;
   vidBtns.forEach((b) => (b.disabled = !on));
+  $('typedSend').disabled = !on;
 }
 
 async function setVideoTrack(track, label) {
@@ -223,6 +228,16 @@ async function setVideoTrack(track, label) {
     log('video replace failed: ' + e.message, 'sys');
   }
 }
+
+$('typedSend').addEventListener('click', async () => {
+  const text = $('typedInput').value.trim();
+  if (!text) return;
+  $('typedInput').value = '';
+  fetch('/api/typed-context', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }).catch(() => {});
+  dcSend({ type: 'session.thinking.append', event_id: crypto.randomUUID(), delegation_id: null, content: `The caller typed: "${text}". Reply aloud now, briefly.` });
+  log('You (typed): ' + text, 'u');
+});
+$('typedInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('typedSend').click(); });
 
 $('vidRobot').addEventListener('click', async () => {
   if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; $('selfview').style.display = 'none'; }

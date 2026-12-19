@@ -694,6 +694,14 @@ const server = http.createServer(async (req, res) => {
       console.log(`[arm] LIVE armed=${armed}`);
       return sendJson(res, { armed, mode: 'LIVE' });
     }
+    if (p === '/api/typed-context' && req.method === 'POST') {
+      // Typed console input: mirror it into the transcript context so the
+      // client-delegation backend (Muse) sees the actual request text.
+      const body = await readBody(req).catch(() => ({}));
+      const text = String(body.text || '').trim();
+      if (text) noteTurn('user', ` ${text} `);
+      return sendJson(res, { ok: Boolean(text) });
+    }
     if (p === '/api/stop' && req.method === 'POST') {
       const body = await readBody(req).catch(() => ({}));
       const cancelled = cancelOp();
@@ -771,7 +779,7 @@ async function main() {
 
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`CDPR Live Agent on http://127.0.0.1:${PORT}  (mode=${SIM ? 'SIM' : 'LIVE, arm in UI'} apiKey=${API_KEY ? 'set' : 'MISSING'})`);
-    console.log(`Phone hub: ${HUB_URL} · Backend model: ${BACKEND_MODEL}`);
+    console.log(`Phone hub: ${HUB_URL} · Delegation: ${DELEGATION} · Backend: ${DELEGATION === 'client' ? `muse:${MUSE_MODEL} (Meta direct)` : `responses:${BACKEND_MODEL}`}`);
   });
 }
 
