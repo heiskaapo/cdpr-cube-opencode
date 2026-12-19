@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CDPR Live Voice</title>
+<link rel="icon" href="data:," />
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px system-ui, sans-serif; background: #0c0f12; color: #e8edf2; }
+  header { display: flex; gap: 8px; align-items: center; padding: 10px 14px; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #28425c; }
+  .pill.live { background: #6e2b2b; }
+  .pill.armed { background: #1f5c2e; }
+  main { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 12px; padding: 0 14px 14px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .camwrap { background: #000; border-radius: 10px; overflow: hidden; }
+  .camwrap img { width: 100%; height: calc(100vh - 150px); min-height: 320px; object-fit: contain; display: block; }
+  .panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  button { background: #222b33; color: #e8edf2; border: 1px solid #3a4652; border-radius: 8px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+  button:hover { background: #2c3842; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.stop { background: #8c2323; border-color: #b23b3b; font-weight: 800; flex: 1; padding: 12px; }
+  button.arm { background: #1f5c2e; border-color: #2e7d46; font-weight: 700; }
+  .card { background: #151b20; border: 1px solid #263039; border-radius: 10px; padding: 10px 12px; }
+  .card h2 { font-size: 12px; margin: 0 0 6px; color: #9fb0c0; text-transform: uppercase; letter-spacing: .04em; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; }
+  #log { height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  .u { color: #8ecbff; } .a { color: #b8e6b0; } .sys { color: #8b98a5; }
+  video#selfview { width: 100%; border-radius: 8px; background: #000; display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CDPR Live Voice</h1>
+  <span id="modePill" class="pill">…</span>
+  <span id="keyPill" class="pill" title="OPENAI_API_KEY on the server">key: ?</span>
+  <span style="flex:1"></span>
+  <button id="armBtn" class="arm" hidden>ARM LIVE</button>
+</header>
+
+<main>
+  <section class="camwrap">
+    <img id="robotImg" alt="Robot downward camera" src="/api/camera.mjpg" />
+    <canvas id="robotCanvas" width="640" height="800" hidden></canvas>
+  </section>
+
+  <aside class="panel">
+    <div class="row">
+      <button id="startBtn">🎙 Start voice</button>
+      <button id="endBtn" disabled>End</button>
+    </div>
+    <div class="row" role="group" aria-label="Video shared with Live">
+      <button id="vidRobot" disabled>Share robot cam</button>
+      <button id="vidWebcam" disabled>Share webcam</button>
+      <button id="vidOff" disabled>Video off</button>
+    </div>
+    <video id="selfview" autoplay muted playsinline></video>
+    <div class="row"><button id="stopBtn" class="stop">■ STOP</button></div>
+    <div class="row">
+      <button data-tool="go_home" data-args="{}">Home</button>
+      <button data-tool="tighten_cable" data-args='{"amountMm":2}'>Tighten all +2</button>
+      <button data-tool="tighten_cable" data-args='{"amountMm":-2}'>Loosen all −2</button>
+      <button id="holdBtn">Hold: on</button>
+    </div>
+
+    <div class="card"><h2>Robot</h2><div id="robotState" class="mono">loading…</div></div>
+    <div class="card"><h2>Phone IMU + vision</h2><div id="phoneState" class="mono">loading…</div></div>
+    <div class="card"><h2>Conversation / tools</h2><div id="log" class="mono"></div></div>
+  </aside>
+</main>
+<audio id="remoteAudio" autoplay></audio>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const logEl = $('log');
+function log(text, cls = 'sys') {
+  const span = document.createElement('div');
+  span.className = cls;
+  span.textContent = text;
+  logEl.appendChild(span);
+  logEl.scrollTop = logEl.scrollHeight;
+  while (logEl.children.length > 120) logEl.firstChild.remove();
+}
+
+let health = null;
+let heldState = true;
+
+// ------------------------------------------------------------ status polling
+async function pollStatus() {
+  try {
+    const s = await (await fetch('/api/status', { cache: 'no-store' })).json();
+    health = s;
+    const pill = $('modePill');
+    pill.textContent = s.mode === 'SIM' ? 'SIM' : (s.armed ? 'LIVE · ARMED' : 'LIVE · not armed');
+    pill.className = 'pill' + (s.mode === 'LIVE' ? ' live' : '') + (s.armed ? ' armed' : '');
+    $('keyPill').textContent = s.apiKey ? 'key: set' : 'key: missing';
+    $('armBtn').hidden = s.mode !== 'LIVE';
+    $('armBtn').textContent = s.armed ? 'DISARM' : 'ARM LIVE';
+    const r = s.rig;
+    const held = r.motors.filter((m) => m.held).length;
+    $('robotState').textContent =
+      `pose mm  X ${r.poseMm[0]}  Y ${r.poseMm[1]}  Z ${r.poseMm[2]}\n` +
+      `rot deg  roll ${r.rotDeg[0]}  pitch ${r.rotDeg[1]}  yaw ${r.rotDeg[2]}\n` +
+      `homed ${r.homed}  feasible ${r.feasible}${r.feasibleReason ? ' (' + r.feasibleReason + ')' : ''}\n` +
+      `motors held ${held}/8  boards ${r.boards.map((b) => 'B' + b.board + ' ' + b.port).join(' ')}\n` +
+      (r.tensionsN ? `tension N  ${r.tensionsN.min} .. ${r.tensionsN.max}\n` : '') +
+      r.motors.map((m) => `M${m.id} ${m.pulley} ${m.uart} ${m.held ? 'LOCK' : 'FREE'}`).join('\n');
+    const p = s.phone;
+    $('phoneState').textContent = p.online || p.camOnline
+      ? `phone ${p.online ? p.sampleRateHz + 'Hz IMU' : 'IMU off'}  cam ${p.camOnline ? p.camFps + 'fps' : 'off'}\n` +
+        `roll ${p.imu.rollDeg}°  pitch ${p.imu.pitchDeg}°\n` +
+        `vision ok=${p.vision ? p.vision.ok : '?'} widthPx=${p.vision ? p.vision.widthPx : '?'} angle=${p.vision ? p.vision.angleDeg : '?'}°`
+      : 'phone offline — robot cam shows last stream';
+  } catch (e) { /* server restarting */ }
+}
+setInterval(pollStatus, 1000);
+
+// ------------------------------------------------------------------- buttons
+$('stopBtn').addEventListener('click', async () => {
+  await fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  log('STOP pressed locally — motion cancelled, holding torque kept', 'sys');
+});
+
+$('armBtn').addEventListener('click', async () => {
+  const armed = !(health && health.armed);
+  const r = await (await fetch('/api/arm', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ armed }),
+  })).json();
+  log(`LIVE ${r.armed ? 'ARMED' : 'disarmed'}`, 'sys');
+  pollStatus();
+});
+
+$('holdBtn').addEventListener('click', async () => {
+  heldState = !heldState;
+  const r = await (await fetch('/api/tools/call', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'set_all_hold', arguments: { on: heldState } }),
+  })).json();
+  $('holdBtn').textContent = 'Hold: ' + (heldState ? 'on' : 'off');
+  log('set_all_hold -> ' + JSON.stringify(r), 'sys');
+});
+
+async function runToolButton(name, args) {
+  const out = await (await fetch('/api/tools/call', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, arguments: args }),
+  })).json();
+  log(`${name} -> ${JSON.stringify(out).slice(0, 200)}`, 'sys');
+  if (out.operationId) {
+    const timer = setInterval(async () => {
+      const op = await (await fetch('/api/ops/' + out.operationId)).json().catch(() => null);
+      if (!op || op.status !== 'running') {
+        clearInterval(timer);
+        log(`op ${out.operationId}: ${op ? op.status + (op.error ? ' ' + op.error : '') : '?'}`, 'sys');
+        pollStatus();
+      }
+    }, 400);
+  }
+}
+document.querySelectorAll('[data-tool]').forEach((b) => {
+  b.addEventListener('click', () => runToolButton(b.dataset.tool, JSON.parse(b.dataset.args || '{}')));
+});
+
+// --------------------------------------------------- robot cam -> Live video
+const robotImg = $('robotImg');
+const canvas = $('robotCanvas');
+const ctx = canvas.getContext('2d');
+setInterval(() => {
+  if (robotImg.complete && robotImg.naturalWidth > 0) {
+    canvas.width = robotImg.naturalWidth;
+    canvas.height = robotImg.naturalHeight;
+    try { ctx.drawImage(robotImg, 0, 0); } catch {}
+  }
+}, 200);
+const robotStream = canvas.captureStream(5);
+const robotTrack = robotStream.getVideoTracks()[0];
+
+// ------------------------------------------------------------------- WebRTC
+let pc = null, dc = null, micStream = null, videoSender = null, webcamStream = null;
+let ready = false;
+const startBtn = $('startBtn'), endBtn = $('endBtn');
+const vidBtns = [$('vidRobot'), $('vidWebcam'), $('vidOff')];
+
+function dcSend(obj) {
+  if (dc && dc.readyState === 'open') dc.send(JSON.stringify(obj));
+}
+function announce(text) {
+  dcSend({ type: 'session.thinking.append', event_id: crypto.randomUUID(), delegation_id: null, content: text });
+}
+
+let transcriptBuf = '';
+let transcriptAt = 0;
+function noteUserText(text) {
+  const now = Date.now();
+  if (now - transcriptAt > 4000) transcriptBuf = '';
+  transcriptAt = now;
+  transcriptBuf = (transcriptBuf + ' ' + text).slice(-300);
+  if (/\b(stop|halt|freeze|seis|pysäyt|lopeta)\b/i.test(transcriptBuf)) {
+    fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+    log('voice “stop” -> local stop sent', 'sys');
+    transcriptBuf = '';
+  }
+}
+
+function setCallUi(on) {
+  startBtn.disabled = on;
+  endBtn.disabled = !on;
+  vidBtns.forEach((b) => (b.disabled = !on));
+}
+
+async function setVideoTrack(track, label) {
+  if (!videoSender) return;
+  try {
+    await videoSender.replaceTrack(track || null);
+    log('Live video: ' + label, 'sys');
+    announce(track ? `The caller is now sharing ${label}.` : 'The caller stopped sharing video.');
+  } catch (e) {
+    log('video replace failed: ' + e.message, 'sys');
+  }
+}
+
+$('vidRobot').addEventListener('click', async () => {
+  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; $('selfview').style.display = 'none'; }
+  await setVideoTrack(robotTrack, 'the robot downward camera view');
+});
+
+$('vidWebcam').addEventListener('click', async () => {
+  try {
+    webcamStream = await navigator.mediaDevices.getUserMedia({ video: true });
+    $('selfview').srcObject = webcamStream;
+    $('selfview').style.display = 'block';
+    await setVideoTrack(webcamStream.getVideoTracks()[0], 'the operator webcam');
+  } catch (e) { log('webcam failed: ' + e.message, 'sys'); }
+});
+
+$('vidOff').addEventListener('click', async () => {
+  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; $('selfview').style.display = 'none'; }
+  await setVideoTrack(null, 'off');
+});
+
+startBtn.addEventListener('click', async () => {
+  startBtn.disabled = true;
+  try {
+    pc = new RTCPeerConnection();
+    pc.addEventListener('track', (e) => {
+      const a = $('remoteAudio');
+      a.srcObject = new MediaStream([e.track]);
+      a.play().catch(() => {});
+    });
+
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micStream.getTracks().forEach((t) => pc.addTrack(t));
+
+    const transceiver = pc.addTransceiver('video', { direction: 'sendonly' });
+    videoSender = transceiver.sender;
+
+    dc = pc.createDataChannel('oai-events');
+    dc.addEventListener('message', (e) => {
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      if (msg.type === 'session.started') { ready = true; log('voice session started — talk now', 'sys'); }
+      else if (msg.type === 'session.input_transcript.delta' && msg.delta) { log('You: ' + msg.delta, 'u'); noteUserText(msg.delta); }
+      else if (msg.type === 'session.output_transcript.delta' && msg.delta) log('Live: ' + msg.delta, 'a');
+      else if (msg.type === 'error') log('Live error: ' + JSON.stringify(msg.error).slice(0, 220), 'sys');
+    });
+
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((resolve) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      const to = setTimeout(resolve, 2500);
+      pc.addEventListener('icegatheringstatechange', () => {
+        if (pc.iceGatheringState === 'complete') { clearTimeout(to); resolve(); }
+      });
+    });
+
+    const res = await fetch('/api/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sdp: pc.localDescription.sdp }),
+    });
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error || ('session HTTP ' + res.status));
+    const answerSdp = result.transport && result.transport.sdp;
+    if (!answerSdp) throw new Error('no SDP answer from server');
+    await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+    setCallUi(true);
+    log('connected — tools run on this PC; say “stop” anytime', 'sys');
+  } catch (e) {
+    log('start failed: ' + e.message, 'sys');
+    cleanupCall();
+    startBtn.disabled = false;
+  }
+});
+
+function cleanupCall() {
+  ready = false;
+  try { dc && dc.close(); } catch {}
+  try { pc && pc.close(); } catch {}
+  if (micStream) micStream.getTracks().forEach((t) => t.stop());
+  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; }
+  $('selfview').style.display = 'none';
+  $('remoteAudio').srcObject = null;
+  dc = null; pc = null; videoSender = null;
+  setCallUi(false);
+}
+
+endBtn.addEventListener('click', async () => {
+  try { await fetch('/api/live/close', { method: 'POST' }); } catch {}
+  cleanupCall();
+  log('call ended', 'sys');
+});
+
+pollStatus();
+log('default mode SIM — motion is virtual until server is started with --live', 'sys');
+</script>
+</body>
+</html>
