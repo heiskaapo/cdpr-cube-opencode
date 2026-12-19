@@ -105,9 +105,10 @@ const TOOLS = [
       speedMmS: num('Speed mm/s, 5..60, default 25'),
       wait: { type: 'boolean', description: 'Wait for completion and return before/after/delta IMU & vision (default true)' } }),
   fnTool('tighten_cable',
-    'Reel cable(s) in to tighten (positive amountMm) or out to loosen (negative). motorId 1..8 = one cable (mapping motor->pulley is in get_robot_status); omit motorId for all 8 cables. By default waits for completion + settle and returns before/after/delta IMU (roll/pitch/accel) & vision so you can verify slack vs taut response and iterate.',
+    'Reel cable(s) in to tighten (positive amountMm) or out to loosen (negative) at a constant feed rate (steady mm/s pull, not a pulse). motorId 1..8 = one cable (mapping motor->pulley is in get_robot_status); omit motorId to reel all 8 cables together at the same feed. By default waits for completion + settle and returns before/after/delta IMU (roll/pitch/accel) & vision so you can verify slack vs taut response and iterate.',
     { motorId: { type: 'integer', minimum: 1, maximum: 8, description: 'Motor 1..8; omit for all cables' },
-      amountMm: num('mm per cable, positive tightens'),
+      amountMm: num('mm per cable, positive tightens, negative loosens; clamped to ±20 mm single cable, ±5 mm all cables'),
+      feedMmS: num('Constant reel feed mm/s, 0.5..8, default 4'),
       wait: { type: 'boolean', description: 'Wait for completion and return before/after/delta IMU & vision (default true)' } },
     ['amountMm']),
   fnTool('go_home', 'Move to the configured home pose and zero home there. By default waits for completion and returns before/after/delta sensor telemetry.',
@@ -368,12 +369,15 @@ async function executeTool(name, a = {}) {
       if (motorId !== null && (!Number.isInteger(motorId) || motorId < 1 || motorId > 8)) {
         throw new Error('motorId must be 1..8 or omitted for all cables');
       }
+      const feedMmS = clamp(Number(a.feedMmS) || 4, 0.5, 8);
+      const effectiveAmount = motorId
+        ? clamp(amount, -20, 20) : clamp(amount, -5, 5);
       const wait = a.wait !== false;
       const beforePhone = wait ? summarizePhone(await phoneSnapshot(true)) : null;
       const pulley = motorId && rig.motors[motorId] ? rig.motors[motorId].pulley : 'all';
-      const op = startOp('tighten', (signal) => rig.tighten({ motorId, amountMm: amount }, { signal }));
-      if (wait) return waitForOpWithFeedback(op, beforePhone, { motorId: motorId || 'all', pulley, amountMm: amount });
-      return { operationId: op.id, status: 'running', motorId: motorId || 'all', pulley, amountMm: amount };
+      const op = startOp('tighten', (signal) => rig.tighten({ motorId, amountMm: effectiveAmount, feedMmS }, { signal }));
+      if (wait) return waitForOpWithFeedback(op, beforePhone, { motorId: motorId || 'all', pulley, amountMm: effectiveAmount, feedMmS });
+      return { operationId: op.id, status: 'running', motorId: motorId || 'all', pulley, amountMm: effectiveAmount, feedMmS };
     }
     case 'go_home': {
       needArmed();
@@ -790,7 +794,7 @@ async function runClientDelegation(delegationId) {
           + '- A fresh `get_robot_status` snapshot is ALREADY pre-injected below — act directly on turn 1 instead of calling get_robot_status again unless you need a fresh read later.\n'
           + '- Every motion tool (tighten_cable, jog_robot, move_robot, go_home) waits for completion + 80 ms settle by default and returns `before`, `after`, and `delta` (IMU rollDeg, pitchDeg, tiltResponseDeg, accelShift, and vision widthPx/angleDeg).\n'
           + '- For multi-step goals (tensioning cables, leveling the cradle, centering on rails/vision, careful repositioning), DO NOT make one blind tweak and stop to predict what could happen next. Instead, ITERATE in a closed loop: act in small steps -> inspect the returned IMU/vision delta -> adjust the next cable or axis -> repeat until sensors/camera VERIFY the goal is actually achieved (or explain why a sensor is offline or a limit was reached).\n'
-          + '- For tensioning all cables: probe/tighten cables individually (1..8) in small 1-3 mm steps and watch `delta.tiltResponseDeg` / `delta.accelShift` (near-zero delta = still slack; measurable tilt/accel shift = taut). Keep tightening slack cables and balancing tilt until cables respond and tilt stays controlled; inspect `look_at_robot_camera` when helpful.\n'
+          + '- For tensioning all cables: probe/tighten cables individually (1..8) in small 1-3 mm steps and watch `delta.tiltResponseDeg` / `delta.accelShift` (near-zero delta = still slack; measurable tilt/accel shift = taut). Keep tightening slack cables and balancing tilt until cables respond and tilt stays controlled; inspect `look_at_robot_camera` when helpful. Cables now reel at a constant feed by default (single cable ±20 mm, all-cables-together ±5 mm per call) — omit feedMmS unless a slower/faster steady pull is explicitly needed.\n'
           + '- During long loops (>3 actions), call `report_progress` periodically with a brief 1-sentence update so the operator hears live progress while you keep iterating.\n'
           + '- If the user complains about a software bug, programming fault, or asks to change/modify code, speeds, kinematics, limits, motor assignments, or UI, call `route_to_coding_agent` immediately.\n'
           + '- Keep your final spoken reply to 1-3 crisp sentences with verified sensor numbers as plain digits.',

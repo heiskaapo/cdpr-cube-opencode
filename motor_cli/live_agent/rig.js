@@ -31,6 +31,18 @@ const DT = LOOP_MS / 1000;
 const MAX_RATE_HZ = 36000;
 const DEFAULT_FULL_STEPS = 200;
 
+// Constant-feed reel-in for tighten_cable: cables are pulled at a steady
+// feed (mm/s of cable) instead of one open-loop burst per call. The 25 Hz
+// loop in reelMotorsMm re-issues the signed Hz every tick, integrating the
+// true elapsed time, with a short accel/brake ramp so start/stop are not
+// jerks.
+const REEL_FEED_MM_S = 4; // default constant pull rate
+const REEL_FEED_MIN_MM_S = 0.5;
+const REEL_FEED_MAX_MM_S = 8;
+const REEL_ACCEL_MM_S2 = 25; // ramp to/from cruise feed
+const REEL_SINGLE_MAX_MM = 20; // one cable, one continuous pull
+const REEL_ALL_MAX_MM = 5; // per cable when all 8 reel together
+
 const DEFAULT_PULLEY_BY_MOTOR = [
   null,
   'TOP_FR', 'BOT_FR',
@@ -391,48 +403,123 @@ class Rig {
     return this.moveTo(targetPos, targetRot, opts);
   }
 
-  // Direct single-cable reel: mmSigned > 0 reels IN (tightens).
-  // Updates StepSynchronizer tracked steps so pose bookkeeping stays true.
-  async nudgeMotorMm(motorId, mmSigned, { signal = null } = {}) {
-    const m = this.motors[motorId];
-    if (!m) throw new Error(`Motor ${motorId} not present`);
-    if (!Number.isFinite(mmSigned) || mmSigned === 0) return;
-    const spm = this.sync.stepsPerMm(motorId);
-    const steps = Math.round(Math.abs(mmSigned) * spm);
-    const durationMs = clamp(Math.round(Math.abs(mmSigned) * 55), 140, 700);
-    const hzMag = clamp(Math.round(steps / (durationMs / 1000)), 180, Math.min(MAX_RATE_HZ, 18000));
-    const signedHz = (mmSigned >= 0 ? 1 : -1) * hzMag * m.reelDir;
-    const h1 = m.ch === 1 ? signedHz : 0;
-    const h2 = m.ch === 2 ? signedHz : 0;
-    try {
-      if (!this.sim) m.board.client.send(`SET ${h1} ${h2}`);
-      m.lastHz = signedHz;
-      await sleep(durationMs);
-      if (signal && signal.aborted) throw abortedError();
-    } finally {
-      if (!this.sim) m.board.client.send('SET 0 0');
-      m.lastHz = 0;
+  // Constant-feed reel: mmSigned > 0 reels IN (tightens), < 0 reels OUT.
+  // Unlike the old open-loop burst (one SET, blind sleep, hard stop — and
+  // per-motor bursts for "all"), this holds a steady feed rate in mm/s of
+  // cable on every 25 Hz tick until the integrated step count reaches the
+  // target, then decelerates to a clean stop. Hz is derived per motor from
+  // feed * stepsPerMm, so the 1/32 board-2 motor and the 1/8 motors all
+  // pull cable at the same mm/s. Tracked steps/trim come from the distance
+  // actually integrated, so an abort mid-pull keeps the books true.
+  async reelMotorsMm(moves, { signal = null, feedMmS = REEL_FEED_MM_S } = {}) {
+    if (!this.connected || !this.sync) throw new Error('Rig not connected');
+    const requestedFeed = Number(feedMmS);
+    const feed = clamp(
+      Number.isFinite(requestedFeed) && requestedFeed > 0 ? requestedFeed : REEL_FEED_MM_S,
+      REEL_FEED_MIN_MM_S, REEL_FEED_MAX_MM_S);
+    const targets = [];
+    for (const mv of moves || []) {
+      const motorId = Number(mv.motorId);
+      const mmSigned = Number(mv.mmSigned);
+      const m = this.motors[motorId];
+      if (!m) throw new Error(`Motor ${motorId} not present`);
+      if (!Number.isFinite(mmSigned) || mmSigned === 0) continue;
+      targets.push({
+        motorId, mmSigned, motor: m,
+        spm: this.sync.stepsPerMm(motorId), sign: mmSigned >= 0 ? 1 : -1,
+      });
     }
-    this.sync.trackedSteps[motorId] = (this.sync.trackedSteps[motorId] || 0) + mmSigned * spm;
-    this.trimmedMm[motorId] = (this.trimmedMm[motorId] || 0) + mmSigned;
+    if (!targets.length) return { feedMmS: feed, actualMmByMotor: {} };
+
+    this.abortFlag = false;
+    this.sync.zeroRates();
+    const startSteps = {};
+    const speedMmS = {}; // magnitude of last commanded feed, per motor
+    for (const t of targets) {
+      startSteps[t.motorId] = this.sync.trackedSteps[t.motorId] || 0;
+      speedMmS[t.motorId] = 0;
+    }
+    const maxAbsMm = Math.max(...targets.map((t) => Math.abs(t.mmSigned)));
+    const maxTicks = Math.ceil((maxAbsMm / feed + feed / REEL_ACCEL_MM_S2 + 2) / DT) + 100;
+    let prevNs = process.hrtime.bigint();
+    let aborted = false;
+    try {
+      for (let tick = 0; tick < maxTicks; tick++) {
+        const nowNs = process.hrtime.bigint();
+        this.sync.integrateElapsed(Math.max(0.001, Number(nowNs - prevNs) / 1e9));
+        prevNs = nowNs;
+        if (this.abortFlag || (signal && signal.aborted)) { aborted = true; break; }
+
+        const hzByMotor = {};
+        let allDone = true;
+        for (const t of targets) {
+          const movedMm = ((this.sync.trackedSteps[t.motorId] || 0) - startSteps[t.motorId]) / t.spm;
+          // Signed distance still to pull in the reel direction. <= 0 means
+          // this tick (or timer jitter) carried the motor just past the
+          // target — stop there instead of pulling away from the target.
+          const remainingMm = (t.mmSigned - movedMm) * t.sign;
+          if (remainingMm * t.spm < 0.5) { this.sync.lastCmdHz[t.motorId] = 0; continue; }
+          allDone = false;
+          const brakeMmS = Math.sqrt(2 * REEL_ACCEL_MM_S2 * remainingMm);
+          const desiredMmS = Math.min(feed, brakeMmS, remainingMm / DT);
+          const loMmS = Math.max(0, speedMmS[t.motorId] - REEL_ACCEL_MM_S2 * DT);
+          const hiMmS = speedMmS[t.motorId] + REEL_ACCEL_MM_S2 * DT;
+          const cmdMmS = clamp(desiredMmS, loMmS, hiMmS);
+          const hzMag = Math.max(1, Math.round(cmdMmS * t.spm));
+          const signedHz = t.sign * hzMag * t.motor.reelDir;
+          hzByMotor[t.motorId] = signedHz;
+          this.sync.lastCmdHz[t.motorId] = signedHz;
+          speedMmS[t.motorId] = hzMag / t.spm;
+        }
+        if (allDone) break;
+        this.sendBoardSpeeds(hzByMotor);
+        await sleep(LOOP_MS);
+      }
+    } finally {
+      this.sync.zeroRates();
+      this.sendBoardSpeeds({});
+    }
+
+    const actualMmByMotor = {};
+    for (const t of targets) {
+      const actualMm = ((this.sync.trackedSteps[t.motorId] || 0) - startSteps[t.motorId]) / t.spm;
+      actualMmByMotor[t.motorId] = Number(actualMm.toFixed(3));
+      this.trimmedMm[t.motorId] = (this.trimmedMm[t.motorId] || 0) + actualMm;
+    }
+    if (aborted) throw abortedError();
+    return { feedMmS: feed, actualMmByMotor };
   }
 
-  async tighten({ motorId = null, amountMm = 2 } = {}, { signal = null } = {}) {
-    const amt = clamp(Number(amountMm) || 0, -10, 10);
-    if (amt === 0) throw new Error('amountMm must be non-zero');
+  async nudgeMotorMm(motorId, mmSigned, { signal = null, feedMmS = REEL_FEED_MM_S } = {}) {
+    const m = this.motors[motorId];
+    if (!m) throw new Error(`Motor ${motorId} not present`);
+    if (!Number.isFinite(mmSigned) || mmSigned === 0) return 0;
+    const r = await this.reelMotorsMm(
+      [{ motorId: Number(motorId), mmSigned }], { signal, feedMmS });
+    return r.actualMmByMotor[Number(motorId)] || 0;
+  }
+
+  async tighten({ motorId = null, amountMm = 2, feedMmS = REEL_FEED_MM_S } = {}, { signal = null } = {}) {
+    const requestedFeed = Number(feedMmS);
+    const feed = clamp(
+      Number.isFinite(requestedFeed) && requestedFeed > 0 ? requestedFeed : REEL_FEED_MM_S,
+      REEL_FEED_MIN_MM_S, REEL_FEED_MAX_MM_S);
     if (motorId !== null && motorId !== undefined && motorId !== '' && motorId !== 'all') {
       const id = Number(motorId);
-      await this.nudgeMotorMm(id, amt, { signal });
-      return { motorId: id, amountMm: amt, trimmedMm: this.trimmedMm[id] || 0 };
+      const amt = clamp(Number(amountMm) || 0, -REEL_SINGLE_MAX_MM, REEL_SINGLE_MAX_MM);
+      if (amt === 0) throw new Error('amountMm must be non-zero');
+      const actualMm = await this.nudgeMotorMm(id, amt, { signal, feedMmS: feed });
+      return { motorId: id, amountMm: amt, actualMm, feedMmS: feed, trimmedMm: this.trimmedMm[id] || 0 };
     }
-    const per = clamp(amt, -5, 5);
-    const done = [];
-    for (const id of Object.keys(this.motors).map(Number).sort((a, b) => a - b)) {
-      if (signal && signal.aborted) throw abortedError();
-      await this.nudgeMotorMm(id, per, { signal });
-      done.push(id);
-    }
-    return { motorId: 'all', amountMm: per, motors: done };
+    const per = clamp(Number(amountMm) || 0, -REEL_ALL_MAX_MM, REEL_ALL_MAX_MM);
+    if (per === 0) throw new Error('amountMm must be non-zero');
+    const moves = Object.keys(this.motors).map(Number).sort((a, b) => a - b)
+      .map((id) => ({ motorId: id, mmSigned: per }));
+    const r = await this.reelMotorsMm(moves, { signal, feedMmS: feed });
+    return {
+      motorId: 'all', amountMm: per, feedMmS: feed,
+      actualMmByMotor: r.actualMmByMotor, motors: moves.map((mv) => mv.motorId),
+    };
   }
 
   async holdAll(on) {
@@ -558,4 +645,7 @@ class Rig {
   }
 }
 
-module.exports = { Rig, sleep, clamp, LOOP_MS };
+module.exports = {
+  Rig, sleep, clamp, LOOP_MS,
+  REEL_FEED_MM_S, REEL_FEED_MIN_MM_S, REEL_FEED_MAX_MM_S,
+};
