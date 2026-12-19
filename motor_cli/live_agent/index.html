@@ -68,6 +68,8 @@
   .pill.sim { background: rgba(38, 66, 94, 0.78); }
   .pill.live { background: rgba(126, 38, 38, 0.82); }
   .pill.armed { background: rgba(28, 108, 52, 0.86); }
+  .pill.ops { background: rgba(122, 62, 168, 0.86); }
+  .pill.coder { background: rgba(20, 118, 110, 0.88); }
   .pose-chip {
     padding: 5px 12px; font-family: ui-monospace, Consolas, monospace;
     font-size: 11.5px; color: #d2dce7; white-space: nowrap;
@@ -191,6 +193,7 @@
 <div class="hud">
   <span id="modePill" class="pill glass">…</span>
   <span id="miniStats" class="pose-chip glass">X 0 · Y 0 · Z 132.5 mm</span>
+  <span id="agentPill" class="pill glass" hidden></span>
   <span class="spacer"></span>
   <button id="armBtn" class="arm" hidden>ARM LIVE</button>
   <button id="voiceBtn" class="voice">🎙 Voice</button>
@@ -472,6 +475,16 @@ async function pollStatus() {
     const r = s.rig;
     const p = s.phone;
     $('miniStats').textContent = `X ${r.poseMm[0]} · Y ${r.poseMm[1]} · Z ${r.poseMm[2]} mm`;
+
+    const ag = s.agents;
+    const ap = $('agentPill');
+    if (ag && ag.active && ag.active !== 'idle') {
+      ap.hidden = false;
+      ap.textContent = ag.active === 'coder' ? 'MUSE CODER' : 'MUSE OPS';
+      ap.className = 'pill glass ' + ag.active;
+    } else {
+      ap.hidden = true;
+    }
 
     targetPose.pos = r.poseMm.slice();
     if (p.online && p.imu && p.imu.rollDeg != null && p.imu.pitchDeg != null) {

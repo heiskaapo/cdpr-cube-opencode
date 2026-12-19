@@ -18,6 +18,7 @@ const http = require('node:http');
 const https = require('node:https');
 const path = require('node:path');
 const { Rig, sleep, clamp } = require('./rig');
+const { CODER_TOOLS, executeCoderTool, runCoderAgent } = require('./coder_agent');
 
 // ---------------------------------------------------------------- env / args
 const ENV_PATH = path.join(__dirname, '.env');
@@ -44,6 +45,8 @@ const BACKEND_MODEL = process.env.CDPR_LIVE_BACKEND_MODEL || 'gpt-6-luna';
 const META_KEY = process.env.MODEL_API_KEY || process.env.META_API_KEY || '';
 const MUSE_MODEL = process.env.CDPR_LIVE_MUSE_MODEL || 'muse-ember-1.1';
 const MUSE_REASONING = process.env.CDPR_LIVE_MUSE_REASONING || 'low';
+const CODER_MODEL = process.env.CDPR_LIVE_CODER_MODEL || MUSE_MODEL;
+const CODER_REASONING = process.env.CDPR_LIVE_CODER_REASONING || 'medium';
 const DELEGATION = (process.env.CDPR_LIVE_DELEGATION || (META_KEY ? 'client' : 'responses')).toLowerCase();
 const API_KEY = process.env.OPENAI_API_KEY || '';
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
@@ -64,11 +67,12 @@ function loadBackendInstructions() {
     + 'Never estimate numbers from images; completion claims only from tool results.';
 }
 
-const FRONTEND_INSTRUCTIONS = `You are the voice of a CDPR cable-robot controller. Speak briefly and naturally.
-You cannot move the robot yourself. When the user asks to move, home, tighten, stop, or asks for robot/camera/sensor state, delegate to the backend and wait for its verified result before saying numbers or claiming anything moved.
-Backend tools: robot status (pose, motors, IMU, camera vision numbers), move/jog the cradle, tighten/loosen cables, go/zero home, hold/release motors, attach a robot-camera frame, poll/cancel operations.
+const FRONTEND_INSTRUCTIONS = `You are GPT-Live-1.2, the voice front end of a 3-system CDPR cable-robot controller. Speak briefly and naturally.
+You cannot move motors or edit files yourself. Instead, delegate requests to the two specialized Muse Ember 1.1 backend agents and wait for their verified result before speaking numbers or claiming completion:
+1. Operational Agent (Muse OPS): robot status (pose, motors, IMU, camera vision), move/jog cradle, tighten/loosen cables, go/zero home, hold/release motors, inspect downward camera, stop/cancel operations.
+2. Coding Agent (Muse CODER): inspect, diagnose, and modify the operational robot software (rig.js, server.js, cdpr_kinematics.js, index.html, boards.json, SKILL.md) whenever the user reports a fault in motor/program behavior or asks to change code, UI, speeds, or limits — and safely hot-reload or restart the operational server.
 Interruption policy: stop speaking immediately when the user interrupts or says stop/wait. Do not finish your sentence.
-Numbers: read back coordinates digit-clear (say "minus" for negatives). Never invent a pose, tension, or completion.
+Numbers: read back coordinates digit-clear (say "minus" for negatives). Never invent a pose, tension, code edit, or completion.
 If the backend says SIM mode, tell the user nothing physical moved. If it says LIVE is not armed, tell the user to press ARM LIVE in the browser.`;
 
 function fnTool(name, description, properties, required = []) {
@@ -493,12 +497,109 @@ function attachSideband(sessionId) {
   });
 }
 
-// ------------------------------------------- Muse backend (client delegation)
-const CHAT_TOOLS = TOOLS.map((t) => ({
+// ------------------------------------------- Dual Muse backends (OPS + CODER)
+const OPS_HANDOFF_TOOL = {
   type: 'function',
-  function: { name: t.name, description: t.description, parameters: t.parameters },
-}));
+  function: {
+    name: 'route_to_coding_agent',
+    description: 'Hand off the request to the Muse Ember 1.1 Coding Agent whenever the user wants to inspect, debug, fix, or modify the operational software, code, speeds, kinematics, bounds, UI, or program behavior.',
+    parameters: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'Clear description of the fault or software change requested by the user' },
+      },
+      required: ['task'],
+      additionalProperties: false,
+    },
+  },
+};
+
+const CHAT_TOOLS = [
+  ...TOOLS.map((t) => ({
+    type: 'function',
+    function: { name: t.name, description: t.description, parameters: t.parameters },
+  })),
+  OPS_HANDOFF_TOOL,
+];
 const activeClientDelegations = new Set();
+
+const agentState = {
+  active: 'idle', // 'idle' | 'ops' | 'coder'
+  lastRoute: null, // 'ops' | 'coder' | 'ops->coder'
+  ops: { model: MUSE_MODEL, status: 'idle', lastTool: null, lastAt: null },
+  coder: { model: CODER_MODEL, status: 'idle', lastTool: null, lastEdited: [], lastAt: null },
+};
+
+function looksLikeCodingRequest(text) {
+  const s = String(text || '').toLowerCase();
+  if (!s) return false;
+  return /\b(coding agent|coder agent|modify (the )?(code|software|program|script|ui|web|app|kinematics|server|rig)|edit (the )?(code|file|software|script|ui|rig|server)|change (the )?(code|software|program|default speed|ui|layout|behavior|kinematics|limit)|fix (the )?(bug|code|software|fault|program|behavior)|update (the )?(code|software|program|backend|frontend|ui)|read (the )?code|source code|rig\.js|server\.js|index\.html|boards\.json)\b/i.test(s);
+}
+
+let restartPending = false;
+function scheduleOperationalRestart(reason) {
+  if (restartPending) return;
+  restartPending = true;
+  console.log(`[reload] Scheduling clean server restart (exit 42): ${reason}`);
+  setTimeout(async () => {
+    try { cancelOp(); } catch {}
+    try { rig.freeze(false); } catch {}
+    try { armed = false; } catch {}
+    try { if (process.stdin && process.stdin.isTTY) process.stdin.setRawMode(false); } catch {}
+    try { sbSend({ type: 'session.close', event_id: `reload_${Date.now()}` }); } catch {}
+    try { if (sideband && sideband.ws) sideband.ws.close(); } catch {}
+    try { await rig.close(); } catch {}
+    server.close(() => process.exit(42));
+    setTimeout(() => process.exit(42), 1500).unref();
+  }, 2600);
+}
+
+function coderHooks() {
+  return {
+    getRobotStatus: async () => executeTool('get_robot_status', {}),
+    onToolCall: (name) => {
+      agentState.coder.lastTool = name;
+      agentState.coder.lastAt = new Date().toISOString();
+    },
+    onFileEdited: (rel) => {
+      if (!agentState.coder.lastEdited.includes(rel)) {
+        agentState.coder.lastEdited = [rel, ...agentState.coder.lastEdited].slice(0, 8);
+      }
+    },
+    onHotReload: (reason) => {
+      console.log(`[reload] Hot-reloading operational kinematics/config: ${reason}`);
+      return rig.reloadConfig();
+    },
+    onScheduleRestart: (reason) => {
+      // Immediately freeze motion & disarm when operational core files changed
+      cancelOp();
+      rig.freeze(false);
+      if (!rig.sim) armed = false;
+      scheduleOperationalRestart(reason);
+    },
+  };
+}
+
+async function invokeMuseCoder(task, history = []) {
+  agentState.active = 'coder';
+  agentState.coder.status = 'running';
+  agentState.coder.lastAt = new Date().toISOString();
+  console.log(`[route:coder] ${String(task).slice(0, 220)}`);
+  try {
+    const res = await runCoderAgent({
+      task,
+      history,
+      metaKey: META_KEY,
+      model: CODER_MODEL,
+      reasoning: CODER_REASONING,
+      hooks: coderHooks(),
+    });
+    return res;
+  } finally {
+    agentState.coder.status = 'idle';
+    if (agentState.active === 'coder') agentState.active = 'idle';
+  }
+}
 
 async function callMuse(messages) {
   const res = await fetch('https://api.meta.ai/v1/chat/completions', {
@@ -536,7 +637,7 @@ async function runClientDelegation(delegationId) {
   });
   try {
     if (!META_KEY) {
-      say('The robot backend AI key is not configured on the PC, so I cannot run tools right now.');
+      say('The Meta Model API key is not configured on the PC, so neither the Operational nor Coding agent can run right now.');
       return;
     }
     // Silent progress append cancels the automatic acknowledgment.
@@ -547,16 +648,33 @@ async function runClientDelegation(delegationId) {
       content: '',
     });
     const history = transcriptTurns.slice(-12).map((t) => ({ role: t.role, content: t.text }));
+    const latestUserTurn = [...transcriptTurns].reverse().find((t) => t.role === 'user');
+    const latestText = latestUserTurn ? latestUserTurn.text.trim() : '';
+
+    // Fast-path directly to Muse CODER if the user explicitly asked for software/code modifications
+    if (looksLikeCodingRequest(latestText)) {
+      agentState.lastRoute = 'coder';
+      const coderRes = await invokeMuseCoder(latestText, history);
+      say(coderRes.summary);
+      return;
+    }
+
+    agentState.active = 'ops';
+    agentState.lastRoute = 'ops';
+    agentState.ops.status = 'running';
+    agentState.ops.lastAt = new Date().toISOString();
+
     const messages = [
       {
         role: 'system',
         content: loadBackendInstructions()
-          + '\n\nYou are the tool-using backend for a live voice session. Use tools for all robot state and actions. '
+          + '\n\nYou are the **Operational Agent** (Muse Ember 1.1) behind GPT-Live-1.2. Use robot tools for all physical state and motor actions. '
+          + 'If the user complains about a software bug, programming fault, or asks to change/modify code, speeds, kinematics, limits, or UI, call `route_to_coding_agent` immediately with a clear task brief instead of trying to apologize. '
           + 'Keep your final reply to 1-3 short spoken sentences, numbers as plain digits. '
           + 'Never claim motion completed unless a tool result says completed; poll get_operation for running operations.',
       },
       ...history,
-      { role: 'user', content: 'Handle the latest user request now, using tools as needed.' },
+      { role: 'user', content: 'Handle the latest user request now, using robot tools or route_to_coding_agent as needed.' },
     ];
     let finalText = '';
     for (let step = 0; step < 8; step++) {
@@ -568,7 +686,19 @@ async function runClientDelegation(delegationId) {
         const name = call.function && call.function.name;
         let pargs = {};
         try { pargs = JSON.parse((call.function && call.function.arguments) || '{}'); } catch {}
-        console.log(`[tool:muse] ${name} ${JSON.stringify(pargs).slice(0, 220)}`);
+        agentState.ops.lastTool = name;
+        agentState.ops.lastAt = new Date().toISOString();
+
+        if (name === 'route_to_coding_agent') {
+          agentState.ops.status = 'idle';
+          agentState.lastRoute = 'ops->coder';
+          const taskText = String(pargs.task || latestText || 'Inspect and fix the reported operational issue');
+          const coderRes = await invokeMuseCoder(taskText, history);
+          say(coderRes.summary);
+          return;
+        }
+
+        console.log(`[tool:ops] ${name} ${JSON.stringify(pargs).slice(0, 220)}`);
         let raw;
         try { raw = await executeTool(name, pargs); }
         catch (e) {
@@ -591,8 +721,11 @@ async function runClientDelegation(delegationId) {
     say(finalText || 'Done.');
   } catch (e) {
     console.error('[client-delegation] error:', e.message);
-    say(`I could not complete that through the robot tools: ${String(e.message).slice(0, 300)}`);
+    say(`I could not complete that through the robot agents: ${String(e.message).slice(0, 300)}`);
   } finally {
+    agentState.ops.status = 'idle';
+    agentState.coder.status = 'idle';
+    agentState.active = 'idle';
     activeClientDelegations.delete(delegationId);
   }
 }
@@ -672,15 +805,17 @@ const server = http.createServer(async (req, res) => {
         apiKey: Boolean(API_KEY), rigConnected: rig.connected,
         delegation: DELEGATION,
         backend: DELEGATION === 'client' ? `muse:${MUSE_MODEL}` : `responses:${BACKEND_MODEL}`,
+        coderBackend: `muse:${CODER_MODEL}`,
         metaKey: Boolean(META_KEY),
         sideband: sideband && sideband.ws && sideband.ws.readyState === 1 ? 'open' : 'closed',
         sessionId: sideband ? sideband.sessionId : null,
         currentOp: publicOp(ops.get(currentOpId || '')),
+        agents: agentState,
       });
     }
     if (p === '/api/status') {
       const phone = summarizePhone(await phoneSnapshot());
-      return sendJson(res, { rig: rig.status(), phone, armed, mode: rig.sim ? 'SIM' : 'LIVE', apiKey: Boolean(API_KEY) });
+      return sendJson(res, { rig: rig.status(), phone, armed, mode: rig.sim ? 'SIM' : 'LIVE', apiKey: Boolean(API_KEY), agents: agentState });
     }
     if (p === '/api/camera.mjpg') return proxyHubStream(req, res);
     if (p === '/api/camera/frame.jpg') {
@@ -692,11 +827,34 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, { error: e.message }, 503);
       }
     }
-    if (p === '/api/tools' && req.method === 'GET') return sendJson(res, { tools: TOOLS.map((t) => t.name) });
+    if (p === '/api/tools' && req.method === 'GET') {
+      return sendJson(res, {
+        tools: TOOLS.map((t) => t.name),
+        ops: TOOLS.map((t) => t.name),
+        coder: CODER_TOOLS.map((t) => t.function.name),
+      });
+    }
     if (p === '/api/tools/call' && req.method === 'POST') {
       const body = await readBody(req);
       const { output } = await callTool(String(body.name || ''), body.arguments || {});
       return sendJson(res, output);
+    }
+    if (p === '/api/coder/tool' && req.method === 'POST') {
+      const body = await readBody(req);
+      try {
+        const out = await executeCoderTool(String(body.name || ''), body.arguments || {}, coderHooks());
+        return sendJson(res, out);
+      } catch (e) {
+        return sendJson(res, { error: String((e && e.message) || e) }, 400);
+      }
+    }
+    if (p === '/api/coder/run' && req.method === 'POST') {
+      const body = await readBody(req);
+      const task = String(body.task || '').trim();
+      if (!task) return sendJson(res, { error: 'task is required' }, 400);
+      agentState.lastRoute = 'coder';
+      const out = await invokeMuseCoder(task, []);
+      return sendJson(res, out);
     }
     if (p === '/api/ops' && req.method === 'GET') {
       return sendJson(res, { current: publicOp(ops.get(currentOpId || '')), ops: [...ops.values()].slice(-10).map(publicOp) });
@@ -836,7 +994,7 @@ async function main() {
 
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`CDPR Live Agent on http://127.0.0.1:${PORT}  (mode=${SIM ? 'SIM' : 'LIVE, arm in UI'} apiKey=${API_KEY ? 'set' : 'MISSING'})`);
-    console.log(`Phone hub: ${HUB_URL} · Delegation: ${DELEGATION} · Backend: ${DELEGATION === 'client' ? `muse:${MUSE_MODEL} (Meta direct)` : `responses:${BACKEND_MODEL}`}`);
+    console.log(`Phone hub: ${HUB_URL} · Delegation: ${DELEGATION} · OPS: muse:${MUSE_MODEL} · CODER: muse:${CODER_MODEL} (shared Meta MODEL_API_KEY)`);
     setupTerminalHotkeys();
   });
 }

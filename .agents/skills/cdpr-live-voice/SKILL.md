@@ -17,7 +17,11 @@ cdpr live --sim                  (or: node server.js)
 ```
 Checks: `cdpr live --check` (HELLO/TMC only + hold, no browser), `cdpr live --sim --check` (no ports).
 
-GPT-Live needs `OPENAI_API_KEY` in `motor_cli/live_agent/.env` (copy `.env.example`) or the environment. Backend delegation: `CDPR_LIVE_DELEGATION=client` runs **Muse Ember 1.1 via the DIRECT Meta Model API** (`MODEL_API_KEY` in `.env`, an `LLM_…` key from the Meta Model API dashboard; endpoint `https://api.meta.ai/v1/chat/completions`, model `CDPR_LIVE_MUSE_MODEL` default `muse-ember-1.1`, `CDPR_LIVE_MUSE_REASONING` default `low`; client mode auto-selects when the Meta key is present) — GPT-Live delegates to `server.js`, which runs Muse as the tool-using planner and executes its calls via the sideband. `CDPR_LIVE_DELEGATION=responses` uses the OpenAI backend (`CDPR_LIVE_BACKEND_MODEL`, default `gpt-6-luna`). Optional: `CDPR_LIVE_PORT` (8790), `CDPR_HUB_URL` (http://127.0.0.1:8789).
+GPT-Live needs `OPENAI_API_KEY` in `motor_cli/live_agent/.env` (copy `.env.example`) or the environment. **3-System Dual-Agent Architecture** (`CDPR_LIVE_DELEGATION=client`, auto-selected when Meta key is set):
+- **System 1 (`GPT-Live-1.2`)**: Voice/video front end talking to the operator. Delegates robot & software tasks to `server.js` over the sideband.
+- **System 2 (`Muse Ember 1.1 · OPS`)**: Operational planner (`CDPR_LIVE_MUSE_MODEL=muse-ember-1.1`, `CDPR_LIVE_MUSE_REASONING=low`) using Meta `MODEL_API_KEY` (`https://api.meta.ai/v1/chat/completions`). Executes the 11 motor/sensor tools plus `route_to_coding_agent`.
+- **System 3 (`Muse Ember 1.1 · CODER`, `coder_agent.js`)**: Software modification agent (`CDPR_LIVE_CODER_MODEL=muse-ember-1.1`, `CDPR_LIVE_CODER_REASONING=medium`) sharing the **same** Meta `MODEL_API_KEY`. Has repo-sandboxed `list_files`, `read_file`, `search_code`, `edit_file` (auto `node --check` + revert on syntax error), `git_diff`, read-only `get_robot_status`, and `apply_operational_update` (in-place kinematics hot-reload or clean exit-42 restart via `cdpr-live.cmd` with motors frozen & disarmed). Never accesses `.env` or motor-motion tools.
+Live architecture graph: `http://127.0.0.1:8790/architecture`. Optional: `CDPR_LIVE_PORT` (8790), `CDPR_HUB_URL` (http://127.0.0.1:8789).
 
 Safety invariants — do not weaken:
 - Default mode is SIM. LIVE requires `--live` process flag **and** the browser ARM button. Voice tools can never arm it.

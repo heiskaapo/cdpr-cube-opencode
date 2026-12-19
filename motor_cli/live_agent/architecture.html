@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>CDPR Live — System Architecture</title>
+<title>CDPR Live — 3-System Architecture</title>
 <link rel="icon" href="data:," />
 <style>
   :root { color-scheme: dark; }
@@ -40,11 +40,11 @@
   .stage {
     position: fixed; inset: 0;
     display: flex; align-items: center; justify-content: center;
-    padding: 58px 20px 64px;
+    padding: 58px 18px 64px;
   }
   svg#arch {
     width: 100%; height: 100%;
-    max-width: 1380px; max-height: 820px;
+    max-width: 1420px; max-height: 840px;
     user-select: none;
   }
 
@@ -59,7 +59,7 @@
     letter-spacing: .09em; text-transform: uppercase;
   }
 
-  .node { cursor: pointer; transition: transform .15s ease; }
+  .node { cursor: pointer; }
   .node rect {
     fill: rgba(16, 23, 31, 0.92);
     stroke: rgba(255, 255, 255, 0.16);
@@ -73,21 +73,25 @@
     stroke-width: 2;
     filter: drop-shadow(0 0 14px rgba(255, 156, 84, 0.25));
   }
-  .node.ai rect { stroke: rgba(142, 203, 255, 0.35); }
-  .node.hw rect { stroke: rgba(255, 156, 84, 0.35); }
-  .node.cam rect { stroke: rgba(74, 222, 128, 0.32); }
-  .node.estop rect { stroke: rgba(248, 113, 113, 0.45); fill: rgba(54, 16, 18, 0.78); }
+  .node.ai rect { stroke: rgba(96, 165, 250, 0.42); }
+  .node.ops rect { stroke: rgba(192, 132, 252, 0.46); }
+  .node.coder rect { stroke: rgba(45, 212, 191, 0.5); }
+  .node.hw rect { stroke: rgba(255, 156, 84, 0.38); }
+  .node.cam rect { stroke: rgba(74, 222, 128, 0.35); }
+  .node.estop rect { stroke: rgba(248, 113, 113, 0.5); fill: rgba(54, 16, 18, 0.78); }
+  .node.running rect {
+    stroke: #4ade80 !important; stroke-width: 2.5 !important;
+    filter: drop-shadow(0 0 16px rgba(74, 222, 128, 0.45));
+  }
 
-  .n-title { fill: #f1f5f9; font-size: 13.5px; font-weight: 700; }
-  .n-sub { fill: #9bb0c4; font-size: 11px; font-family: ui-monospace, Consolas, monospace; }
+  .n-title { fill: #f1f5f9; font-size: 13px; font-weight: 700; }
+  .n-sub { fill: #9bb0c4; font-size: 10.5px; font-family: ui-monospace, Consolas, monospace; }
   .n-live { fill: #4ade80; font-size: 10.5px; font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
 
-  .edge {
-    fill: none; stroke-width: 2; stroke-linecap: round;
-    opacity: 0.78;
-  }
+  .edge { fill: none; stroke-width: 2; stroke-linecap: round; opacity: 0.78; }
   .edge.voice { stroke: #60a5fa; }
-  .edge.muse { stroke: #c084fc; }
+  .edge.ops { stroke: #c084fc; }
+  .edge.coder { stroke: #2dd4bf; }
   .edge.motor { stroke: #ff9c54; }
   .edge.sensor { stroke: #4ade80; }
   .edge.stop { stroke: #f87171; stroke-dasharray: 6 5; stroke-width: 2.2; }
@@ -102,15 +106,14 @@
   @keyframes dash { to { stroke-dashoffset: -23; } }
 
   .e-label {
-    fill: #c6d4e2; font-size: 10.5px; font-weight: 600;
+    fill: #c6d4e2; font-size: 10px; font-weight: 600;
     paint-order: stroke; stroke: #080b10; stroke-width: 4px; stroke-linejoin: round;
   }
 
-  /* Bottom floating inspector bar */
   .inspector {
     position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
-    max-width: min(920px, calc(100vw - 32px));
-    background: rgba(12, 17, 23, 0.84);
+    max-width: min(960px, calc(100vw - 32px));
+    background: rgba(12, 17, 23, 0.86);
     backdrop-filter: blur(14px);
     border: 1px solid rgba(255, 255, 255, 0.13);
     border-radius: 14px;
@@ -130,20 +133,23 @@
 </head>
 <body>
 <div class="hud">
-  <span class="pill"><i id="liveDot" class="dot"></i><span id="liveText">CDPR Architecture</span></span>
+  <span class="pill"><i id="liveDot" class="dot"></i><span id="liveText">CDPR 3-System Architecture</span></span>
   <span class="pill" style="font-family:ui-monospace,Consolas,monospace;font-size:11px;color:#9eb2c4;" id="liveSummary">Connecting…</span>
   <span class="spacer"></span>
   <a class="pill" href="/">← Back to Live Console</a>
 </div>
 
 <div class="stage">
-  <svg id="arch" viewBox="0 0 1320 760" xmlns="http://www.w3.org/2000/svg">
+  <svg id="arch" viewBox="0 0 1380 780" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
         <path d="M1,1 L9,5 L1,9 z" fill="#60a5fa" />
       </marker>
       <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
         <path d="M1,1 L9,5 L1,9 z" fill="#c084fc" />
+      </marker>
+      <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1,1 L9,5 L1,9 z" fill="#2dd4bf" />
       </marker>
       <marker id="arr-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
         <path d="M1,1 L9,5 L1,9 z" fill="#ff9c54" />
@@ -156,267 +162,251 @@
       </marker>
     </defs>
 
-    <!-- Swimlane backgrounds -->
-    <rect class="group-box" x="20"  y="24"  width="285" height="712" />
-    <text class="group-label" x="38" y="50">1 · Operator &amp; Browser</text>
+    <!-- Swimlanes -->
+    <rect class="group-box" x="18"  y="20"  width="268" height="740" />
+    <text class="group-label" x="34" y="45">Operator &amp; Console</text>
 
-    <rect class="group-box" x="330" y="24"  width="340" height="316" />
-    <text class="group-label" x="348" y="50">2 · Cloud AI (Never Talk Directly)</text>
+    <rect class="group-box" x="308" y="20"  width="414" height="332" />
+    <text class="group-label" x="324" y="45">3 AI Systems (Shared Meta MODEL_API_KEY)</text>
 
-    <rect class="group-box" x="330" y="362" width="340" height="374" />
-    <text class="group-label" x="348" y="388">3 · Local Bridge (server.js :8790)</text>
+    <rect class="group-box" x="308" y="372" width="414" height="388" />
+    <text class="group-label" x="324" y="397">Local Router &amp; Tool Runtime (server.js :8790)</text>
 
-    <rect class="group-box" x="695" y="24"  width="605" height="366" />
-    <text class="group-label" x="713" y="50">4 · Real-Time Motor Control</text>
+    <rect class="group-box" x="744" y="20"  width="618" height="292" />
+    <text class="group-label" x="760" y="45">Operational Motors (rig.js → 4× XIAO → 8× TMC2209)</text>
 
-    <rect class="group-box" x="695" y="412" width="605" height="324" />
-    <text class="group-label" x="713" y="438">5 · Camera &amp; IMU Sensor Pipeline</text>
+    <rect class="group-box" x="744" y="330" width="618" height="196" />
+    <text class="group-label" x="760" y="355">Operational Software Repo (Modified by Muse CODER)</text>
+
+    <rect class="group-box" x="744" y="544" width="618" height="216" />
+    <text class="group-label" x="760" y="569">Camera &amp; IMU Sensor Pipeline (phone_hub :8789)</text>
 
     <!-- ================= EDGES ================= -->
     <!-- Mic <-> Browser -->
-    <path class="edge voice" d="M 162 152 L 162 204" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
-    <text class="e-label" x="172" y="182">getUserMedia</text>
+    <path class="edge voice" d="M 152 142 L 152 192" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
+    <text class="e-label" x="162" y="171">WebRTC Mic</text>
 
     <!-- Browser <-> GPT-Live-1.2 -->
-    <path class="edge voice" d="M 282 246 C 315 246, 315 124, 354 124" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
-    <path class="flow voice" d="M 282 246 C 315 246, 315 124, 354 124" />
-    <text class="e-label" x="285" y="170">WebRTC Audio</text>
+    <path class="edge voice" d="M 268 242 C 296 242, 298 118, 330 118" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
+    <path class="flow voice" d="M 268 242 C 296 242, 298 118, 330 118" />
+    <text class="e-label" x="266" y="158">Voice / Video</text>
 
-    <!-- Browser <-> server.js HTTP -->
-    <path class="edge voice" d="M 162 326 L 162 454 C 162 470, 290 470, 354 470" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
-    <text class="e-label" x="172" y="410">HTTP Poll / ARM / STOP</text>
+    <!-- Browser <-> server.js -->
+    <path class="edge voice" d="M 152 316 L 152 466 C 152 478, 286 478, 330 478" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
+    <text class="e-label" x="162" y="424">ARM / STOP / Poll</text>
 
-    <!-- GPT-Live <-> Sideband (server.js) -->
-    <path class="edge voice" d="M 426 176 L 426 408" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
-    <path class="flow voice slow" d="M 426 176 L 426 408" />
-    <text class="e-label" x="342" y="352">Sideband WS</text>
+    <!-- GPT-Live <-> Sideband Router -->
+    <path class="edge voice" d="M 515 162 L 515 418" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)" />
+    <path class="flow voice slow" d="M 515 162 L 515 418" />
+    <text class="e-label" x="456" y="365">Sideband WS</text>
 
-    <!-- Sideband -> Delegation Loop -> Muse Ember 1.1 -->
-    <path class="edge muse" d="M 572 408 L 572 316" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)" />
-    <path class="flow muse" d="M 572 408 L 572 316" />
-    <text class="e-label" x="488" y="352">POST Meta API</text>
+    <!-- Router <-> Muse OPS -->
+    <path class="edge ops" d="M 418 418 L 418 332" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)" />
+    <path class="flow ops" d="M 418 418 L 418 332" />
 
-    <!-- Sideband/Delegation -> executeTool -->
-    <path class="edge muse" d="M 500 508 L 500 564" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)" />
-    <text class="e-label" x="512" y="542">11 JSON Tools</text>
+    <!-- Router <-> Muse CODER -->
+    <path class="edge coder" d="M 612 418 L 612 332" marker-start="url(#arr-teal)" marker-end="url(#arr-teal)" />
+    <path class="flow coder slow" d="M 612 418 L 612 332" />
 
-    <!-- executeTool -> rig.js 25 Hz IK -->
-    <path class="edge motor" d="M 646 610 C 685 610, 680 144, 720 144" marker-end="url(#arr-orange)" />
-    <path class="flow motor" d="M 646 610 C 685 610, 680 144, 720 144" />
-    <text class="e-label" x="650" y="310">move / jog / tighten</text>
+    <!-- OPS -> CODER handoff -->
+    <path class="edge coder" d="M 505 268 L 525 268" marker-end="url(#arr-teal)" />
 
-    <!-- rig.js -> serial-bridge.ps1 -->
-    <path class="edge motor" d="M 976 144 L 1024 144" marker-end="url(#arr-orange)" />
-    <path class="flow motor" d="M 976 144 L 1024 144" />
-    <text class="e-label" x="976" y="132">25 Hz</text>
+    <!-- Router -> OPS Tool Gate & CODER Tool Gate -->
+    <path class="edge ops" d="M 424 516 L 424 574" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)" />
+    <path class="edge coder" d="M 608 516 L 608 574" marker-start="url(#arr-teal)" marker-end="url(#arr-teal)" />
 
-    <!-- serial-bridge.ps1 -> 4x XIAO RP2040 / 8x TMC2209 -->
-    <path class="edge motor" d="M 1152 198 L 1152 246" marker-end="url(#arr-orange)" />
-    <path class="flow motor" d="M 1152 198 L 1152 246" />
-    <text class="e-label" x="1162" y="226">SET h1 h2</text>
+    <!-- OPS Tool Gate -> rig.js -->
+    <path class="edge motor" d="M 505 616 C 722 616, 712 126, 766 126" marker-end="url(#arr-orange)" />
+    <path class="flow motor" d="M 505 616 C 722 616, 712 126, 766 126" />
 
-    <!-- executeTool <-> phone_hub :8789 -->
-    <path class="edge sensor" d="M 646 646 L 720 536" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
-    <path class="flow sensor slow" d="M 720 536 L 646 646" />
-    <text class="e-label" x="634" y="694">status + cam JPEG</text>
+    <!-- rig.js -> serial -> hardware -->
+    <path class="edge motor" d="M 1036 126 L 1076 126" marker-end="url(#arr-orange)" />
+    <path class="flow motor" d="M 1036 126 L 1076 126" />
+    <path class="edge motor" d="M 1206 176 L 1206 204" marker-end="url(#arr-orange)" />
+    <path class="flow motor" d="M 1206 176 L 1206 204" />
 
-    <!-- phone_hub <-> Tunnel <-> OnePlus 8 -->
-    <path class="edge sensor" d="M 976 536 L 1024 536" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
-    <path class="flow sensor" d="M 1024 536 L 976 536" />
-    <path class="edge sensor" d="M 1152 590 L 1152 624" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
-    <path class="flow sensor" d="M 1152 624 L 1152 590" />
-    <text class="e-label" x="1162" y="611">IMU + MJPEG</text>
+    <!-- CODER Tool Gate -> Operational Repo -->
+    <path class="edge coder" d="M 702 640 C 734 640, 728 432, 766 432" marker-start="url(#arr-teal)" marker-end="url(#arr-teal)" />
+    <path class="flow coder slow" d="M 702 640 C 734 640, 728 432, 766 432" />
+    <text class="e-label" x="668" y="456" style="fill:#5eead4;">read / edit / check</text>
 
-    <!-- E-STOP bypass: Terminal SPACE -> rig.js -->
-    <path class="edge stop" d="M 282 652 C 320 652, 682 752, 706 700 C 718 670, 706 286, 720 286 L 848 286 L 848 198" marker-end="url(#arr-red)" />
-    <text class="e-label" x="742" y="276" style="fill:#fca5a5;">SPACE / STOP Bypass (No AI Wait)</text>
+    <!-- Repo hot-reload / exit-42 back into rig/server -->
+    <path class="edge coder" d="M 1052 374 L 1052 300" marker-end="url(#arr-teal)" style="stroke-dasharray:4 4;" />
+    <text class="e-label" x="1062" y="324" style="fill:#5eead4;">hot-reload / exit 42</text>
+
+    <!-- OPS Tool Gate <-> phone_hub <-> OnePlus 8 -->
+    <path class="edge sensor" d="M 505 704 L 766 654" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
+    <path class="flow sensor slow" d="M 766 654 L 505 704" />
+    <path class="edge sensor" d="M 1036 654 L 1076 654" marker-start="url(#arr-green)" marker-end="url(#arr-green)" />
+    <path class="flow sensor" d="M 1076 654 L 1036 654" />
+
+    <!-- Terminal SPACE Emergency Stop Bypass -->
+    <path class="edge stop" d="M 268 670 C 296 670, 728 776, 738 720 L 738 164 L 766 164" marker-end="url(#arr-red)" />
+    <text class="e-label" x="284" y="754" style="fill:#fca5a5;">SPACE / STOP Bypass → Instant Freeze + Disarm</text>
 
     <!-- ================= NODES ================= -->
-    <!-- 1. Operator -->
+    <!-- Operator -->
     <g class="node" data-id="mic">
-      <rect x="42" y="74" width="240" height="78" />
-      <text class="n-title" x="60" y="102">Laptop Mic &amp; Speakers</text>
-      <text class="n-sub" x="60" y="122">AMD Microphone Array</text>
-      <text class="n-live" x="60" y="139">WebRTC audio track</text>
+      <rect x="34" y="68" width="234" height="74" />
+      <text class="n-title" x="50" y="95">Laptop Mic &amp; Audio</text>
+      <text class="n-sub" x="50" y="114">AMD Microphone Array</text>
+      <text class="n-live" x="50" y="131">Live voice input</text>
     </g>
 
     <g class="node" data-id="ui">
-      <rect x="42" y="204" width="240" height="122" />
-      <text class="n-title" x="60" y="232">Browser Console (:8790)</text>
-      <text class="n-sub" x="60" y="252">index.html · 50/50 Split</text>
-      <text class="n-sub" x="60" y="270">3D Sim + Full Cam + IMU</text>
-      <text class="n-sub" x="60" y="288">ARM LIVE · Voice · Typed</text>
-      <text class="n-live" id="svgUiState" x="60" y="310">Checking…</text>
+      <rect x="34" y="192" width="234" height="124" />
+      <text class="n-title" x="50" y="219">Live Console (:8790)</text>
+      <text class="n-sub" x="50" y="238">50% 3D Sim + 50% Cam</text>
+      <text class="n-sub" x="50" y="255">IMU + FPS + Typed Box</text>
+      <text class="n-sub" x="50" y="272">ARM LIVE · Voice · STOP</text>
+      <text class="n-live" id="svgUiState" x="50" y="298">Checking…</text>
     </g>
 
     <g class="node estop" data-id="term">
-      <rect x="42" y="594" width="240" height="114" />
-      <text class="n-title" x="60" y="622">cdpr live Terminal</text>
-      <text class="n-sub" x="60" y="642">SPACE → Instant Freeze</text>
-      <text class="n-sub" x="60" y="660">Holds torque · Disarms</text>
-      <text class="n-live" style="fill:#fca5a5;" x="60" y="684">Zero-latency local E-Stop</text>
+      <rect x="34" y="612" width="234" height="114" />
+      <text class="n-title" x="50" y="639">cdpr live Terminal</text>
+      <text class="n-sub" x="50" y="658">SPACE → Freeze + Disarm</text>
+      <text class="n-sub" x="50" y="675">Auto-restarts on exit 42</text>
+      <text class="n-live" style="fill:#fca5a5;" x="50" y="704">Zero-latency E-Stop</text>
     </g>
 
-    <!-- 2. Cloud AI -->
-    <g class="node ai" data-id="gptlive">
-      <rect x="354" y="74" width="292" height="102" />
-      <text class="n-title" x="372" y="102">OpenAI GPT-Live-1.2</text>
-      <text class="n-sub" x="372" y="122">Voice/Video Frontend Only</text>
-      <text class="n-sub" x="372" y="140">delegation: client (no tools)</text>
-      <text class="n-live" id="svgLiveState" x="372" y="160">Sideband: —</text>
+    <!-- 3 AI Systems -->
+    <g class="node ai" data-id="gptlive" id="nodeGptLive">
+      <rect x="330" y="68" width="372" height="94" />
+      <text class="n-title" x="348" y="94">System 1 · OpenAI GPT-Live-1.2</text>
+      <text class="n-sub" x="348" y="113">Voice Front End (Talks to you · Speaks results)</text>
+      <text class="n-sub" x="348" y="130">Delegates requests to OPS &amp; CODER via sideband</text>
+      <text class="n-live" id="svgLiveState" x="348" y="149">Sideband: —</text>
     </g>
 
-    <g class="node ai" data-id="muse">
-      <rect x="354" y="210" width="292" height="106" />
-      <text class="n-title" x="372" y="238">Meta Muse Ember 1.1</text>
-      <text class="n-sub" x="372" y="258">api.meta.ai/v1/chat/completions</text>
-      <text class="n-sub" x="372" y="276">Tool Planner · reasoning=low</text>
-      <text class="n-live" id="svgMuseState" x="372" y="296">Backend: —</text>
+    <g class="node ops" data-id="museOps" id="nodeOps">
+      <rect x="330" y="206" width="175" height="126" />
+      <text class="n-title" x="344" y="232">System 2 · OPS</text>
+      <text class="n-sub" x="344" y="250">Muse Ember 1.1</text>
+      <text class="n-sub" x="344" y="267">Motors &amp; Sensors</text>
+      <text class="n-sub" x="344" y="284">reasoning = low</text>
+      <text class="n-live" id="svgOpsState" x="344" y="314">idle</text>
     </g>
 
-    <!-- 3. Local Bridge -->
-    <g class="node" data-id="sideband">
-      <rect x="354" y="408" width="292" height="100" />
-      <text class="n-title" x="372" y="436">Sideband + Delegation Loop</text>
-      <text class="n-sub" x="372" y="456">server.js · runClientDelegation</text>
-      <text class="n-sub" x="372" y="474">Streams turns → Muse → Speaks</text>
-      <text class="n-live" x="372" y="494">Up to 8 tool-call steps/turn</text>
+    <g class="node coder" data-id="museCoder" id="nodeCoder">
+      <rect x="525" y="206" width="177" height="126" />
+      <text class="n-title" x="539" y="232">System 3 · CODER</text>
+      <text class="n-sub" x="539" y="250">Muse Ember 1.1</text>
+      <text class="n-sub" x="539" y="267">Software &amp; Fixes</text>
+      <text class="n-sub" x="539" y="284">reasoning = med</text>
+      <text class="n-live" id="svgCoderState" x="539" y="314">idle</text>
     </g>
 
-    <g class="node" data-id="exec">
-      <rect x="354" y="564" width="292" height="144" />
-      <text class="n-title" x="372" y="592">executeTool + Safety Gate</text>
-      <text class="n-sub" x="372" y="612">POST /api/tools/call (11 tools)</text>
-      <text class="n-sub" x="372" y="630">Checks ARM LIVE · Workspace Box</text>
-      <text class="n-sub" x="372" y="648">Single-Op Queue (/api/ops/:id)</text>
-      <text class="n-live" id="svgOpState" x="372" y="688">Op: idle</text>
+    <!-- Local Router & Tool Runtimes -->
+    <g class="node" data-id="router">
+      <rect x="330" y="418" width="372" height="98" />
+      <text class="n-title" x="348" y="444">Dual-Agent Delegation Router (server.js)</text>
+      <text class="n-sub" x="348" y="463">Voice commands → Muse OPS (or direct → CODER)</text>
+      <text class="n-sub" x="348" y="480">OPS can also call route_to_coding_agent(task)</text>
+      <text class="n-live" id="svgRouteState" x="348" y="502">Last route: —</text>
     </g>
 
-    <!-- 4. Motor Control -->
+    <g class="node ops" data-id="opsTools">
+      <rect x="330" y="574" width="175" height="162" />
+      <text class="n-title" x="344" y="600">OPS Tool Gate</text>
+      <text class="n-sub" x="344" y="619">/api/tools/call</text>
+      <text class="n-sub" x="344" y="636">move · jog · home</text>
+      <text class="n-sub" x="344" y="653">tighten · hold · stop</text>
+      <text class="n-sub" x="344" y="670">status · camera</text>
+      <text class="n-sub" x="344" y="687">ARM gate + clamps</text>
+      <text class="n-live" id="svgOpState" x="344" y="720">Op: idle</text>
+    </g>
+
+    <g class="node coder" data-id="coderTools">
+      <rect x="525" y="574" width="177" height="162" />
+      <text class="n-title" x="539" y="600">CODER Tool Gate</text>
+      <text class="n-sub" x="539" y="619">coder_agent.js</text>
+      <text class="n-sub" x="539" y="636">list · read · search</text>
+      <text class="n-sub" x="539" y="653">edit (+node --check)</text>
+      <text class="n-sub" x="539" y="670">git_diff · status(RO)</text>
+      <text class="n-sub" x="539" y="687">hot-reload / exit 42</text>
+      <text class="n-live" id="svgCoderTool" x="539" y="720">No edits yet</text>
+    </g>
+
+    <!-- Motor Control -->
     <g class="node hw" data-id="rig">
-      <rect x="720" y="80" width="256" height="118" />
-      <text class="n-title" x="738" y="108">rig.js + cdpr_kinematics</text>
-      <text class="n-sub" x="738" y="128">25 Hz (40 ms) Cosine IK Loop</text>
-      <text class="n-sub" x="738" y="146">StepSynchronizer · Wrench Check</text>
-      <text class="n-live" id="svgPoseState" x="738" y="176">Pose: —</text>
+      <rect x="766" y="70" width="270" height="106" />
+      <text class="n-title" x="782" y="96">rig.js + cdpr_kinematics</text>
+      <text class="n-sub" x="782" y="115">25 Hz (40 ms) Cosine IK</text>
+      <text class="n-sub" x="782" y="132">StepSynchronizer · Wrench</text>
+      <text class="n-live" id="svgPoseState" x="782" y="160">Pose: —</text>
     </g>
 
     <g class="node hw" data-id="serial">
-      <rect x="1024" y="80" width="256" height="118" />
-      <text class="n-title" x="1042" y="108">4× serial-bridge.ps1</text>
-      <text class="n-sub" x="1042" y="128">xiao_boards.js + boards.json</text>
-      <text class="n-sub" x="1042" y="146">115200 baud · Stable Board IDs</text>
-      <text class="n-live" id="svgPortsState" x="1042" y="176">Ports: —</text>
+      <rect x="1076" y="70" width="262" height="106" />
+      <text class="n-title" x="1092" y="96">4× serial-bridge.ps1</text>
+      <text class="n-sub" x="1092" y="115">xiao_boards.js + boards.json</text>
+      <text class="n-sub" x="1092" y="132">115200 baud · SET h1 h2</text>
+      <text class="n-live" id="svgPortsState" x="1092" y="160">Ports: —</text>
     </g>
 
     <g class="node hw" data-id="hardware">
-      <rect x="720" y="246" width="560" height="122" />
-      <text class="n-title" x="738" y="274">4× XIAO RP2040 → 8× TMC2209 Stepper Drivers</text>
-      <text class="n-sub" x="738" y="296">B1 COM7: M1 TOP_FL · M2 BOT_FL (UART 1/8)   |   B2 COM13: M3 BOT_FR 1/8 · M4 TOP_FR 1/32 (STEP/DIR)</text>
-      <text class="n-sub" x="738" y="316">B3 COM11: M5 BOT_BR · M6 TOP_BR (UART 1/8)  |   B4 COM16: M7 BOT_BL · M8 TOP_BL (UART 1/8)</text>
-      <text class="n-live" id="svgMotorState" x="738" y="348">Motors: —</text>
+      <rect x="766" y="204" width="572" height="90" />
+      <text class="n-title" x="782" y="230">4× XIAO RP2040 → 8× TMC2209 Stepper Drivers</text>
+      <text class="n-sub" x="782" y="249">B1 COM7 (1/8 UART) · B2 COM13 (M3 1/8, M4 1/32 STEP/DIR) · B3 COM11 · B4 COM16</text>
+      <text class="n-live" id="svgMotorState" x="782" y="276">Motors: —</text>
     </g>
 
-    <!-- 5. Camera & IMU -->
+    <!-- Operational Repo -->
+    <g class="node coder" data-id="repo">
+      <rect x="766" y="374" width="572" height="132" />
+      <text class="n-title" x="782" y="400">cdpr-robot Operational Software (Sandboxed Repo Scope)</text>
+      <text class="n-sub" x="782" y="422">motor_cli/live_agent/{rig.js, server.js, index.html} · cdpr_kinematics.js · boards.json</text>
+      <text class="n-sub" x="782" y="442">.agents/skills/cdpr-live-voice/SKILL.md · robot_kinematics.json</text>
+      <text class="n-sub" x="782" y="462">Protected: .env &amp; .git blocked · Auto-reverts invalid JS · Always disarms on restart</text>
+      <text class="n-live" id="svgEditedFiles" x="782" y="490">Last coder edits: none</text>
+    </g>
+
+    <!-- Camera & IMU -->
     <g class="node cam" data-id="hub">
-      <rect x="720" y="468" width="256" height="122" />
-      <text class="n-title" x="738" y="496">phone_hub.js (:8789)</text>
-      <text class="n-sub" x="738" y="516">/api/status · /api/cam.mjpg</text>
-      <text class="n-sub" x="738" y="534">IMU + Vision Rail Detector</text>
-      <text class="n-live" id="svgHubState" x="738" y="566">Hub: —</text>
-    </g>
-
-    <g class="node cam" data-id="tunnel">
-      <rect x="1024" y="468" width="256" height="122" />
-      <text class="n-title" x="1042" y="496">Cloudflare HTTPS Tunnel</text>
-      <text class="n-sub" x="1042" y="516">cloudflared → :8789</text>
-      <text class="n-sub" x="1042" y="534">Enables mobile Camera + IMU</text>
-      <text class="n-live" x="1042" y="566">HTTPS / LAN Bridge</text>
+      <rect x="766" y="592" width="270" height="138" />
+      <text class="n-title" x="782" y="618">phone_hub.js (:8789)</text>
+      <text class="n-sub" x="782" y="638">/api/status · /api/cam.mjpg</text>
+      <text class="n-sub" x="782" y="656">IMU + Vision Rail Detector</text>
+      <text class="n-sub" x="782" y="674">Cloudflare HTTPS Tunnel</text>
+      <text class="n-live" id="svgHubState" x="782" y="708">Hub: —</text>
     </g>
 
     <g class="node cam" data-id="phone">
-      <rect x="720" y="624" width="560" height="90" />
-      <text class="n-title" x="738" y="652">OnePlus 8 Phone Cradle (Suspended on 8 Cables)</text>
-      <text class="n-sub" x="738" y="672">Downward Camera (points at desk &amp; +/− rails) + DeviceOrientation IMU</text>
-      <text class="n-live" id="svgPhoneState" x="738" y="696">Stream: —</text>
+      <rect x="1076" y="592" width="262" height="138" />
+      <text class="n-title" x="1092" y="618">OnePlus 8 Phone Cradle</text>
+      <text class="n-sub" x="1092" y="638">Downward Camera (MJPEG)</text>
+      <text class="n-sub" x="1092" y="656">DeviceOrientation IMU</text>
+      <text class="n-sub" x="1092" y="674">Suspended on 8 Cables</text>
+      <text class="n-live" id="svgPhoneState" x="1092" y="708">Stream: —</text>
     </g>
   </svg>
 </div>
 
 <div class="inspector" id="inspector">
-  <b>Hover or click any block</b>
-  <span>to inspect its exact file, protocol, and data flow. Live status updates every second.</span>
+  <b>3-System Architecture</b>
+  <span>Hover any block to inspect its exact role. GPT-Live-1.2 fronts voice; Muse OPS runs motors; Muse CODER modifies operational software using the same Meta API token.</span>
 </div>
 
 <script type="module">
 const $ = (id) => document.getElementById(id);
 
 const DETAILS = {
-  mic: {
-    title: 'Laptop Mic & Speakers',
-    file: 'index.html → getUserMedia({ audio: true })',
-    desc: 'Streams live voice from the laptop microphone directly over WebRTC to OpenAI GPT-Live-1.2 and plays synthesized responses.',
-  },
-  ui: {
-    title: 'Browser Console (:8790)',
-    file: 'motor_cli/live_agent/index.html',
-    desc: '50% Three.js 3D robot simulation + 50% uncropped downward camera. Holds the browser ARM LIVE safety switch, Spacebar STOP, typed box, and WebRTC voice button.',
-  },
-  term: {
-    title: 'cdpr live Terminal Emergency Stop',
-    file: 'motor_cli/live_agent/server.js → setupTerminalHotkeys()',
-    desc: 'Raw TTY listener: hitting Spacebar immediately aborts the active op, sends SET 0 0 (holding torque stays ON), and disarms LIVE—completely bypassing both LLMs.',
-  },
-  gptlive: {
-    title: 'OpenAI GPT-Live-1.2',
-    file: 'POST api.openai.com/v1/live/sessions',
-    desc: 'Low-latency voice/video frontend only. Configured with delegation.type="client", so it cannot call tools directly—it emits session.delegation.created to server.js.',
-  },
-  muse: {
-    title: 'Meta Muse Ember 1.1',
-    file: 'POST api.meta.ai/v1/chat/completions',
-    desc: 'Tool-using planner running directly on Meta Model API (Bearer MODEL_API_KEY). Receives SKILL.md rules, recent transcript, 11 tool schemas, and optional downward camera JPEGs.',
-  },
-  sideband: {
-    title: 'Sideband WebSocket & Client Delegation Loop',
-    file: 'motor_cli/live_agent/server.js → attachSideband / runClientDelegation',
-    desc: 'Attaches wss://api.openai.com/v1/live/sessions/{id}/attach, buffers voice/typed turns, runs the Muse tool-calling loop (up to 8 steps), and pushes final text via session.commentary.append.',
-  },
-  exec: {
-    title: 'Tool ABI & Safety Gate',
-    file: 'motor_cli/live_agent/server.js → executeTool()',
-    desc: 'Same 11 tools used by Muse, browser buttons, and direct API calls (POST /api/tools/call). Enforces ARM LIVE, jump clamps, wrench feasibility, and single-operation queueing.',
-  },
-  rig: {
-    title: 'Kinematics & 25 Hz Motion Loop',
-    file: 'motor_cli/live_agent/rig.js + motor_cli/cdpr_kinematics.js',
-    desc: 'Sole serial owner. Interpolates smooth cosine trajectories at 25 Hz (40 ms), converts cable length deltas into per-motor step Hz (1/8 microsteps, M4 1/32, reelDir), and tracks lengths.',
-  },
-  serial: {
-    title: 'USB Serial Bridges & Board Identity',
-    file: 'motor_cli/serial-bridge.ps1 + xiao_boards.js + boards.json',
-    desc: '4 dedicated PowerShell serial bridges (115200 baud). Board identity always comes from boards.json serials so M1–M8 never remap if a port renumbers.',
-  },
-  hardware: {
-    title: '4× XIAO RP2040 → 8× TMC2209',
-    file: 'motor_cli/stepper_control/stepper_control.ino',
-    desc: 'Firmware executes SET h1 h2 step pulses (12 mA drive), TMC_HOLD, and STOP. Boards 1, 3, 4 use TMC2209 UART (1/8); Board 2 uses STEP/DIR (M3 1/8, M4 1/32).',
-  },
-  hub: {
-    title: 'Persistent Phone Hub (:8789)',
-    file: 'motor_cli/phone_hub.js + phone_imu_bridge.js',
-    desc: 'Receives live OnePlus 8 IMU telemetry and MJPEG frames, runs the rail vision detector, and exposes /api/status + /api/cam.mjpg to server.js.',
-  },
-  tunnel: {
-    title: 'Cloudflare HTTPS Tunnel',
-    file: 'cloudflared tunnel --url http://127.0.0.1:8789',
-    desc: 'Provides an HTTPS endpoint required by mobile browsers for Camera + DeviceOrientation IMU permissions.',
-  },
-  phone: {
-    title: 'OnePlus 8 Phone Cradle',
-    file: 'Phone browser (/phone)',
-    desc: 'Mounted face-down on the 8-cable cradle. Streams live roll/pitch IMU (~25 Hz) and downward camera frames (~12–14 fps) back to the laptop.',
-  },
+  mic: { title: 'Laptop Mic & Speakers', file: 'index.html → getUserMedia', desc: 'Streams voice over WebRTC to GPT-Live-1.2 and plays spoken responses aloud.' },
+  ui: { title: 'Live Console (:8790)', file: 'motor_cli/live_agent/index.html', desc: '50% Three.js 3D simulation + 50% uncropped downward camera + IMU/FPS pills + ARM LIVE / Voice / Spacebar STOP.' },
+  term: { title: 'cdpr live Terminal', file: 'cdpr-live.cmd + server.js', desc: 'Hit SPACE anytime to instantly freeze all 8 motors & disarm LIVE. Automatically restarts cleanly when Muse CODER applies a core code update (exit 42).' },
+  gptlive: { title: 'System 1 · OpenAI GPT-Live-1.2', file: 'POST api.openai.com/v1/live/sessions', desc: 'Voice front end that converses with you in real time and delegates motor or software tasks over the sideband WebSocket.' },
+  museOps: { title: 'System 2 · Muse Ember 1.1 (OPS)', file: 'POST api.meta.ai/v1/chat/completions (MODEL_API_KEY)', desc: 'Fast operational agent (reasoning=low). Runs the 11 robot/sensor tools and can call route_to_coding_agent whenever you report a software fault.' },
+  museCoder: { title: 'System 3 · Muse Ember 1.1 (CODER)', file: 'motor_cli/live_agent/coder_agent.js (same MODEL_API_KEY)', desc: 'Dedicated software coding agent (reasoning=medium). Reads, searches, edits, syntax-checks, and hot-reloads/restarts operational robot code. Has no motor-motion tools.' },
+  router: { title: 'Dual-Agent Delegation Router', file: 'motor_cli/live_agent/server.js → runClientDelegation()', desc: 'Routes voice delegations from GPT-Live-1.2 to Muse OPS (motor control) or Muse CODER (code changes), then feeds verified results back via session.commentary.append.' },
+  opsTools: { title: 'Operational Tool Gate', file: 'POST /api/tools/call', desc: 'Enforces LIVE ARM switch, workspace bounds, jump clamps, and one-operation-at-a-time queueing before touching rig.js.' },
+  coderTools: { title: 'Coding Tool Gate', file: 'POST /api/coder/tool · /api/coder/run', desc: 'Repo-sandboxed list/read/search/edit/git_diff + read-only status + apply_operational_update. Blocks .env/.git and auto-reverts invalid JS via node --check.' },
+  rig: { title: 'Kinematics & 25 Hz Motion Loop', file: 'motor_cli/live_agent/rig.js + cdpr_kinematics.js', desc: 'Sole serial owner. Runs 25 Hz cosine-eased IK trajectories and supports in-place reloadConfig() without dropping COM ports.' },
+  serial: { title: '4× USB Serial Bridges', file: 'motor_cli/serial-bridge.ps1 + xiao_boards.js', desc: 'Maps boards by USB serial from boards.json so M1–M8 never remap when ports renumber.' },
+  hardware: { title: '4× XIAO RP2040 → 8× TMC2209', file: 'motor_cli/stepper_control/stepper_control.ino', desc: 'Executes SET h1 h2 step pulses, TMC_HOLD, and STOP across all 8 winch motors (Board 2 M4 = 1/32 STEP/DIR).' },
+  repo: { title: 'cdpr-robot Operational Software', file: 'C:/Users/aapoh/Desktop/cdpr-robot', desc: 'Live source files that Muse CODER can diagnose and patch on voice command, with syntax checks and safe disarmed restart.' },
+  hub: { title: 'Phone Hub (:8789)', file: 'motor_cli/phone_hub.js', desc: 'Receives OnePlus 8 IMU + MJPEG stream over Cloudflare HTTPS tunnel and proxies live telemetry/frames to server.js.' },
+  phone: { title: 'OnePlus 8 Phone Cradle', file: 'Phone browser (/phone)', desc: 'Face-down phone on the 8-cable cradle streaming live roll/pitch IMU and downward camera frames.' },
 };
 
 function selectNode(id) {
@@ -438,29 +428,39 @@ async function poll() {
     ]);
     const liveOk = Boolean(h.ok && h.rigConnected);
     $('liveDot').className = 'dot ' + (liveOk ? 'ok' : 'warn');
-    $('liveText').textContent = `CDPR Architecture · ${h.mode}${h.mode === 'LIVE' ? (h.armed ? ' ARMED' : ' (disarmed)') : ''}`;
-    $('liveSummary').textContent = `${h.backend} · sideband ${h.sideband} · cam ${s.phone.camOnline ? s.phone.camFps + 'fps' : 'off'} · IMU ${s.phone.online ? s.phone.sampleRateHz + 'Hz' : 'off'}`;
+    $('liveText').textContent = `CDPR 3-System Architecture · ${h.mode}${h.mode === 'LIVE' ? (h.armed ? ' ARMED' : ' (disarmed)') : ''}`;
+    $('liveSummary').textContent = `OPS + CODER: ${h.backend} (shared key=${h.metaKey}) · cam ${s.phone.camOnline ? s.phone.camFps + 'fps' : 'off'} · IMU ${s.phone.online ? s.phone.sampleRateHz + 'Hz' : 'off'}`;
+
+    const ag = h.agents || { active: 'idle', ops: {}, coder: {} };
+    $('nodeOps').classList.toggle('running', ag.active === 'ops');
+    $('nodeCoder').classList.toggle('running', ag.active === 'coder');
 
     $('svgUiState').textContent = `${h.mode} · ${h.armed ? 'ARMED' : 'Disarmed (safe)'}`;
-    $('svgLiveState').textContent = `Sideband: ${h.sideband}${h.apiKey ? ' · API key OK' : ' · no key'}`;
-    $('svgMuseState').textContent = `${h.backend} · ${h.metaKey ? 'Meta key OK' : 'no key'}`;
-    $('svgOpState').textContent = h.currentOp ? `Last op: ${h.currentOp.kind} (${h.currentOp.status})` : 'Op queue: idle';
+    $('svgLiveState').textContent = `Sideband: ${h.sideband}${h.apiKey ? ' · OpenAI key OK' : ' · no key'}`;
+    $('svgOpsState').textContent = `${ag.ops.status || 'idle'}${ag.ops.lastTool ? ' · ' + ag.ops.lastTool : ''}`;
+    $('svgCoderState').textContent = `${ag.coder.status || 'idle'}${ag.coder.lastTool ? ' · ' + ag.coder.lastTool : ''}`;
+    $('svgRouteState').textContent = `Active: ${ag.active} · Last route: ${ag.lastRoute || 'none'}`;
+    $('svgOpState').textContent = h.currentOp ? `${h.currentOp.kind} (${h.currentOp.status})` : 'Op: idle';
+
+    const edited = ag.coder.lastEdited || [];
+    $('svgCoderTool').textContent = edited.length ? `Edited: ${edited.length} file(s)` : 'Ready (Meta key OK)';
+    $('svgEditedFiles').textContent = edited.length ? `Last coder edits: ${edited.join(', ')}` : 'Last coder edits: none';
 
     const r = s.rig;
-    $('svgPoseState').textContent = `Pose: X ${r.poseMm[0]}  Y ${r.poseMm[1]}  Z ${r.poseMm[2]} mm`;
-    $('svgPortsState').textContent = r.boards.map((b) => `B${b.board}:${b.port}`).join(' · ');
+    $('svgPoseState').textContent = `X ${r.poseMm[0]} · Y ${r.poseMm[1]} · Z ${r.poseMm[2]} mm`;
+    $('svgPortsState').textContent = r.boards.map((b) => `B${b.board}:${b.port}`).join(' ');
     const held = r.motors.filter((m) => m.held).length;
     const uartOk = r.motors.filter((m) => m.uart === 'UART_OK').length;
-    $('svgMotorState').textContent = `${r.boards.length}/4 boards online · ${held}/8 held · ${uartOk}/8 UART + Board 2 STEP/DIR`;
+    $('svgMotorState').textContent = `${r.boards.length}/4 boards · ${held}/8 held · ${uartOk}/8 UART + B2 STEP/DIR`;
 
     const p = s.phone;
-    $('svgHubState').textContent = p.online || p.camOnline ? `Online · ${p.sampleRateHz} Hz IMU · ${p.camFps} fps` : 'Waiting for phone…';
+    $('svgHubState').textContent = p.online || p.camOnline ? `${p.sampleRateHz} Hz IMU · ${p.camFps} fps` : 'Waiting for phone…';
     $('svgPhoneState').textContent = p.online
-      ? `LIVE · Roll ${p.imu.rollDeg}° · Pitch ${p.imu.pitchDeg}° · Cam ${p.camFps} fps`
-      : 'Phone stream offline';
+      ? `R ${p.imu.rollDeg}° · P ${p.imu.pitchDeg}° · ${p.camFps} fps`
+      : 'Phone offline';
   } catch {
     $('liveDot').className = 'dot warn';
-    $('liveSummary').textContent = 'Server offline';
+    $('liveSummary').textContent = 'Server reloading…';
   }
 }
 poll();

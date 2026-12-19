@@ -501,6 +501,21 @@ class Rig {
     };
   }
 
+  reloadConfig() {
+    delete require.cache[require.resolve('../cdpr_kinematics')];
+    const kin = require('../cdpr_kinematics');
+    this.kinCfg = kin.loadKinematicsConfig();
+    this.boardConfig = loadBoardConfig();
+    const t = kin.getTuning(this.kinCfg);
+    this.homePos = [this.kinCfg.homePos[0], this.kinCfg.homePos[1], t.startZMm];
+    this.homeRot = (this.kinCfg.homeRotDeg || [0, 0, 0]).slice();
+    if (this.connected) {
+      this.sync = new kin.StepSynchronizer(this.kinCfg, this.motors, MAX_RATE_HZ);
+      this.sync.resetHome({ pos: this.pose.pos.slice(), rot: this.pose.rot.slice() });
+    }
+    return { reloaded: true, homeMm: this.homePos, bounds: this.kinCfg.bounds };
+  }
+
   async close() {
     try { this.stopMotion(); } catch {}
     await Promise.all(this.boards.map((b) => (this.sim ? b.client.close() : b.client.close().catch(() => {}))));
