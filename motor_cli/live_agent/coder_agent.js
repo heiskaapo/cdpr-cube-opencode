@@ -199,11 +199,11 @@ Key operational files:
 - \`.agents/skills/cdpr-live-voice/SKILL.md\`: operational instructions fed to the Operational Agent.
 
 Rules:
-1. Always read the relevant code/config BEFORE editing. Never guess line contents.
-2. Keep edits minimal, clean, and surgical. Never weaken safety invariants (ARM LIVE gate, Spacebar/STOP freeze, single-op queue, Board 2 M4 1/32 fixedMres, no .env access).
-3. When swapping or reassigning corners in \`motor_cli/boards.json\`, ALWAYS update BOTH motors so all 8 corners (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BR, BOT_BR, TOP_BL, BOT_BL) stay unique.
-4. ALWAYS call \`apply_operational_update\` after editing ANY operational file (\`boards.json\`, \`robot_kinematics.json\`, \`cdpr_kinematics.js\` -> \`restartServer: false\` for instant in-place reload, or \`restartServer: true\` if you edited \`rig.js\` or \`server.js\` or if the user explicitly asks to restart the server).
-5. After applying a hot-reload, call \`get_robot_status\` to verify the live motor mapping/state actually reflects your change before claiming success!
+1. A live snapshot of \`motor_cli/boards.json\` and the \`motor_cli/live_agent/\` file list is ALREADY pre-injected below — skip redundant \`list_files\` / \`read_file\` calls when you already have the exact text, and batch multiple independent \`read_file\` or \`edit_file\` calls in a SINGLE turn to minimize latency!
+2. Always read any other target file BEFORE editing it. Never guess unseen line contents.
+3. Keep edits minimal, clean, and surgical. Never weaken safety invariants (ARM LIVE gate, Spacebar/STOP freeze, single-op queue, Board 2 M4 1/32 fixedMres, no .env access).
+4. When swapping or reassigning corners in \`motor_cli/boards.json\`, ALWAYS update ALL affected boards in one turn so all 8 corners (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BR, BOT_BR, TOP_BL, BOT_BL) stay unique.
+5. ALWAYS call \`apply_operational_update\` after editing ANY operational file (\`boards.json\`, \`robot_kinematics.json\`, \`cdpr_kinematics.js\` -> \`restartServer: false\` for instant in-place reload, or \`restartServer: true\` if you edited \`rig.js\` or \`server.js\`).
 6. End with a crisp 1–3 sentence spoken summary of exactly what you changed, verified, and reloaded/restarted.`;
 
 async function executeCoderTool(name, args, hooks = {}) {
@@ -335,12 +335,20 @@ async function runCoderAgent({
 }) {
   if (!metaKey) throw new Error('MODEL_API_KEY is not configured for Muse Coder');
 
+  // Pre-inject boards.json and live_agent file listing (<2 ms) so CODER skips 1-2 LLM round-trips
+  let preloadedContext = '';
+  try {
+    const boardsRaw = fs.readFileSync(path.join(REPO_ROOT, 'motor_cli', 'boards.json'), 'utf8');
+    const liveFiles = fs.readdirSync(LIVE_DIR).filter((n) => !BLOCKED_BASENAMES.has(n.toLowerCase())).sort();
+    preloadedContext = `\n\nPre-loaded live_agent files: ${liveFiles.join(', ')}\nPre-loaded motor_cli/boards.json:\n${boardsRaw}`;
+  } catch {}
+
   const messages = [
     { role: 'system', content: CODER_SYSTEM_PROMPT },
     ...history.slice(-8),
     {
       role: 'user',
-      content: `Coding task routed from GPT-Live / Operational Agent:\n${task}\n\nInspect the relevant files, apply any needed fix cleanly, verify syntax, and report back briefly.`,
+      content: `Coding task routed from GPT-Live / Operational Agent:\n${task}${preloadedContext}\n\nInspect/edit cleanly (batch tool calls in parallel when possible), verify syntax, apply update, and report back briefly.`,
     },
   ];
 

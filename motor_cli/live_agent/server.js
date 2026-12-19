@@ -127,7 +127,7 @@ const TOOLS = [
 // ---------------------------------------------------------------- phone hub
 let hubCache = { at: 0, data: null };
 async function phoneSnapshot(forceFresh = false) {
-  if (!forceFresh && hubCache.data && Date.now() - hubCache.at < 500) return hubCache.data;
+  if (!forceFresh && hubCache.data && Date.now() - hubCache.at < 100) return hubCache.data;
   let data = null;
   try {
     const res = await fetch(`${HUB_URL}/api/status`, { signal: AbortSignal.timeout(2000) });
@@ -279,8 +279,8 @@ function startOp(kind, fn) {
 async function waitForOpWithFeedback(op, beforePhone, extra = {}) {
   await op.done;
   if (op.status === 'completed') {
-    // Brief mechanical settle window for IMU/camera to reflect the move
-    await sleep(180);
+    // Fast mechanical settle window (~2-3 IMU frames at 25-30 Hz)
+    await sleep(80);
   }
   const afterPhone = summarizePhone(await phoneSnapshot(true));
   return {
@@ -653,8 +653,8 @@ function scheduleOperationalRestart(reason) {
     try { if (sideband && sideband.ws) sideband.ws.close(); } catch {}
     try { await rig.close(); } catch {}
     server.close(() => process.exit(42));
-    setTimeout(() => process.exit(42), 1500).unref();
-  }, 2600);
+    setTimeout(() => process.exit(42), 1000).unref();
+  }, 1200);
 }
 
 function coderHooks() {
@@ -757,6 +757,12 @@ async function runClientDelegation(delegationId) {
     // Fast-path directly to Muse CODER if the user explicitly asked for software/code modifications
     if (looksLikeCodingRequest(latestText)) {
       agentState.lastRoute = 'coder';
+      sbSend({
+        type: 'session.thinking.append',
+        event_id: `coder_ack_${Date.now()}`,
+        delegation_id: delegationId,
+        content: 'Routing to the Muse Coding Agent now (give a brief 3-5 word acknowledgment like "Checking the code now" while waiting).',
+      });
       const coderRes = await invokeMuseCoder(latestText, history);
       say(coderRes.summary);
       return;
@@ -771,13 +777,18 @@ async function runClientDelegation(delegationId) {
     agentState.ops.lastAt = new Date().toISOString();
     const myAbortGen = delegationAbortGen;
 
+    // Pre-fetch fresh robot + sensor truth locally (<5 ms) so Muse OPS skips
+    // an entire initial get_robot_status LLM round-trip on every voice command.
+    const liveSnap = await executeTool('get_robot_status', {});
+
     const messages = [
       {
         role: 'system',
         content: loadBackendInstructions()
           + `\n\nYou are the **Operational Agent** (Muse Ember 1.1) behind GPT-Live-1.2, running a **closed-loop feedback optimization** runtime (up to ${MAX_OPS_STEPS} tool iterations per request).\n`
           + 'CLOSED-LOOP OPERATING PRINCIPLE:\n'
-          + '- Every motion tool (tighten_cable, jog_robot, move_robot, go_home) waits for completion + settle by default and returns `before`, `after`, and `delta` (IMU rollDeg, pitchDeg, tiltResponseDeg, accelShift, and vision widthPx/angleDeg).\n'
+          + '- A fresh `get_robot_status` snapshot is ALREADY pre-injected below — act directly on turn 1 instead of calling get_robot_status again unless you need a fresh read later.\n'
+          + '- Every motion tool (tighten_cable, jog_robot, move_robot, go_home) waits for completion + 80 ms settle by default and returns `before`, `after`, and `delta` (IMU rollDeg, pitchDeg, tiltResponseDeg, accelShift, and vision widthPx/angleDeg).\n'
           + '- For multi-step goals (tensioning cables, leveling the cradle, centering on rails/vision, careful repositioning), DO NOT make one blind tweak and stop to predict what could happen next. Instead, ITERATE in a closed loop: act in small steps -> inspect the returned IMU/vision delta -> adjust the next cable or axis -> repeat until sensors/camera VERIFY the goal is actually achieved (or explain why a sensor is offline or a limit was reached).\n'
           + '- For tensioning all cables: probe/tighten cables individually (1..8) in small 1-3 mm steps and watch `delta.tiltResponseDeg` / `delta.accelShift` (near-zero delta = still slack; measurable tilt/accel shift = taut). Keep tightening slack cables and balancing tilt until cables respond and tilt stays controlled; inspect `look_at_robot_camera` when helpful.\n'
           + '- During long loops (>3 actions), call `report_progress` periodically with a brief 1-sentence update so the operator hears live progress while you keep iterating.\n'
@@ -785,7 +796,10 @@ async function runClientDelegation(delegationId) {
           + '- Keep your final spoken reply to 1-3 crisp sentences with verified sensor numbers as plain digits.',
       },
       ...history,
-      { role: 'user', content: 'Handle the latest user request now using closed-loop feedback verification, or route_to_coding_agent if it is a software/code modification.' },
+      {
+        role: 'user',
+        content: `Pre-injected live get_robot_status snapshot (fresh right now):\n${JSON.stringify(liveSnap)}\n\nHandle the latest user request now using closed-loop feedback verification, or route_to_coding_agent if it is a software/code modification.`,
+      },
     ];
     let finalText = '';
     for (let step = 0; step < MAX_OPS_STEPS; step++) {
@@ -958,7 +972,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/status') {
       const phone = summarizePhone(await phoneSnapshot());
-      return sendJson(res, { rig: rig.status(), phone, armed, mode: rig.sim ? 'SIM' : 'LIVE', apiKey: Boolean(API_KEY), agents: agentState });
+      let uiVersion = 0;
+      try { uiVersion = Math.floor(fs.statSync(path.join(__dirname, 'index.html')).mtimeMs); } catch {}
+      return sendJson(res, { rig: rig.status(), phone, armed, mode: rig.sim ? 'SIM' : 'LIVE', apiKey: Boolean(API_KEY), agents: agentState, uiVersion });
     }
     if (p === '/api/camera.mjpg') return proxyHubStream(req, res);
     if (p === '/api/camera/frame.jpg') {

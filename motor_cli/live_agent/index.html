@@ -455,6 +455,7 @@ fetch('/api/geometry').then((r) => r.json()).then(buildMiniRobot).catch(() => bu
 let health = null;
 let heldState = true;
 let lastShownProgress = '';
+let knownUiVersion = 0;
 
 $('drawerBtn').addEventListener('click', () => {
   $('drawer').classList.toggle('hidden');
@@ -465,6 +466,13 @@ async function pollStatus() {
   try {
     const s = await (await fetch('/api/status', { cache: 'no-store' })).json();
     health = s;
+    if (s.uiVersion) {
+      if (knownUiVersion && s.uiVersion !== knownUiVersion && !callActive) {
+        location.reload();
+        return;
+      }
+      knownUiVersion = s.uiVersion;
+    }
     const pill = $('modePill');
     pill.textContent = s.mode === 'SIM' ? 'SIM' : (s.armed ? 'LIVE · ARMED' : 'LIVE');
     pill.className = 'pill glass ' + (s.mode === 'SIM' ? 'sim' : (s.armed ? 'armed' : 'live'));
@@ -528,7 +536,7 @@ async function pollStatus() {
       : 'phone offline';
   } catch {}
 }
-setInterval(pollStatus, 400);
+setInterval(pollStatus, 120);
 
 // ------------------------------------------------------------ emergency stop
 async function triggerStop(source) {
