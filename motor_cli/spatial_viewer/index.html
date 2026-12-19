@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>CDPR 3D Spatial View</title>
+  <title>CDPR · Robot and rail detection</title>
   <script type="importmap">
     {
       "imports": {
@@ -36,77 +36,6 @@
     .dim { color: #94a3b8; }
     .val { color: #e2e8f0; font-weight: 600; }
 
-    #camWrap {
-      position: fixed; right: 16px; bottom: 16px;
-      width: 300px; aspect-ratio: 16 / 9;
-      background: rgba(7, 11, 18, 0.85);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 14px;
-      overflow: hidden;
-      cursor: pointer;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-      transition: width 0.2s ease;
-      display: flex; align-items: center; justify-content: center;
-    }
-    #camWrap.expanded { width: min(58vw, 680px); }
-    #stream {
-      width: 100%; height: 100%;
-      object-fit: contain; display: block;
-      opacity: 0; transition: opacity 0.2s ease;
-      background: #070b12;
-    }
-    #stream.live { opacity: 1; }
-    #cvOverlay {
-      position: absolute; inset: 0;
-      width: 100%; height: 100%;
-      pointer-events: none;
-    }
-    #saveHomeBtn {
-      position: absolute; right: 8px; bottom: 8px;
-      padding: 4px 10px; border-radius: 999px;
-      background: rgba(7, 11, 18, 0.72);
-      backdrop-filter: blur(6px);
-      border: 1px solid rgba(56, 189, 248, 0.4);
-      color: #38bdf8; font-size: 11px; font-weight: 600;
-      cursor: pointer; z-index: 2;
-    }
-    #saveHomeBtn:hover { background: rgba(56, 189, 248, 0.2); }
-    #cvInfo {
-      position: absolute; left: 8px; bottom: 8px;
-      padding: 3px 8px; border-radius: 999px;
-      background: rgba(7, 11, 18, 0.65);
-      backdrop-filter: blur(6px);
-      font-size: 10px; color: #94a3b8;
-      font-variant-numeric: tabular-nums;
-      pointer-events: none;
-    }
-    #camWait {
-      position: absolute; inset: 0;
-      display: flex; flex-direction: column;
-      align-items: center; justify-content: center;
-      gap: 6px; padding: 12px; text-align: center;
-      color: #94a3b8; font-size: 11px;
-    }
-    #camWait.hidden { display: none; }
-    #camUrl {
-      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-      color: #38bdf8; font-size: 10px;
-      word-break: break-all; max-width: 92%;
-    }
-    #camBadge {
-      position: absolute; top: 8px; left: 8px;
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 3px 8px; border-radius: 999px;
-      background: rgba(7, 11, 18, 0.65);
-      backdrop-filter: blur(6px);
-      font-size: 11px; font-variant-numeric: tabular-nums;
-      pointer-events: none;
-    }
-    .hint {
-      position: fixed; left: 16px; bottom: 16px;
-      font-size: 11px; color: rgba(148, 163, 184, 0.7);
-      pointer-events: none;
-    }
     #calCard {
       position: fixed; top: 14px; right: 16px;
       width: 248px; padding: 10px 12px;
@@ -135,10 +64,31 @@
     .mBar { width: 100%; min-height: 3px; border-radius: 2px; background: #334155; transition: height 0.2s ease, background 0.2s ease; }
     .mLbl { font-size: 8px; color: #64748b; }
     #calNote { font-size: 10px; color: #cbd5e1; border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 5px; display: none; }
+    body { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1px; background:#25303f; }
+    section { position:relative; min-width:0; display:grid; grid-template-rows:54px minmax(0,1fr) 48px; background:#070b12; }
+    header,footer { display:flex; align-items:center; gap:9px; padding:0 16px; }
+    header { font-size:14px; font-weight:600; border-bottom:1px solid #1b2532; }
+    header small { color:#71839c; font:12px monospace; }
+    footer { border-top:1px solid #1b2532; color:#a5b3c5; font-size:12px; justify-content:space-between; }
+    #scene,#camWrap,#processed { position:relative; overflow:hidden; min-height:0; }
+    #scene canvas,#stream,#cvOverlay { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+    #camBadge,#cvInfo { margin-left:auto; display:flex; align-items:center; gap:6px; color:#a9bace; font-size:12px; }
+    #camWait { position:absolute; inset:0; display:grid; place-content:center; text-align:center; font-size:12px; color:#94a3b8; overflow-wrap:anywhere; background:#070b12; }
+    #camWait.hidden { display:none; }
+    .pill { position:absolute; top:68px; max-width:calc(100% - 28px); flex-wrap:wrap; border-radius:12px; }
+    #calCard { position:absolute; top:auto; bottom:62px; left:14px; right:auto; max-width:90%; }
+    #calCard:not(.active) { display:none; }
+    #calMotors:empty {display:none}
+    button { color:#cae2fc; border:1px solid #354558; background:#101a28; padding:5px 10px; border-radius:8px; cursor:pointer; }
+    #cvInfo {color:#fbbf24}
+    #cvInfo.locked {color:#4adea0}
+    @media(max-width:760px) {
+      body { overflow:auto; grid-template-columns:1fr; grid-auto-rows:85dvh; }
+    }
   </style>
 </head>
 <body>
-  <div id="scene"></div>
+  <section><header><small>01</small>Robot pose</header><div id="scene"></div>
 
   <div class="pill">
     <span id="dot" class="dot"></span>
@@ -147,21 +97,6 @@
     <span>Z <span id="pz" class="val">132.5</span> <span class="dim">mm</span></span>
     <span class="sep">│</span>
     <span id="tilt" class="dim">R 0.0° · P 0.0°</span>
-  </div>
-
-  <div id="camWrap" title="Click to resize camera feed">
-    <img id="stream" alt="Phone Camera" src="/api/cam.mjpg" />
-    <canvas id="cvOverlay"></canvas>
-    <div id="camWait">
-      <div>Phone camera waiting…</div>
-      <div id="camUrl">—</div>
-    </div>
-    <div id="camBadge">
-      <span id="camDot" class="dot"></span>
-      <span id="camFps">Waiting</span>
-    </div>
-    <div id="cvInfo">Beam —</div>
-    <button id="saveHomeBtn" type="button">Save Home</button>
   </div>
 
   <div id="calCard">
@@ -173,11 +108,26 @@
     <div id="calMsg">Press H in cdpr to auto-tension, probe, center &amp; level.</div>
     <div id="calMotors"></div>
     <div id="calNote"></div>
-    <a id="calLink" href="/learn" target="_blank">Reeling Data ↗</a>
+
   </div>
 
-  <div class="hint">Drag to orbit · Scroll to zoom · Click camera to resize</div>
 
+    <footer>Drag to orbit · Scroll to zoom <a id="calLink" href="/learn" target="_blank">Reeling data ↗</a></footer>
+  </section>
+  <section>
+    <header><small>02</small>Camera <span id="camBadge"><i id="camDot" class="dot"></i><span id="camFps">Waiting</span></span></header>
+    <div id="camWrap">
+      <img id="stream" alt="Unmodified phone camera" src="/api/cam.mjpg" />
+      <div id="camWait">Waiting for phone<div id="camUrl"></div></div>
+    </div>
+    <footer><span id="resolution">Original feed</span><button id="saveHomeBtn">Save Home</button></footer>
+  </section>
+  <section>
+    <header><small>03</small>Rail detection <span id="cvInfo" role="status">Waiting</span></header>
+    <div id="processed"><canvas id="cvOverlay"></canvas></div>
+    <footer><span id="railDetail">Searching</span><span id="mark"></span></footer>
+  </section>
+  <script src="/vendor/rail_tracker.js?v=2"></script>
   <script type="module">
     import * as THREE from 'three';
     import { OrbitControls } from '/vendor/OrbitControls.js';
@@ -191,12 +141,12 @@
     scene.background = new THREE.Color(0x070b12);
     scene.fog = new THREE.FogExp2(0x070b12, 0.35);
 
-    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.01, 20);
-    camera.position.set(0.68, 0.32, 0.62);
+    const camera = new THREE.PerspectiveCamera(44, wrap.clientWidth / wrap.clientHeight, 0.01, 20);
+    camera.position.set(0.68, 0.32, 0.62).multiplyScalar(Math.max(1,1.14/camera.aspect));
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(wrap.clientWidth, wrap.clientHeight);
     wrap.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -351,27 +301,6 @@
       return { sp, tex, c, ctx };
     }
 
-    function updateLabelSprite(entry, text, color = '#e2e8f0') {
-      if (entry.lastText === text && entry.lastColor === color) return;
-      entry.lastText = text;
-      entry.lastColor = color;
-      const { ctx, c, tex } = entry;
-      ctx.clearRect(0, 0, c.width, c.height);
-      ctx.font = 'bold 28px ui-monospace, SFMono-Regular, Consolas, monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(7, 11, 18, 0.76)';
-      ctx.beginPath();
-      ctx.roundRect(10, 8, 236, 48, 12);
-      ctx.fill();
-      ctx.strokeStyle = color === '#facc15' ? 'rgba(250, 204, 21, 0.65)' : 'rgba(255, 255, 255, 0.16)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle = color;
-      ctx.fillText(text, 128, 33);
-      tex.needsUpdate = true;
-    }
-
     for (const id of ids) {
       const spec = pList[id];
       pulleySpecs[id] = spec;
@@ -395,6 +324,27 @@
       cableGroup.add(line);
       cableMeshes[id] = { line, mat, spec, lbl };
     }
+    }
+
+    function updateLabelSprite(entry, text, color = '#e2e8f0') {
+      if (entry.lastText === text && entry.lastColor === color) return;
+      entry.lastText = text;
+      entry.lastColor = color;
+      const { ctx, c, tex } = entry;
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.font = 'bold 28px ui-monospace, SFMono-Regular, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(7, 11, 18, 0.76)';
+      ctx.beginPath();
+      ctx.roundRect(10, 8, 236, 48, 12);
+      ctx.fill();
+      ctx.strokeStyle = color === '#facc15' ? 'rgba(250, 204, 21, 0.65)' : 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.fillText(text, 128, 33);
+      tex.needsUpdate = true;
     }
 
     function updateScene(s) {
@@ -518,14 +468,17 @@
         camDot.classList.add('live');
         camFps.textContent = `${s.camFps} FPS`;
         camWait.classList.add('hidden');
+        if(s.frameSeq!==frameSeq) {frameSeq=s.frameSeq; lastFrame=performance.now();}
+        document.getElementById('resolution').textContent=stream.naturalWidth+' × '+stream.naturalHeight;
         stream.classList.add('live');
       } else {
-        camDot.classList.remove('live');
+        camWait.classList.remove('hidden'); camDot.classList.remove('live');
         camFps.textContent = 'Waiting';
       }
 
       // Live calibration progress graphics card
       const cal = s.calibration;
+      document.getElementById('calCard').classList.toggle('active',!!cal && cal.progress<100 && !['idle','done','aborted'].includes(cal.phase));
       if (cal) {
         const phase = String(cal.phase || 'idle');
         document.getElementById('calTitle').textContent = `Cal · ${phase}`;
@@ -553,428 +506,95 @@
       }
     }
 
-    document.getElementById('camWrap').addEventListener('click', (e) => {
-      if (e.target.id === 'saveHomeBtn') return;
-      document.getElementById('camWrap').classList.toggle('expanded');
-    });
     document.getElementById('saveHomeBtn').addEventListener('click', async (e) => {
       e.stopPropagation();
       const btn = e.currentTarget;
       try {
         const res = await fetch('/api/vision/save-home', { method: 'POST' });
-        if (res.ok) {
-          const j = await res.json();
-          savedTarget = j.target;
-          btn.textContent = 'Saved ✓';
-          setTimeout(() => { btn.textContent = 'Save Home'; }, 1400);
-        }
-      } catch {}
-    });
-    document.getElementById('stream').addEventListener('load', () => {
-      document.getElementById('stream').classList.add('live');
-      document.getElementById('camWait').classList.add('hidden');
+        btn.textContent=res.ok?'Saved ✓':'Home unavailable';
+      } catch { btn.textContent='Offline'; }
+      setTimeout(()=>{btn.textContent='Save Home';},1800);
     });
 
-    // -----------------------------------------------------------------------
-    // Live 3030 Aluminum Extrusion Beam Vision Tracker (pure HTML5 Canvas)
-    // Tuned for bright silver 3030 beam with center T-slot groove on dark table:
-    //   1. Keeps exact native aspect ratio (works for both portrait & landscape)
-    //   2. Finds strongest OUTER dark->bright top edge & bright->dark bottom edge
-    //      using signed vertical gradient (bridges right across the center T-slot!)
-    //   3. Outlier-rejected linear fit ignores wires crossing underneath
-    //   4. Maps drawn overlay lines into exact object-fit:contain image rect
-    // -----------------------------------------------------------------------
-    const cvCanvas = document.createElement('canvas');
-    const cvCtx = cvCanvas.getContext('2d', { willReadFrequently: true });
-    const overlay = document.getElementById('cvOverlay');
-    const ovCtx = overlay.getContext('2d');
-    const cvInfo = document.getElementById('cvInfo');
-    let savedTarget = null;
-    let lastVisionPost = 0;
-
-    function median(arr) {
-      if (!arr.length) return 0;
-      const s = arr.slice().sort((a, b) => a - b);
-      const m = s.length >> 1;
-      return s.length & 1 ? s[m] : (s[m - 1] + s[m]) / 2;
-    }
-
-    function fitLine(pts) {
-      const n = pts.length;
-      if (n < 3) return null;
-      let sx = 0, sy = 0, sxx = 0, sxy = 0;
-      for (const [x, y] of pts) { sx += x; sy += y; sxx += x * x; sxy += x * y; }
-      const d = n * sxx - sx * sx;
-      if (Math.abs(d) < 1e-6) return null;
-      const m = (n * sxy - sx * sy) / d;
-      const b = (sy - m * sx) / n;
-      return { m, b };
-    }
-
-    function fitRobustLine(pts, tolPx = 3.5) {
-      if (pts.length < 4) return fitLine(pts);
-      const medY = median(pts.map((p) => p[1]));
-      const inliers = pts.filter((p) => Math.abs(p[1] - medY) <= Math.max(tolPx * 3, 10));
-      const f1 = fitLine(inliers.length >= 3 ? inliers : pts);
-      if (!f1) return null;
-      const refined = pts.filter((p) => Math.abs(p[1] - (f1.m * p[0] + f1.b)) <= tolPx);
-      return fitLine(refined.length >= 3 ? refined : inliers.length >= 3 ? inliers : pts);
-    }
-
-    let rails;
-    function detectBeam() {
-      const img = document.getElementById('stream');
-      if (!img.classList.contains('live') || !img.naturalWidth || !img.naturalHeight) return;
-
-      // Preserve exact native aspect ratio at ~200px max dimension (fast & crisp)
-      const natW = img.naturalWidth, natH = img.naturalHeight;
-      const scale = Math.min(1, 220 / Math.max(natW, natH));
-      const W = Math.max(40, Math.round(natW * scale));
-      const H = Math.max(40, Math.round(natH * scale));
-      if (cvCanvas.width !== W || cvCanvas.height !== H) {
-        cvCanvas.width = W;
-        cvCanvas.height = H;
-      }
-      try {
-        cvCtx.drawImage(img, 0, 0, W, H);
-      } catch {
+    // Process a copy of the current MJPEG image locally. The phone and motor
+    // telemetry are independent of this diagnostic overlay.
+    const streamImage=document.getElementById('stream');
+    const overlay=document.getElementById('cvOverlay');
+    const ctx=overlay.getContext('2d',{willReadFrequently:true});
+    const info=document.getElementById('cvInfo');
+    const detail=document.getElementById('railDetail');
+    let lastFrame=0, frameSeq=0, painted=-1;
+    function drawSelection() {
+      const w=streamImage.naturalWidth,h=streamImage.naturalHeight;
+      if(!w || !h || performance.now()-lastFrame>1500) {
+        ctx.clearRect(0,0,overlay.width,overlay.height);
+        info.classList.remove('locked');
+        info.textContent='Waiting for video';
+        detail.textContent='No live frame'; document.getElementById('mark').textContent='';
+        painted=-1;
         return;
       }
-
-      const data = cvCtx.getImageData(0, 0, W, H).data;
-      const rawLuma = (x, y) => {
-        const i = (y * W + x) * 4;
-        return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      };
-
-      const topPts = [];
-      const botPts = [];
-      const numCols = 16;
-      const yStart = Math.round(H * 0.06);
-      const yEnd = Math.round(H * 0.91); // skip very bottom frame rail edge
-
-      for (let c = 0; c < numCols; c++) {
-        const x = Math.round(W * (0.08 + (0.84 * c) / (numCols - 1)));
-        const col = new Float32Array(H);
-        let minV = 255, maxV = 0;
-        for (let y = 0; y < H; y++) {
-          // 3-pixel horizontal average to suppress wires & sensor noise
-          const x0 = Math.max(0, x - 1), x1 = Math.min(W - 1, x + 1);
-          const v = (rawLuma(x0, y) + rawLuma(x, y) + rawLuma(x1, y)) / 3;
-          col[y] = v;
-          if (y >= yStart && y <= yEnd) {
-            if (v < minV) minV = v;
-            if (v > maxV) maxV = v;
-          }
-        }
-        const contrast = maxV - minV;
-        if (contrast < 35) continue;
-
-        // Compute bright-aluminum threshold (upper part of dark-table vs bright-bar range)
-        const beamThresh = minV + contrast * 0.45;
-        const gradThresh = Math.max(12, contrast * 0.18);
-
-        // Find the outermost dark->bright (top) edge above a sustained bright aluminum region
-        let topY = -1;
-        for (let y = yStart + 3; y < yEnd - 8; y++) {
-          const g = (col[y + 1] + col[y + 2]) - (col[y - 2] + col[y - 1]);
-          if (g > gradThresh && col[y - 3] < beamThresh && col[y + 3] >= beamThresh) {
-            // Confirm it's genuinely the outer beam lip (sustained bright aluminum, not a glare speck)
-            let brightCount = 0;
-            for (let k = 2; k <= 7 && y + k < H; k++) {
-              if (col[y + k] >= beamThresh) brightCount++;
-            }
-            if (brightCount >= 4) {
-              // Sub-pixel refine around peak gradient
-              let bestY = y, bestG = g;
-              for (let k = Math.max(yStart + 2, y - 2); k <= Math.min(yEnd - 4, y + 2); k++) {
-                const gk = (col[k + 1] + col[k + 2]) - (col[k - 2] + col[k - 1]);
-                if (gk > bestG) { bestG = gk; bestY = k; }
-              }
-              topY = bestY;
-              break;
-            }
-          }
-        }
-        if (topY < 0) continue;
-
-        // Find the strongest bright->dark (bottom) edge below topY (bridges cleanly over the center T-slot!)
-        const minBeamH = Math.max(8, Math.round(H * 0.06));
-        const maxBeamH = Math.round(H * 0.55);
-        let bestBotY = -1, bestBotScore = -1;
-        for (let y = topY + minBeamH; y <= Math.min(yEnd - 3, topY + maxBeamH); y++) {
-          const gNeg = (col[y - 2] + col[y - 1]) - (col[y + 1] + col[y + 2]);
-          if (gNeg > gradThresh && col[y - 3] >= beamThresh && col[y + 3] < beamThresh) {
-            // Confirm dark table continues below (not the inner T-slot, which pops back bright!)
-            let darkBelow = 0;
-            for (let k = 3; k <= 12 && y + k < H; k++) {
-              if (col[y + k] < beamThresh) darkBelow++;
-            }
-            const score = gNeg * (0.5 + darkBelow / 10);
-            if (darkBelow >= 6 && score > bestBotScore) {
-              bestBotScore = score;
-              bestBotY = y;
-            }
-          }
-        }
-        if (bestBotY > topY) {
-          topPts.push([x, topY]);
-          botPts.push([x, bestBotY]);
+      if(painted===frameSeq) return;
+      if(overlay.width!==w || overlay.height!==h) {
+        overlay.width=w; overlay.height=h;
+      }
+      ctx.drawImage(streamImage,0,0,w,h);
+      const pixels=ctx.getImageData(0,0,w,h);
+      const rails=trackRails(pixels);
+      const {data}=pixels;
+      const colors=[[32,224,193],[125,156,255]];
+      // Only tint metal-colored pixels inside the fitted rail strips.
+      for(let x=0;x<w;x++) {
+        const at=e=>e.y+(x-w/2)*e.m;
+        const top=rails.pair?at(rails.a):-1;
+        const bottom=rails.pair?at(rails.b):h;
+        const start=rails.a?.outer?at(rails.a.outer):top-rails.widthPx;
+        const end=rails.b?.outer?at(rails.b.outer):bottom+rails.widthPx;
+        for(let y=0;y<h;y++) {
+          const i=(y*w+x)*4;
+          const tint=y>=start && y<=top?colors[0]:y>=bottom && y<=end?colors[1]:null;
+          const r=data[i],g=data[i+1],b=data[i+2],l=(r+2*g+b)/4;
+          const selected=tint && l>64 && Math.max(r,g,b)-Math.min(r,g,b)<l*.44+10 && Math.abs(r-g)<l*.21+6;
+          for(let c=0;c<3;c++) data[i+c]=selected ? .43*data[i+c]+.57*tint[c] : .32*data[i+c];
         }
       }
-
-      // Compute exact drawn image rect for object-fit:contain so overlay lines match pixel-for-pixel
-      const cw = overlay.clientWidth || W;
-      const ch = overlay.clientHeight || H;
-      overlay.width = cw;
-      overlay.height = ch;
-      ovCtx.clearRect(0, 0, cw, ch);
-
-      const imgAspect = natW / natH;
-      const boxAspect = cw / ch;
-      let drawW, drawH, offX, offY;
-      if (imgAspect > boxAspect) {
-        drawW = cw;
-        drawH = cw / imgAspect;
-        offX = 0;
-        offY = (ch - drawH) / 2;
-      } else {
-        drawH = ch;
-        drawW = ch * imgAspect;
-        offX = (cw - drawW) / 2;
-        offY = 0;
-      }
-      const mapX = (x) => offX + (x / W) * drawW;
-      const mapY = (y) => offY + (y / H) * drawH;
-
-      if (rails) {
-        cvInfo.textContent = rails.pair
-          ? 'Gap '+rails.gap.toFixed(1)+' px / 30 mm = '+rails.widthPx+' px / '+(rails.cross?'Blue + locked':'Seeking +')
-          : 'Seeking both rails';
-        if (!rails.pair) return;
-        ovCtx.strokeStyle='#38efcb';
-        ovCtx.lineWidth=2;
-        for (const edge of [rails.a,rails.b]) {
-          ovCtx.beginPath();
-          for(const k of [-.5,.5]) ovCtx.lineTo(offX+(k+.5)*drawW,offY+(edge.y+edge.m*k*rails.w)*drawH/rails.h);
-          ovCtx.stroke();
-        }
+      ctx.putImageData(pixels,0,0);
+      info.classList.toggle('locked',rails.pair);
+      info.textContent=rails.pair?'Both rails detected':'No rail pair';
+      detail.textContent=rails.pair?'Gap '+rails.gap.toFixed(1)+' px':'Searching for two rails';
+      document.getElementById('mark').textContent=rails.cross?'Blue + detected':'No blue +';
+      if(rails.pair) {
+        ctx.lineWidth=Math.max(3,w/160);
+        [rails.a,rails.b].forEach((edge,i)=>{
+          ctx.strokeStyle='rgb('+colors[i].join(',')+')';
+          for(const e of [edge,edge.outer].filter(Boolean)) {
+            ctx.beginPath(); ctx.moveTo(0,e.y-w/2*e.m); ctx.lineTo(w,e.y+w/2*e.m); ctx.stroke();
+          }
+        });
         if(rails.cross) {
-          ovCtx.beginPath();
-          ovCtx.arc(offX+rails.cross.x*drawW/rails.w,offY+rails.cross.y*drawH/rails.h,10,0,Math.PI*2);
-          ovCtx.stroke();
+          ctx.strokeStyle='#ffdc59';
+          ctx.beginPath(); ctx.arc(rails.cross.x,rails.cross.y,w*.035,0,2*Math.PI); ctx.stroke();
         }
-        return;
       }
-      // Draw saved Home target horizontal edge guides (dashed green = perfect straight beam)
-      if (savedTarget) {
-        const tTop = (savedTarget.topEdgeY ?? (savedTarget.centerY - 0.1)) * drawH;
-        const tBot = (savedTarget.botEdgeY ?? (savedTarget.centerY + 0.1)) * drawH;
-        const rad = (savedTarget.angleDeg * Math.PI) / 180;
-        const dy = Math.tan(rad) * (drawW / 2);
-        ovCtx.save();
-        ovCtx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
-        ovCtx.setLineDash([6, 4]);
-        ovCtx.lineWidth = 1.5;
-        ovCtx.beginPath();
-        ovCtx.moveTo(offX, offY + tTop - dy); ovCtx.lineTo(offX + drawW, offY + tTop + dy);
-        ovCtx.moveTo(offX, offY + tBot - dy); ovCtx.lineTo(offX + drawW, offY + tBot + dy);
-        ovCtx.stroke();
-        ovCtx.restore();
-      }
-
-      const fTop = fitRobustLine(topPts);
-      const fBot = fitRobustLine(botPts);
-      let payload = {
-        ok: false,
-        angleDeg: 0,
-        centerY: 0.5,
-        topEdgeY: 0.4,
-        botEdgeY: 0.6,
-        widthPx: 0,
-        taperPx: 0,
-        confidence: Number((topPts.length / numCols).toFixed(2)),
-        cross: { ok: false, x: 0.5, y: 0.5, area: 0 },
-      };
-
-      if (fTop && fBot && topPts.length >= 4) {
-        const yTL = fTop.b, yTR = fTop.m * W + fTop.b;
-        const yBL = fBot.b, yBR = fBot.m * W + fBot.b;
-        const wL = yBL - yTL;
-        const wR = yBR - yTR;
-        const midSlope = (fTop.m + fBot.m) / 2;
-        const angleDeg = (Math.atan(midSlope) * 180) / Math.PI;
-        const centerY = ((yTL + yTR + yBL + yBR) / 4) / H;
-        const widthPx = (wL + wR) / 2;
-        const taperPx = wR - wL;
-        const ok = widthPx >= H * 0.05 && widthPx <= H * 0.6;
-
-        // Detect blue/dark '+' crosshair mark drawn on the bright aluminum beam lips
-        // (avoids the dark center T-slot groove by checking local contrast within top/bot lip bands)
-        let cross = { ok: false, x: 0.5, y: centerY, area: 0 };
-        if (ok) {
-          const xMinC = Math.round(W * 0.08);
-          const xMaxC = Math.round(W * 0.92);
-          // Collect ink-like pixels in the upper lip (5..34% of beam height) and lower lip (66..95%)
-          const lipBands = [[0.06, 0.34], [0.66, 0.94]];
-          let sumW = 0, sumX = 0, sumY = 0, inkCount = 0;
-          const inkPts = [];
-          for (const [f0, f1] of lipBands) {
-            // Compute median bright aluminum RGB in this band
-            const lumas = [];
-            for (let x = xMinC; x <= xMaxC; x += 2) {
-              const tY = fTop.m * x + fTop.b;
-              const bY = fBot.m * x + fBot.b;
-              const bh = bY - tY;
-              const yA = Math.max(0, Math.round(tY + bh * f0));
-              const yB = Math.min(H - 1, Math.round(tY + bh * f1));
-              for (let y = yA; y <= yB; y += 2) {
-                lumas.push(rawLuma(x, y));
-              }
-            }
-            const refLuma = median(lumas);
-            if (refLuma < 80) continue;
-            for (let x = xMinC; x <= xMaxC; x++) {
-              const tY = fTop.m * x + fTop.b;
-              const bY = fBot.m * x + fBot.b;
-              const bh = bY - tY;
-              const yA = Math.max(0, Math.round(tY + bh * f0));
-              const yB = Math.min(H - 1, Math.round(tY + bh * f1));
-              for (let y = yA; y <= yB; y++) {
-                const i = (y * W + x) * 4;
-                const r = data[i], g = data[i + 1], b = data[i + 2];
-                const l = 0.299 * r + 0.587 * g + 0.114 * b;
-                const darkDrop = refLuma - l;
-                const blueBias = b - r; // sharpie blue/black ink stands out strongly vs neutral silver
-                if (darkDrop > 32 || (darkDrop > 16 && blueBias > 10)) {
-                  const wt = darkDrop + Math.max(0, blueBias) * 2;
-                  inkPts.push({ x, y, wt });
-                }
-              }
-            }
-          }
-          if (inkPts.length >= 4) {
-            // Robust cluster around median X/Y to ignore stray edge specks
-            const medX = median(inkPts.map((p) => p.x));
-            const medY = median(inkPts.map((p) => p.y));
-            const clusterR = Math.max(12, widthPx * 0.65);
-            for (const p of inkPts) {
-              if (Math.abs(p.x - medX) <= clusterR && Math.abs(p.y - medY) <= clusterR) {
-                sumW += p.wt;
-                sumX += p.x * p.wt;
-                sumY += p.y * p.wt;
-                inkCount++;
-              }
-            }
-            if (inkCount >= 4 && sumW > 0) {
-              cross = {
-                ok: true,
-                x: Number(((sumX / sumW) / W).toFixed(4)),
-                y: Number(((sumY / sumW) / H).toFixed(4)),
-                area: inkCount,
-              };
-            }
-          }
-        }
-
-        const topEdgeY = ((yTL + yTR) / 2) / H;
-        const botEdgeY = ((yBL + yBR) / 2) / H;
-        // Report width scaled to native image pixels (so mm/px is resolution-independent)
-        const nativeScale = natH / H;
-        payload = {
-          ok,
-          angleDeg: Number(angleDeg.toFixed(2)),
-          centerY: Number(centerY.toFixed(4)),
-          topEdgeY: Number(topEdgeY.toFixed(4)),
-          botEdgeY: Number(botEdgeY.toFixed(4)),
-          widthPx: Number((widthPx * nativeScale).toFixed(1)),
-          taperPx: Number((taperPx * nativeScale).toFixed(2)),
-          confidence: Number((topPts.length / numCols).toFixed(2)),
-          cross,
-        };
-
-        // Draw vertical X-center reference line (subtle dashed white)
-        ovCtx.save();
-        ovCtx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-        ovCtx.lineWidth = 1.0;
-        ovCtx.setLineDash([4, 4]);
-        ovCtx.beginPath();
-        ovCtx.moveTo(offX + drawW / 2, offY);
-        ovCtx.lineTo(offX + drawW / 2, offY + drawH);
-        ovCtx.stroke();
-        ovCtx.restore();
-
-        // Draw detected outer top & bottom beam edges + faint centerline
-        ovCtx.save();
-        ovCtx.strokeStyle = ok ? 'rgba(56, 189, 248, 0.95)' : 'rgba(250, 204, 21, 0.85)';
-        ovCtx.lineWidth = 2.0;
-        ovCtx.beginPath();
-        ovCtx.moveTo(mapX(0), mapY(yTL)); ovCtx.lineTo(mapX(W), mapY(yTR));
-        ovCtx.moveTo(mapX(0), mapY(yBL)); ovCtx.lineTo(mapX(W), mapY(yBR));
-        ovCtx.stroke();
-        // Thin centerline
-        ovCtx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-        ovCtx.lineWidth = 1.0;
-        ovCtx.setLineDash([4, 4]);
-        ovCtx.beginPath();
-        ovCtx.moveTo(mapX(0), mapY((yTL + yBL) / 2));
-        ovCtx.lineTo(mapX(W), mapY((yTR + yBR) / 2));
-        ovCtx.stroke();
-        ovCtx.restore();
-
-        // Draw detected '+' crosshair reticle (bright yellow/green when centered)
-        if (cross.ok) {
-          const cx = offX + cross.x * drawW;
-          const cy = offY + cross.y * drawH;
-          const centered = Math.abs(cross.x - 0.5) < 0.03;
-          ovCtx.save();
-          ovCtx.strokeStyle = centered ? '#34d399' : '#facc15';
-          ovCtx.lineWidth = 2.0;
-          ovCtx.beginPath();
-          ovCtx.arc(cx, cy, 8, 0, Math.PI * 2);
-          ovCtx.moveTo(cx - 13, cy); ovCtx.lineTo(cx + 13, cy);
-          ovCtx.moveTo(cx, cy - 13); ovCtx.lineTo(cx, cy + 13);
-          ovCtx.stroke();
-          ovCtx.restore();
-        }
-
-        const natWidthPx = widthPx * nativeScale;
-        const mmPerPx = ok ? (30.0 / natWidthPx).toFixed(2) : '—';
-        const crossTxt = cross.ok ? `  +x=${(cross.x * 100).toFixed(0)}%` : '';
-        cvInfo.textContent = ok
-          ? `30mm=${natWidthPx.toFixed(0)}px (${mmPerPx})  ${angleDeg >= 0 ? '+' : ''}${angleDeg.toFixed(1)}°${crossTxt}`
-          : 'Beam low conf';
-      } else {
-        cvInfo.textContent = 'No beam detected';
-      }
-
-      const now = performance.now();
-      if (now - lastVisionPost > 100) {
-        lastVisionPost = now;
-        fetch('/api/vision', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }).then((r) => r.json()).then((j) => {
-          if (j && j.target) savedTarget = j.target;
-        }).catch(() => {});
-      }
+      painted=frameSeq;
     }
-    setInterval(detectBeam, 100);
+    setInterval(drawSelection,100);
 
     async function poll() {
       try {
         const res = await fetch('/api/status', { cache: 'no-store' });
-        if (res.ok) { const status=await res.json(); rails=status.camOnline && status.rails; updateScene(status); }
-      } catch {}
+        if (res.ok) { const status=await res.json(); updateScene(status); }
+      } catch (e) { console.error(e.stack); }
       setTimeout(poll, 80);
     }
     poll();
 
     window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
+      const previous=camera.aspect;
+      camera.aspect = wrap.clientWidth / wrap.clientHeight;
+      camera.position.multiplyScalar(Math.max(1,1.14/camera.aspect)/Math.max(1,1.14/previous));
       camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setSize(wrap.clientWidth, wrap.clientHeight);
     });
 
     function animate() {

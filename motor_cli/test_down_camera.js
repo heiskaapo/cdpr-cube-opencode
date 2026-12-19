@@ -45,7 +45,9 @@ test('local phone page and camera/IMU transport',async()=>{
   try {
     const url='http://127.0.0.1:'+hub.port;
     const html=await (await fetch(url+'/phone')).text();
-    assert.match(html,/function trackRails/);
+    assert.ok(html.includes('/vendor/rail_tracker.js'));
+    const detector=await (await fetch(url+'/vendor/rail_tracker.js?v=2')).text();
+    assert.match(detector,/function trackRails/);
     for(const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(m[1]);
     await fetch(url+'/api/imu',{method:'POST',body:JSON.stringify({samples:[imu]})});
     await fetch(url+'/api/cam',{method:'POST',headers:{'X-Seq':'1','X-Rails':JSON.stringify(rails)},body:Buffer.alloc(500)});
