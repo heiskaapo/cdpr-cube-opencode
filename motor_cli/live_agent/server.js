@@ -37,12 +37,14 @@ const CHECK_ONLY = args.includes('--check');
 const PORT = Number(process.env.CDPR_LIVE_PORT || 8790);
 const HUB_URL = (process.env.CDPR_HUB_URL || 'http://127.0.0.1:8789').replace(/\/+$/, '');
 const BACKEND_MODEL = process.env.CDPR_LIVE_BACKEND_MODEL || 'gpt-6-luna';
-// Muse Ember backend via OpenRouter (client delegation): GPT-Live delegates to
-// THIS server, which runs Muse as the tool-using planner. Selected automatically
-// when OPENROUTER_API_KEY is present; force with CDPR_LIVE_DELEGATION=client|responses.
-const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || '';
-const MUSE_MODEL = process.env.CDPR_LIVE_MUSE_MODEL || process.env.OPENROUTER_DEFAULT_MODEL || 'meta/muse-ember-1.1:free';
-const DELEGATION = (process.env.CDPR_LIVE_DELEGATION || (OPENROUTER_KEY ? 'client' : 'responses')).toLowerCase();
+// Muse Ember backend via DIRECT Meta Model API (client delegation): GPT-Live
+// delegates to THIS server, which runs Muse as the tool-using planner against
+// https://api.meta.ai/v1/chat/completions. Selected automatically when
+// MODEL_API_KEY (or META_API_KEY) is present; force with CDPR_LIVE_DELEGATION.
+const META_KEY = process.env.MODEL_API_KEY || process.env.META_API_KEY || '';
+const MUSE_MODEL = process.env.CDPR_LIVE_MUSE_MODEL || 'muse-ember-1.1';
+const MUSE_REASONING = process.env.CDPR_LIVE_MUSE_REASONING || 'low';
+const DELEGATION = (process.env.CDPR_LIVE_DELEGATION || (META_KEY ? 'client' : 'responses')).toLowerCase();
 const API_KEY = process.env.OPENAI_API_KEY || '';
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 
@@ -499,15 +501,16 @@ const CHAT_TOOLS = TOOLS.map((t) => ({
 const activeClientDelegations = new Set();
 
 async function callMuse(messages) {
-  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const res = await fetch('https://api.meta.ai/v1/chat/completions', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${OPENROUTER_KEY}`,
+      Authorization: `Bearer ${META_KEY}`,
       'Content-Type': 'application/json',
-      'HTTP-Referer': `http://localhost:${PORT}`,
-      'X-Title': 'CDPR Live Agent',
     },
-    body: JSON.stringify({ model: MUSE_MODEL, messages, tools: CHAT_TOOLS, tool_choice: 'auto' }),
+    body: JSON.stringify({
+      model: MUSE_MODEL, messages, tools: CHAT_TOOLS, tool_choice: 'auto',
+      reasoning_effort: MUSE_REASONING,
+    }),
     signal: AbortSignal.timeout(60000),
   });
   const text = await res.text();
@@ -515,10 +518,10 @@ async function callMuse(messages) {
   try { json = JSON.parse(text); } catch {}
   if (!res.ok) {
     const detail = json && json.error && json.error.message ? json.error.message : text.slice(0, 300);
-    throw new Error(`OpenRouter ${res.status}: ${detail}`);
+    throw new Error(`Meta API ${res.status}: ${detail}`);
   }
   const choice = json && json.choices && json.choices[0];
-  if (!choice || !choice.message) throw new Error('OpenRouter returned no message');
+  if (!choice || !choice.message) throw new Error('Meta API returned no message');
   return choice.message;
 }
 
@@ -532,7 +535,7 @@ async function runClientDelegation(delegationId) {
     content: String(content).slice(0, 1900),
   });
   try {
-    if (!OPENROUTER_KEY) {
+    if (!META_KEY) {
       say('The robot backend AI key is not configured on the PC, so I cannot run tools right now.');
       return;
     }
@@ -650,7 +653,7 @@ const server = http.createServer(async (req, res) => {
         apiKey: Boolean(API_KEY), rigConnected: rig.connected,
         delegation: DELEGATION,
         backend: DELEGATION === 'client' ? `muse:${MUSE_MODEL}` : `responses:${BACKEND_MODEL}`,
-        openrouterKey: Boolean(OPENROUTER_KEY),
+        metaKey: Boolean(META_KEY),
         sideband: sideband && sideband.ws && sideband.ws.readyState === 1 ? 'open' : 'closed',
         sessionId: sideband ? sideband.sessionId : null,
         currentOp: publicOp(ops.get(currentOpId || '')),
