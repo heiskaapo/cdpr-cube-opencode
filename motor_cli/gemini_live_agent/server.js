@@ -112,6 +112,42 @@ function gTool(name, description, properties, required = []) {
   return decl;
 }
 
+const CORNER_ENUM = ['TOP_FL', 'BOT_FL', 'TOP_FR', 'BOT_FR', 'TOP_BL', 'BOT_BL', 'TOP_BR', 'BOT_BR'];
+
+function normalizeCorner(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (CORNER_ENUM.includes(s)) return s;
+  const isTop = /(^|_)(TOP|UPPER|HIGH)(_|$)|^T[FB][LR]$/.test(s);
+  const isBot = /(^|_)(BOT|BOTTOM|LOWER|LOW)(_|$)|^B[FB][LR]$/.test(s);
+  const isFront = /(^|_)(FRONT|FWD)(_|$)|F[LR]$/.test(s);
+  const isBack = /(^|_)(BACK|REAR)(_|$)|[TB]B[LR]$/.test(s);
+  const isLeft = /(^|_)LEFT(_|$)|L$/.test(s);
+  const isRight = /(^|_)RIGHT(_|$)|R$/.test(s);
+  if ((isTop !== isBot) && (isFront !== isBack) && (isLeft !== isRight)) {
+    return `${isTop ? 'TOP' : 'BOT'}_${isFront ? 'F' : 'B'}${isLeft ? 'L' : 'R'}`;
+  }
+  return null;
+}
+
+function resolveMotorByCornerOrId(motorId, corner) {
+  if (corner != null && corner !== '') {
+    const c = normalizeCorner(corner);
+    if (!c) throw new Error(`Invalid corner "${corner}". Use one of: ${CORNER_ENUM.join(', ')}`);
+    const found = Object.values(rig.motors).find((m) => m.pulley === c);
+    if (!found) throw new Error(`No motor mapped to corner ${c}`);
+    return found.id;
+  }
+  if (motorId != null && motorId !== '') {
+    const id = Number(motorId);
+    if (!Number.isInteger(id) || id < 1 || id > 8) {
+      throw new Error('motorId must be 1..8 or omitted for all cables');
+    }
+    return id;
+  }
+  return null;
+}
+
 const GEMINI_FUNCTION_DECLARATIONS = [
   gTool(
     'get_robot_status',
@@ -146,9 +182,14 @@ const GEMINI_FUNCTION_DECLARATIONS = [
   ),
   gTool(
     'tighten_cable',
-    `Continuously reel cable(s) in to tighten (positive amountMm) or out to loosen (negative amountMm) using a smooth trapezoidal profile (ramp-up -> steady feed -> ramp-down). Specify motorId 1..8 for one cable (clamped to ±${REEL_SINGLE_MAX_MM} mm), or omit motorId to reel all 8 cables together smoothly (clamped to ±${REEL_ALL_MAX_MM} mm per cable). Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
+    `Continuously reel cable(s) in to tighten (positive amountMm) or out to loosen (negative amountMm) using a smooth trapezoidal profile (ramp-up -> steady feed -> ramp-down). Prefer passing corner (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR — already in operator view: FL=front-left, FR=front-right, BL=back-left, BR=back-right) OR motorId 1..8 for one cable (clamped to ±${REEL_SINGLE_MAX_MM} mm). Omit both corner and motorId to reel all 8 cables together smoothly (clamped to ±${REEL_ALL_MAX_MM} mm per cable). Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
     {
-      motorId: gInt('Motor ID 1..8 (check motor->pulley mapping in status). Omit to reel all 8 cables together.'),
+      corner: {
+        type: 'STRING',
+        enum: CORNER_ENUM,
+        description: 'Preferred: cable corner in operator perspective (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR). Omit both corner and motorId for all 8 cables.',
+      },
+      motorId: gInt('Optional Motor ID 1..8 if the operator explicitly names a motor number. Ignored if corner is set.'),
       amountMm: gNum(`Cable length to reel in mm. Positive tightens (reels in), negative loosens (reels out). Clamped to ±${REEL_SINGLE_MAX_MM} mm single cable, ±${REEL_ALL_MAX_MM} mm all cables.`),
       feedMmS: gNum(`Steady reel cruise speed in mm/s (${REEL_FEED_MIN_MM_S}..${REEL_FEED_MAX_MM_S}, default ${REEL_FEED_MM_S})`),
     },
@@ -156,18 +197,23 @@ const GEMINI_FUNCTION_DECLARATIONS = [
   ),
   gTool(
     'reel_cables',
-    `Simultaneously reel any chosen subset of cables (1..8) by individual signed amounts in ONE synchronized smooth trapezoidal move (ramp-up -> steady cruise -> ramp-down). Ideal for tightening multiple slack cables or balancing roll/pitch in one continuous motion instead of pulsing one motor at a time. Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
+    `Simultaneously reel any chosen subset of cables (1..8) by individual signed amounts in ONE synchronized smooth trapezoidal move (ramp-up -> steady cruise -> ramp-down). Specify each move by corner (preferred: TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR — already in operator view) or motorId 1..8. Returns immediately when reeling finishes with state="ready" (ready=true) and before/after/delta IMU & vision readings.`,
     {
       moves: {
         type: 'ARRAY',
-        description: 'List of per-motor cable movements to execute simultaneously.',
+        description: 'List of per-cable movements to execute simultaneously.',
         items: {
           type: 'OBJECT',
           properties: {
-            motorId: gInt('Motor ID 1..8'),
+            corner: {
+              type: 'STRING',
+              enum: CORNER_ENUM,
+              description: 'Preferred: cable corner in operator view (TOP_FL, BOT_FL, TOP_FR, BOT_FR, TOP_BL, BOT_BL, TOP_BR, BOT_BR).',
+            },
+            motorId: gInt('Optional Motor ID 1..8 (used if corner is omitted).'),
             amountMm: gNum(`Signed cable reel in mm (+ tightens, - loosens, clamped to ±${REEL_SINGLE_MAX_MM} mm)`),
           },
-          required: ['motorId', 'amountMm'],
+          required: ['amountMm'],
         },
       },
       feedMmS: gNum(`Steady cruise feed speed for the fastest cable in mm/s (${REEL_FEED_MIN_MM_S}..${REEL_FEED_MAX_MM_S}, default ${REEL_FEED_MM_S})`),
@@ -237,7 +283,7 @@ function buildSystemInstruction(initialSnap) {
     '- Prefer smooth, decisive continuous moves over tiny twitchy pulses: for example, if the user asks to tighten a cable by 15 mm or move up 30 mm, issue it in ONE clean tool call (or use `reel_cables` to adjust multiple cables together simultaneously) rather than breaking it into tiny 1–2 mm pulses.',
     '- For closed-loop goals (tensioning unknown slack, leveling tilt, aligning with vision), check `delta.tiltResponseDeg` / `delta.accelShift` / `after.rollDeg` / `after.pitchDeg` after each move and iterate until sensors confirm the goal.',
     '- If mode is SIM, state clearly that motion is simulated and nothing physical moved. If LIVE is not armed, tools will refuse — tell the operator to press ARM LIVE in the browser.',
-    '- Chassis orientation (`chassisYawDeg: 180` in boards.json): the physical robot is rotated 180 deg around Z relative to the operator (`B1=BR, B2=BL, B3=FL, B4=FR`), and IMU roll/pitch signs are already adjusted to match.',
+    '- Corner names and IMU signs are ALREADY in the operator\'s direct perspective: FL = front-left, FR = front-right, BL = back-left, BR = back-right. NEVER mentally flip or mirror left/right or front/back. Always prefer passing `corner` (e.g. `corner: "BOT_FL"` for front bottom left) to `tighten_cable` and `reel_cables` unless the operator explicitly gives a motor number.',
     '- Rail order along the phone: back end beam, plus-marked rail (camera end), minus-marked rail (charging-port end), front beam.',
     '- Keep spoken replies crisp, natural, and short (1–2 sentences). Speak numbers clearly as digits ("X 20, Y minus 10, Z 150"). Never invent numbers.',
     '',
@@ -477,10 +523,7 @@ async function executeTool(name, a = {}) {
       needArmed();
       const amount = Number(a.amountMm);
       if (!Number.isFinite(amount) || amount === 0) throw new Error('tighten_cable needs a non-zero amountMm (positive tightens)');
-      const motorId = a.motorId != null && a.motorId !== '' ? Number(a.motorId) : null;
-      if (motorId !== null && (!Number.isInteger(motorId) || motorId < 1 || motorId > 8)) {
-        throw new Error('motorId must be 1..8 or omitted for all cables');
-      }
+      const motorId = resolveMotorByCornerOrId(a.motorId, a.corner);
       const feedMmS = clamp(Number(a.feedMmS) || REEL_FEED_MM_S, REEL_FEED_MIN_MM_S, REEL_FEED_MAX_MM_S);
       const effectiveAmount = motorId
         ? clamp(amount, -REEL_SINGLE_MAX_MM, REEL_SINGLE_MAX_MM)
@@ -488,7 +531,7 @@ async function executeTool(name, a = {}) {
       const beforePhone = summarizePhone(await phoneSnapshot(true));
       const pulley = motorId && rig.motors[motorId] ? rig.motors[motorId].pulley : 'all';
       const op = startOp('tighten', (signal) => rig.tighten({ motorId, amountMm: effectiveAmount, feedMmS }, { signal }));
-      return waitForOpWithFeedback(op, beforePhone, { motorId: motorId || 'all', pulley, amountMm: effectiveAmount, feedMmS });
+      return waitForOpWithFeedback(op, beforePhone, { motorId: motorId || 'all', corner: pulley, pulley, amountMm: effectiveAmount, feedMmS });
     }
     case 'reel_cables': {
       needArmed();
@@ -496,10 +539,10 @@ async function executeTool(name, a = {}) {
       if (!rawMoves.length) throw new Error('reel_cables requires a non-empty moves array');
       const cleaned = [];
       for (const mv of rawMoves) {
-        const motorId = Number(mv && mv.motorId);
+        const motorId = resolveMotorByCornerOrId(mv && mv.motorId, mv && mv.corner);
         const amountMm = clamp(Number(mv && mv.amountMm) || 0, -REEL_SINGLE_MAX_MM, REEL_SINGLE_MAX_MM);
-        if (!Number.isInteger(motorId) || motorId < 1 || motorId > 8) {
-          throw new Error(`Invalid motorId in reel_cables: ${mv && mv.motorId}`);
+        if (!motorId) {
+          throw new Error(`Each move in reel_cables needs corner or motorId (got ${JSON.stringify(mv)})`);
         }
         if (amountMm !== 0) cleaned.push({ motorId, mmSigned: amountMm });
       }
