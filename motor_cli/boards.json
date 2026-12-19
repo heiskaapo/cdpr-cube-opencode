@@ -63,7 +63,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 70,
-          "corner": "BOT_FL"
+          "corner": "BOT_FR"
         },
         {
           "ch": 2,
@@ -72,7 +72,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 80,
-          "corner": "TOP_FL"
+          "corner": "TOP_FR"
         }
       ]
     },
@@ -88,7 +88,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 80,
-          "corner": "BOT_FR"
+          "corner": "BOT_FL"
         },
         {
           "ch": 2,
@@ -97,7 +97,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 80,
-          "corner": "TOP_FR"
+          "corner": "TOP_FL"
         }
       ]
     }
