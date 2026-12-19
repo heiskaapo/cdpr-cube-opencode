@@ -22,7 +22,7 @@ GPT-Live needs `OPENAI_API_KEY` in `motor_cli/live_agent/.env` (copy `.env.examp
 Safety invariants — do not weaken:
 - Default mode is SIM. LIVE requires `--live` process flag **and** the browser ARM button. Voice tools can never arm it.
 - One operation at a time; motion tools return `operationId` immediately, poll with `get_operation`.
-- Browser STOP button and spoken "stop" (transcript guardrail) call `/api/stop` locally, bypassing the model.
+- Browser STOP button, terminal SPACEBAR (when running interactively — freezes all motors with holding torque ON and disarms LIVE), and spoken "stop" (transcript guardrail) stop motion locally, bypassing the model.
 - Skill text below contains no secrets; keep `.env` uncommitted.
 
 <!-- LIVE_INSTRUCTIONS_START -->

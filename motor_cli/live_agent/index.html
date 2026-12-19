@@ -3,84 +3,221 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>CDPR Live Voice</title>
+<title>CDPR Live</title>
 <link rel="icon" href="data:," />
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px system-ui, sans-serif; background: #0c0f12; color: #e8edf2; }
-  header { display: flex; gap: 8px; align-items: center; padding: 10px 14px; }
-  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
-  .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #28425c; }
-  .pill.live { background: #6e2b2b; }
-  .pill.armed { background: #1f5c2e; }
-  main { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 12px; padding: 0 14px 14px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  .camwrap { background: #000; border-radius: 10px; overflow: hidden; }
-  .camwrap img { width: 100%; height: calc(100vh - 150px); min-height: 320px; object-fit: contain; display: block; }
-  .panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  html, body {
+    margin: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #06080b; color: #eef2f6;
+    font: 13px system-ui, -apple-system, sans-serif;
+  }
+
+  /* Full-viewport uncropped downward camera */
+  .stage {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: #06080b;
+  }
+  #robotImg {
+    width: 100%; height: 100%;
+    max-width: 100vw; max-height: 100vh;
+    object-fit: contain;
+    display: block; user-select: none;
+  }
+
+  /* Minimal floating top HUD */
+  .hud {
+    position: fixed; top: 14px; left: 14px; right: 14px;
+    display: flex; align-items: center; gap: 8px;
+    pointer-events: none; z-index: 10;
+  }
+  .hud > * { pointer-events: auto; }
+  .spacer { flex: 1; pointer-events: none !important; }
+
+  .glass {
+    background: rgba(11, 15, 20, 0.58);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 999px;
+  }
+  .pill {
+    padding: 5px 11px; font-size: 11px; font-weight: 700;
+    letter-spacing: .04em; white-space: nowrap;
+  }
+  .pill.sim { background: rgba(38, 66, 94, 0.75); }
+  .pill.live { background: rgba(126, 38, 38, 0.8); }
+  .pill.armed { background: rgba(28, 108, 52, 0.84); }
+  .pose-chip {
+    padding: 5px 12px; font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px; color: #d2dce7; white-space: nowrap;
+  }
+
+  button {
+    background: rgba(16, 22, 29, 0.68);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: #eef2f6;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 6px 13px; cursor: pointer; font-size: 12px; font-weight: 600;
+    transition: background .15s, border-color .15s;
+  }
+  button:hover:not(:disabled) { background: rgba(34, 44, 56, 0.85); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.arm { background: rgba(28, 108, 52, 0.82); border-color: rgba(94, 214, 128, 0.45); }
+  button.arm.on { background: rgba(122, 82, 26, 0.84); border-color: rgba(242, 184, 78, 0.45); }
+  button.voice.on { background: rgba(32, 98, 158, 0.88); border-color: rgba(114, 192, 255, 0.5); }
+  button.stop {
+    background: rgba(172, 34, 34, 0.9);
+    border-color: rgba(255, 114, 114, 0.55);
+    font-weight: 800; letter-spacing: .04em;
+  }
+  button.stop:hover { background: rgba(208, 42, 42, 0.96); }
+
+  /* Floating bottom-left 3D mini-robot + neat IMU card */
+  .mini-card {
+    position: fixed; left: 14px; bottom: 14px; width: 244px;
+    background: rgba(11, 15, 20, 0.64);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px; overflow: hidden;
+    z-index: 10; user-select: none;
+  }
+  #sim3d {
+    width: 244px; height: 186px; display: block;
+    cursor: grab;
+  }
+  #sim3d:active { cursor: grabbing; }
+  .imu-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 12px 9px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11px; color: #cfdbe6;
+  }
+  .imu-bar .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #5c6a78; display: inline-block; margin-right: 6px;
+  }
+  .imu-bar .dot.on { background: #4ade80; box-shadow: 0 0 6px rgba(74, 222, 128, 0.7); }
+  .imu-vals { display: flex; gap: 10px; }
+  .imu-vals b { color: #ff9c54; font-weight: 700; }
+
+  /* Live caption strip (appears briefly during speech / stop) */
+  #caption {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    max-width: min(560px, calc(100vw - 540px));
+    padding: 7px 14px; border-radius: 12px;
+    background: rgba(10, 14, 18, 0.76);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 12.5px; color: #dbe6f0; text-align: center;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    z-index: 10; display: none;
+  }
+
+  /* Collapsible secondary drawer (hidden by default) */
+  .drawer {
+    position: fixed; top: 58px; right: 14px; bottom: 14px; width: 296px;
+    background: rgba(13, 17, 22, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+    overflow: auto; z-index: 20;
+    transition: transform .18s ease, opacity .18s ease;
+  }
+  .drawer.hidden {
+    transform: translateX(320px); opacity: 0; pointer-events: none;
+  }
   .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  button { background: #222b33; color: #e8edf2; border: 1px solid #3a4652; border-radius: 8px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
-  button:hover { background: #2c3842; }
-  button:disabled { opacity: .45; cursor: default; }
-  button.stop { background: #8c2323; border-color: #b23b3b; font-weight: 800; flex: 1; padding: 12px; }
-  button.arm { background: #1f5c2e; border-color: #2e7d46; font-weight: 700; }
-  .card { background: #151b20; border: 1px solid #263039; border-radius: 10px; padding: 10px 12px; }
-  .card h2 { font-size: 12px; margin: 0 0 6px; color: #9fb0c0; text-transform: uppercase; letter-spacing: .04em; }
-  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; }
-  #log { height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  .drawer button { border-radius: 8px; padding: 6px 10px; }
+  .drawer input {
+    flex: 1; min-width: 0; background: rgba(28, 35, 43, 0.9); color: #eef2f6;
+    border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 6px 9px;
+    font-size: 12px;
+  }
+  .sec { border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 8px; }
+  .sec h2 { font-size: 10.5px; margin: 0 0 5px; color: #8da0b2; text-transform: uppercase; letter-spacing: .06em; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.45; white-space: pre-wrap; }
+  #log { max-height: 180px; overflow: auto; word-break: break-word; }
   .u { color: #8ecbff; } .a { color: #b8e6b0; } .sys { color: #8b98a5; }
   video#selfview { width: 100%; border-radius: 8px; background: #000; display: none; }
 </style>
 </head>
 <body>
-<header>
-  <h1>CDPR Live Voice</h1>
-  <span id="modePill" class="pill">…</span>
-  <span id="keyPill" class="pill" title="OPENAI_API_KEY on the server">key: ?</span>
-  <span style="flex:1"></span>
+<div class="stage">
+  <img id="robotImg" alt="Robot downward camera" src="/api/camera.mjpg" />
+  <canvas id="robotCanvas" width="640" height="800" hidden></canvas>
+</div>
+
+<div class="hud">
+  <span id="modePill" class="pill glass">…</span>
+  <span id="miniStats" class="pose-chip glass">X 0 · Y 0 · Z 132.5</span>
+  <span class="spacer"></span>
   <button id="armBtn" class="arm" hidden>ARM LIVE</button>
-</header>
+  <button id="voiceBtn" class="voice">🎙 Voice</button>
+  <button id="stopBtn" class="stop" title="Freeze all motors (Space)">■ STOP</button>
+  <button id="drawerBtn" title="Controls & telemetry">⋯</button>
+</div>
 
-<main>
-  <section class="camwrap">
-    <img id="robotImg" alt="Robot downward camera" src="/api/camera.mjpg" />
-    <canvas id="robotCanvas" width="640" height="800" hidden></canvas>
-  </section>
+<div class="mini-card" title="Drag to orbit · Double-click to reset view">
+  <canvas id="sim3d"></canvas>
+  <div class="imu-bar">
+    <span><i id="imuDot" class="dot"></i><span id="imuHz">IMU</span></span>
+    <span class="imu-vals">
+      <span>R <b id="imuRoll">—</b></span>
+      <span>P <b id="imuPitch">—</b></span>
+    </span>
+  </div>
+</div>
 
-  <aside class="panel">
-    <div class="row">
-      <button id="startBtn">🎙 Start voice</button>
-      <button id="endBtn" disabled>End</button>
-    </div>
-    <div class="row" role="group" aria-label="Video shared with Live">
-      <button id="vidRobot" disabled>Share robot cam</button>
-      <button id="vidWebcam" disabled>Share webcam</button>
-      <button id="vidOff" disabled>Video off</button>
-    </div>
-    <video id="selfview" autoplay muted playsinline></video>
-    <div class="row">
-      <input id="typedInput" type="text" placeholder="Type a command instead of speaking…" style="flex:1;min-width:0;background:#222b33;color:#e8edf2;border:1px solid #3a4652;border-radius:8px;padding:7px 10px;" />
-      <button id="typedSend" disabled>Send</button>
-    </div>
-    <div class="row"><button id="stopBtn" class="stop">■ STOP</button></div>
-    <div class="row">
-      <button data-tool="go_home" data-args="{}">Home</button>
-      <button data-tool="tighten_cable" data-args='{"amountMm":2}'>Tighten all +2</button>
-      <button data-tool="tighten_cable" data-args='{"amountMm":-2}'>Loosen all −2</button>
-      <button id="holdBtn">Hold: on</button>
-    </div>
+<div id="caption"></div>
 
-    <div class="card"><h2>Robot</h2><div id="robotState" class="mono">loading…</div></div>
-    <div class="card"><h2>Phone IMU + vision</h2><div id="phoneState" class="mono">loading…</div></div>
-    <div class="card"><h2>Conversation / tools</h2><div id="log" class="mono"></div></div>
-  </aside>
-</main>
+<aside id="drawer" class="drawer hidden">
+  <div class="row">
+    <input id="typedInput" type="text" placeholder="Type command…" />
+    <button id="typedSend" disabled>Send</button>
+  </div>
+  <div class="row" role="group" aria-label="Video shared with Live">
+    <button id="vidRobot" disabled>Robot cam</button>
+    <button id="vidWebcam" disabled>Webcam</button>
+    <button id="vidOff" disabled>Vid off</button>
+  </div>
+  <video id="selfview" autoplay muted playsinline></video>
+  <div class="row">
+    <button data-tool="go_home" data-args="{}">Home</button>
+    <button data-tool="tighten_cable" data-args='{"amountMm":2}'>+2 mm</button>
+    <button data-tool="tighten_cable" data-args='{"amountMm":-2}'>−2 mm</button>
+    <button id="holdBtn">Hold: on</button>
+  </div>
+  <div class="sec"><h2>Robot</h2><div id="robotState" class="mono">loading…</div></div>
+  <div class="sec"><h2>Phone</h2><div id="phoneState" class="mono">loading…</div></div>
+  <div class="sec"><h2>Log</h2><div id="log" class="mono"></div></div>
+</aside>
+
 <audio id="remoteAudio" autoplay></audio>
 
 <script type="module">
+import * as THREE from '/vendor/three.module.min.js';
+
 const $ = (id) => document.getElementById(id);
 const logEl = $('log');
+const capEl = $('caption');
+let capTimer = null;
+
+function showCaption(text) {
+  capEl.textContent = text;
+  capEl.style.display = 'block';
+  clearTimeout(capTimer);
+  capTimer = setTimeout(() => { capEl.style.display = 'none'; }, 5000);
+}
+
 function log(text, cls = 'sys') {
   const span = document.createElement('div');
   span.className = cls;
@@ -90,52 +227,268 @@ function log(text, cls = 'sys') {
   while (logEl.children.length > 120) logEl.firstChild.remove();
 }
 
+// ------------------------------------------------ compact 3D robot visualizer
+// Robot coords (mm, Z-up) -> Three.js (Y-up): (x, y, z) -> (x, z, -y)
+const r2t = (x, y, z) => new THREE.Vector3(x, z, -y);
+
+const simCanvas = $('sim3d');
+const renderer = new THREE.WebGLRenderer({ canvas: simCanvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(244, 186, false);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(36, 244 / 186, 10, 3000);
+
+scene.add(new THREE.AmbientLight(0xdbe8f6, 0.9));
+const dirLight = new THREE.DirectionalLight(0xfff1e0, 1.1);
+dirLight.position.set(280, 460, 340);
+scene.add(dirLight);
+
+// Orbit state (drag to rotate, double-click to reset)
+const center = new THREE.Vector3(0, 135, 0);
+let yaw = 0.62, pitch = 0.36, dist = 620;
+function updateCam() {
+  camera.position.set(
+    center.x + dist * Math.cos(pitch) * Math.sin(yaw),
+    center.y + dist * Math.sin(pitch),
+    center.z + dist * Math.cos(pitch) * Math.cos(yaw)
+  );
+  camera.lookAt(center);
+}
+updateCam();
+
+let drag = null;
+simCanvas.addEventListener('pointerdown', (e) => {
+  drag = { x: e.clientX, y: e.clientY, yaw, pitch };
+  simCanvas.setPointerCapture(e.pointerId);
+});
+simCanvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  yaw = drag.yaw - (e.clientX - drag.x) * 0.012;
+  pitch = Math.max(-0.5, Math.min(1.25, drag.pitch + (e.clientY - drag.y) * 0.01));
+  updateCam();
+});
+simCanvas.addEventListener('pointerup', () => { drag = null; });
+simCanvas.addEventListener('dblclick', () => { yaw = 0.62; pitch = 0.36; updateCam(); });
+
+// Frame + cradle + 8 cables built from /api/geometry
+const frameGroup = new THREE.Group();
+scene.add(frameGroup);
+const cradleGroup = new THREE.Group();
+scene.add(cradleGroup);
+const cableLines = []; // { line, anchorVec, lugVec }
+
+const fallbackGeom = {
+  endEffector: { halfXMm: 46, halfYMm: 95, halfZMm: 8 },
+  pulleys: {
+    TOP_FL: { layer: 'TOP', anchor: [-112.5, -160, 270], lug: [-46, -95, 5] },
+    TOP_FR: { layer: 'TOP', anchor: [ 112.5, -160, 270], lug: [ 46, -95, 5] },
+    TOP_BR: { layer: 'TOP', anchor: [ 112.5,  160, 270], lug: [ 46,  95, 5] },
+    TOP_BL: { layer: 'TOP', anchor: [-112.5,  160, 270], lug: [-46,  95, 5] },
+    BOT_FL: { layer: 'BOT', anchor: [-112.5, -160,   0], lug: [-46, -95,-5] },
+    BOT_FR: { layer: 'BOT', anchor: [ 112.5, -160,   0], lug: [ 46, -95,-5] },
+    BOT_BR: { layer: 'BOT', anchor: [ 112.5,  160,   0], lug: [ 46,  95,-5] },
+    BOT_BL: { layer: 'BOT', anchor: [-112.5,  160,   0], lug: [-46,  95,-5] },
+  },
+};
+
+function addBar(p1, p2, radius, mat) {
+  const v1 = r2t(...p1), v2 = r2t(...p2);
+  const len = v1.distanceTo(v2);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(radius, len, radius), mat);
+  mesh.position.copy(v1).add(v2).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v2.clone().sub(v1).normalize());
+  frameGroup.add(mesh);
+}
+
+function buildMiniRobot(geom) {
+  const pulleys = geom.pulleys || fallbackGeom.pulleys;
+  const ee = geom.endEffector || fallbackGeom.endEffector;
+
+  // Compact 3030 frame matching the anchor box (X ±112.5, Y ±160, Z 0..270)
+  const xs = Object.values(pulleys).map((p) => p.anchor[0]);
+  const ys = Object.values(pulleys).map((p) => p.anchor[1]);
+  const zs = Object.values(pulleys).map((p) => p.anchor[2]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const z0 = Math.min(...zs), z1 = Math.max(...zs);
+
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x7e8c9a, metalness: 0.55, roughness: 0.35, transparent: true, opacity: 0.72 });
+  const plusMat = new THREE.MeshStandardMaterial({ color: 0xff8c42, metalness: 0.3, roughness: 0.4 });
+  const r = 10;
+  // 4 vertical posts
+  for (const x of [x0, x1]) for (const y of [y0, y1]) addBar([x, y, z0], [x, y, z1], r, railMat);
+  // Top & bottom loops (highlight +Y back/camera rail slightly)
+  for (const z of [z0, z1]) {
+    addBar([x0, y0, z], [x1, y0, z], r, railMat);
+    addBar([x0, y1, z], [x1, y1, z], r, z === z0 ? plusMat : railMat);
+    addBar([x0, y0, z], [x0, y1, z], r, railMat);
+    addBar([x1, y0, z], [x1, y1, z], r, railMat);
+  }
+  // Subtle desk grid
+  const grid = new THREE.GridHelper(340, 8, 0x334150, 0x1b242e);
+  grid.position.set(0, z0 - 4, 0);
+  frameGroup.add(grid);
+
+  // Anchor pulley dots
+  const dotGeo = new THREE.SphereGeometry(5.5, 10, 10);
+  const topDotMat = new THREE.MeshStandardMaterial({ color: 0xff8c42, emissive: 0x552200 });
+  const botDotMat = new THREE.MeshStandardMaterial({ color: 0x58b8ff, emissive: 0x0d2b44 });
+
+  // Phone cradle mesh (92 x 190 x 16 mm)
+  const cradleBody = new THREE.Mesh(
+    new THREE.BoxGeometry(ee.halfXMm * 2, ee.halfZMm * 2, ee.halfYMm * 2),
+    new THREE.MeshStandardMaterial({ color: 0x1e2936, metalness: 0.25, roughness: 0.45 })
+  );
+  cradleGroup.add(cradleBody);
+
+  // Orange top outline + downward lens marker (+Y end = camera end = -Z in Three)
+  const edges = new THREE.LineSegments(
+    new THREE.EdgesGeometry(cradleBody.geometry),
+    new THREE.LineBasicMaterial({ color: 0xff9c54 })
+  );
+  cradleGroup.add(edges);
+
+  const lens = new THREE.Mesh(
+    new THREE.CylinderGeometry(7, 7, 4, 14),
+    new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x185c30 })
+  );
+  lens.position.set(0, -ee.halfZMm - 1.5, -ee.halfYMm * 0.55);
+  cradleGroup.add(lens);
+
+  // 8 live cables
+  for (const p of Object.values(pulleys)) {
+    const isTop = p.layer === 'TOP';
+    const dot = new THREE.Mesh(dotGeo, isTop ? topDotMat : botDotMat);
+    dot.position.copy(r2t(...p.anchor));
+    frameGroup.add(dot);
+
+    const anchorVec = r2t(...p.anchor);
+    const lugVec = r2t(...p.lug);
+    const geo = new THREE.BufferGeometry().setFromPoints([anchorVec, lugVec.clone()]);
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
+      color: isTop ? 0xff9c54 : 0x58b8ff,
+      transparent: true, opacity: 0.85,
+    }));
+    scene.add(line);
+    cableLines.push({ line, anchorVec, lugVec });
+  }
+}
+
+const targetPose = { pos: [0, 0, 132.5], rot: [0, 0, 0] };
+const smoothPose = { pos: [0, 0, 132.5], rot: [0, 0, 0] };
+
+function syncCradleAndCables() {
+  for (let i = 0; i < 3; i++) {
+    smoothPose.pos[i] += (targetPose.pos[i] - smoothPose.pos[i]) * 0.22;
+    smoothPose.rot[i] += (targetPose.rot[i] - smoothPose.rot[i]) * 0.22;
+  }
+  const [x, y, z] = smoothPose.pos;
+  const [rollDeg, pitchDeg, yawDeg] = smoothPose.rot;
+  const deg = Math.PI / 180;
+  cradleGroup.position.copy(r2t(x, y, z));
+  // Robot X->Three X, Robot Y->Three -Z, Robot Z->Three Y
+  cradleGroup.rotation.set(pitchDeg * deg, yawDeg * deg, -rollDeg * deg, 'YXZ');
+  cradleGroup.updateMatrixWorld(true);
+
+  for (const c of cableLines) {
+    const worldLug = c.lugVec.clone().applyMatrix4(cradleGroup.matrixWorld);
+    const posAttr = c.line.geometry.attributes.position;
+    posAttr.setXYZ(0, c.anchorVec.x, c.anchorVec.y, c.anchorVec.z);
+    posAttr.setXYZ(1, worldLug.x, worldLug.y, worldLug.z);
+    posAttr.needsUpdate = true;
+  }
+}
+
+fetch('/api/geometry').then((r) => r.json()).then(buildMiniRobot).catch(() => buildMiniRobot(fallbackGeom));
+
+(function animate() {
+  requestAnimationFrame(animate);
+  syncCradleAndCables();
+  renderer.render(scene, camera);
+})();
+
+// ------------------------------------------------------------ status polling
 let health = null;
 let heldState = true;
 
-// ------------------------------------------------------------ status polling
+$('drawerBtn').addEventListener('click', () => {
+  $('drawer').classList.toggle('hidden');
+  $('drawerBtn').blur();
+});
+
 async function pollStatus() {
   try {
     const s = await (await fetch('/api/status', { cache: 'no-store' })).json();
     health = s;
     const pill = $('modePill');
-    pill.textContent = s.mode === 'SIM' ? 'SIM' : (s.armed ? 'LIVE · ARMED' : 'LIVE · not armed');
-    pill.className = 'pill' + (s.mode === 'LIVE' ? ' live' : '') + (s.armed ? ' armed' : '');
-    $('keyPill').textContent = s.apiKey ? 'key: set' : 'key: missing';
-    $('armBtn').hidden = s.mode !== 'LIVE';
-    $('armBtn').textContent = s.armed ? 'DISARM' : 'ARM LIVE';
+    pill.textContent = s.mode === 'SIM' ? 'SIM' : (s.armed ? 'LIVE · ARMED' : 'LIVE');
+    pill.className = 'pill glass ' + (s.mode === 'SIM' ? 'sim' : (s.armed ? 'armed' : 'live'));
+    const armBtn = $('armBtn');
+    armBtn.hidden = s.mode !== 'LIVE';
+    armBtn.textContent = s.armed ? 'DISARM' : 'ARM LIVE';
+    armBtn.classList.toggle('on', Boolean(s.armed));
+
     const r = s.rig;
+    const p = s.phone;
+    $('miniStats').textContent = `X ${r.poseMm[0]} · Y ${r.poseMm[1]} · Z ${r.poseMm[2]} mm`;
+
+    // Drive 3D mini-robot: commanded XYZ + live IMU roll/pitch (if online)
+    targetPose.pos = r.poseMm.slice();
+    if (p.online && p.imu && p.imu.rollDeg != null && p.imu.pitchDeg != null) {
+      targetPose.rot = [p.imu.rollDeg, p.imu.pitchDeg, r.rotDeg[2] || 0];
+    } else {
+      targetPose.rot = r.rotDeg.slice();
+    }
+
+    $('imuDot').classList.toggle('on', Boolean(p.online));
+    $('imuHz').textContent = p.online ? `IMU ${p.sampleRateHz}Hz` : 'IMU off';
+    $('imuRoll').textContent = p.imu && p.imu.rollDeg != null ? `${p.imu.rollDeg.toFixed(1)}°` : '—';
+    $('imuPitch').textContent = p.imu && p.imu.pitchDeg != null ? `${p.imu.pitchDeg.toFixed(1)}°` : '—';
+
     const held = r.motors.filter((m) => m.held).length;
     $('robotState').textContent =
-      `pose mm  X ${r.poseMm[0]}  Y ${r.poseMm[1]}  Z ${r.poseMm[2]}\n` +
-      `rot deg  roll ${r.rotDeg[0]}  pitch ${r.rotDeg[1]}  yaw ${r.rotDeg[2]}\n` +
+      `pose  X ${r.poseMm[0]}  Y ${r.poseMm[1]}  Z ${r.poseMm[2]} mm\n` +
+      `rot   R ${r.rotDeg[0]}  P ${r.rotDeg[1]}  Y ${r.rotDeg[2]}°\n` +
       `homed ${r.homed}  feasible ${r.feasible}${r.feasibleReason ? ' (' + r.feasibleReason + ')' : ''}\n` +
-      `motors held ${held}/8  boards ${r.boards.map((b) => 'B' + b.board + ' ' + b.port).join(' ')}\n` +
-      (r.tensionsN ? `tension N  ${r.tensionsN.min} .. ${r.tensionsN.max}\n` : '') +
-      r.motors.map((m) => `M${m.id} ${m.pulley} ${m.uart} ${m.held ? 'LOCK' : 'FREE'}`).join('\n');
-    const p = s.phone;
-    $('phoneState').textContent = p.online || p.camOnline
-      ? `phone ${p.online ? p.sampleRateHz + 'Hz IMU' : 'IMU off'}  cam ${p.camOnline ? p.camFps + 'fps' : 'off'}\n` +
-        `roll ${p.imu.rollDeg}°  pitch ${p.imu.pitchDeg}°\n` +
-        `vision ok=${p.vision ? p.vision.ok : '?'} widthPx=${p.vision ? p.vision.widthPx : '?'} angle=${p.vision ? p.vision.angleDeg : '?'}°`
-      : 'phone offline — robot cam shows last stream';
-  } catch (e) { /* server restarting */ }
-}
-setInterval(pollStatus, 1000);
+      `held  ${held}/8  ${r.boards.map((b) => 'B' + b.board + ':' + b.port).join(' ')}\n` +
+      r.motors.map((m) => `M${m.id} ${m.pulley} ${m.uart} 1/${m.mres} ${m.held ? 'LOCK' : 'FREE'}`).join('\n');
 
-// ------------------------------------------------------------------- buttons
-$('stopBtn').addEventListener('click', async () => {
-  await fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  log('STOP pressed locally — motion cancelled, holding torque kept', 'sys');
+    $('phoneState').textContent = p.online || p.camOnline
+      ? `${p.online ? p.sampleRateHz + 'Hz IMU' : 'IMU off'} · ${p.camOnline ? p.camFps + 'fps' : 'cam off'}\n` +
+        `roll ${p.imu.rollDeg}°  pitch ${p.imu.pitchDeg}°\n` +
+        `vision ok=${p.vision ? p.vision.ok : '?'} w=${p.vision ? p.vision.widthPx : '?'}px`
+      : 'phone offline';
+  } catch {}
+}
+setInterval(pollStatus, 400);
+
+// ------------------------------------------------------------ emergency stop
+async function triggerStop(source) {
+  await fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+  log(`STOP (${source}) — motors frozen, holding torque kept`, 'sys');
+  showCaption('■ STOPPED — all motors frozen');
+  pollStatus();
+}
+
+$('stopBtn').addEventListener('click', () => { $('stopBtn').blur(); triggerStop('button'); });
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && document.activeElement && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+    e.preventDefault();
+    triggerStop('spacebar');
+  }
 });
 
+// ------------------------------------------------------------------- buttons
 $('armBtn').addEventListener('click', async () => {
+  $('armBtn').blur();
   const armed = !(health && health.armed);
   const r = await (await fetch('/api/arm', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ armed }),
   })).json();
   log(`LIVE ${r.armed ? 'ARMED' : 'disarmed'}`, 'sys');
+  showCaption(r.armed ? 'LIVE ARMED' : 'LIVE disarmed');
   pollStatus();
 });
 
@@ -155,6 +508,7 @@ async function runToolButton(name, args) {
     body: JSON.stringify({ name, arguments: args }),
   })).json();
   log(`${name} -> ${JSON.stringify(out).slice(0, 200)}`, 'sys');
+  if (out.error) showCaption(out.error);
   if (out.operationId) {
     const timer = setInterval(async () => {
       const op = await (await fetch('/api/ops/' + out.operationId)).json().catch(() => null);
@@ -186,8 +540,8 @@ const robotTrack = robotStream.getVideoTracks()[0];
 
 // ------------------------------------------------------------------- WebRTC
 let pc = null, dc = null, micStream = null, videoSender = null, webcamStream = null;
-let ready = false;
-const startBtn = $('startBtn'), endBtn = $('endBtn');
+let callActive = false;
+const voiceBtn = $('voiceBtn');
 const vidBtns = [$('vidRobot'), $('vidWebcam'), $('vidOff')];
 
 function dcSend(obj) {
@@ -205,15 +559,16 @@ function noteUserText(text) {
   transcriptAt = now;
   transcriptBuf = (transcriptBuf + ' ' + text).slice(-300);
   if (/\b(stop|halt|freeze|seis|pysäyt|lopeta)\b/i.test(transcriptBuf)) {
-    fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
-    log('voice “stop” -> local stop sent', 'sys');
+    triggerStop('voice');
     transcriptBuf = '';
   }
 }
 
 function setCallUi(on) {
-  startBtn.disabled = on;
-  endBtn.disabled = !on;
+  callActive = on;
+  voiceBtn.textContent = on ? '🎙 End voice' : '🎙 Voice';
+  voiceBtn.classList.toggle('on', on);
+  voiceBtn.disabled = false;
   vidBtns.forEach((b) => (b.disabled = !on));
   $('typedSend').disabled = !on;
 }
@@ -236,6 +591,7 @@ $('typedSend').addEventListener('click', async () => {
   fetch('/api/typed-context', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }).catch(() => {});
   dcSend({ type: 'session.thinking.append', event_id: crypto.randomUUID(), delegation_id: null, content: `The caller typed: "${text}". Reply aloud now, briefly.` });
   log('You (typed): ' + text, 'u');
+  showCaption('You: ' + text);
 });
 $('typedInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('typedSend').click(); });
 
@@ -258,8 +614,27 @@ $('vidOff').addEventListener('click', async () => {
   await setVideoTrack(null, 'off');
 });
 
-startBtn.addEventListener('click', async () => {
-  startBtn.disabled = true;
+function cleanupCall() {
+  try { dc && dc.close(); } catch {}
+  try { pc && pc.close(); } catch {}
+  if (micStream) micStream.getTracks().forEach((t) => t.stop());
+  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; }
+  $('selfview').style.display = 'none';
+  $('remoteAudio').srcObject = null;
+  dc = null; pc = null; videoSender = null;
+  setCallUi(false);
+}
+
+voiceBtn.addEventListener('click', async () => {
+  voiceBtn.blur();
+  if (callActive) {
+    try { await fetch('/api/live/close', { method: 'POST' }); } catch {}
+    cleanupCall();
+    log('call ended', 'sys');
+    showCaption('Voice ended');
+    return;
+  }
+  voiceBtn.disabled = true;
   try {
     pc = new RTCPeerConnection();
     pc.addEventListener('track', (e) => {
@@ -278,10 +653,10 @@ startBtn.addEventListener('click', async () => {
     dc.addEventListener('message', (e) => {
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
-      if (msg.type === 'session.started') { ready = true; log('voice session started — talk now', 'sys'); }
+      if (msg.type === 'session.started') { log('voice session started', 'sys'); showCaption('🎙 Voice live — speak or press Space to stop'); }
       else if (msg.type === 'session.input_transcript.delta' && msg.delta) { log('You: ' + msg.delta, 'u'); noteUserText(msg.delta); }
-      else if (msg.type === 'session.output_transcript.delta' && msg.delta) log('Live: ' + msg.delta, 'a');
-      else if (msg.type === 'error') log('Live error: ' + JSON.stringify(msg.error).slice(0, 220), 'sys');
+      else if (msg.type === 'session.output_transcript.delta' && msg.delta) { log('Live: ' + msg.delta, 'a'); showCaption(msg.delta); }
+      else if (msg.type === 'error') { log('Live error: ' + JSON.stringify(msg.error).slice(0, 220), 'sys'); showCaption('Live error'); }
     });
 
     await pc.setLocalDescription(await pc.createOffer());
@@ -303,34 +678,15 @@ startBtn.addEventListener('click', async () => {
     if (!answerSdp) throw new Error('no SDP answer from server');
     await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
     setCallUi(true);
-    log('connected — tools run on this PC; say “stop” anytime', 'sys');
+    log('connected — press Space anytime to freeze motors', 'sys');
   } catch (e) {
     log('start failed: ' + e.message, 'sys');
+    showCaption('Voice failed: ' + e.message);
     cleanupCall();
-    startBtn.disabled = false;
   }
 });
 
-function cleanupCall() {
-  ready = false;
-  try { dc && dc.close(); } catch {}
-  try { pc && pc.close(); } catch {}
-  if (micStream) micStream.getTracks().forEach((t) => t.stop());
-  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; }
-  $('selfview').style.display = 'none';
-  $('remoteAudio').srcObject = null;
-  dc = null; pc = null; videoSender = null;
-  setCallUi(false);
-}
-
-endBtn.addEventListener('click', async () => {
-  try { await fetch('/api/live/close', { method: 'POST' }); } catch {}
-  cleanupCall();
-  log('call ended', 'sys');
-});
-
 pollStatus();
-log('default mode SIM — motion is virtual until server is started with --live', 'sys');
 </script>
 </body>
 </html>

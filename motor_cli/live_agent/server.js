@@ -647,6 +647,20 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(html);
     }
+    if (p === '/vendor/three.module.min.js' && req.method === 'GET') {
+      const js = fs.readFileSync(path.join(__dirname, '..', '..', 'cdpr_sim', 'vendor', 'three.module.min.js'));
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
+      return res.end(js);
+    }
+    if (p === '/api/geometry' && req.method === 'GET') {
+      return sendJson(res, {
+        frame: rig.kinCfg.frame,
+        endEffector: rig.kinCfg.endEffector,
+        pulleys: rig.kinCfg.pulleys,
+        bounds: rig.kinCfg.bounds,
+        homePos: rig.homePos,
+      });
+    }
     if (p === '/api/health') {
       return sendJson(res, {
         ok: true, mode: rig.sim ? 'SIM' : 'LIVE', armed,
@@ -765,6 +779,44 @@ const server = http.createServer(async (req, res) => {
 });
 
 // ---------------------------------------------------------------------- main
+function setupTerminalHotkeys() {
+  if (!process.stdin || !process.stdin.isTTY) return;
+  try {
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+  } catch (e) {
+    console.warn('[controls] TTY raw mode unavailable:', e.message);
+    return;
+  }
+  console.log('[controls] Press SPACE in this terminal anytime to FREEZE all motors (Ctrl+C to exit)');
+  process.stdin.on('data', (buf) => {
+    for (const byte of buf) {
+      if (byte === 0x03) {
+        shutdown();
+        return;
+      }
+      if (byte === 0x20) {
+        const cancelled = cancelOp();
+        const frozen = rig.freeze(false);
+        const wasArmed = armed;
+        if (!rig.sim) armed = false;
+        console.log(
+          `\n[STOP:SPACE] ALL MOTORS FROZEN (holding torque ON, cancelledOp=${cancelled}` +
+          (rig.sim ? '' : `, LIVE disarmed${wasArmed ? '' : ' (was disarmed)'}`) +
+          `, pos=[${frozen.pos.map((v) => v.toFixed(1)).join(', ')}])`
+        );
+        sbSend({
+          type: 'session.instructions.append',
+          event_id: `space_stop_${Date.now()}`,
+          delegation_id: null,
+          content: 'The operator pressed SPACE emergency stop in the terminal. All motors are frozen and disarmed. Confirm stopped and wait.',
+        });
+        return;
+      }
+    }
+  });
+}
+
 async function main() {
   await rig.connect();
   const st = rig.status();
@@ -780,6 +832,7 @@ async function main() {
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`CDPR Live Agent on http://127.0.0.1:${PORT}  (mode=${SIM ? 'SIM' : 'LIVE, arm in UI'} apiKey=${API_KEY ? 'set' : 'MISSING'})`);
     console.log(`Phone hub: ${HUB_URL} · Delegation: ${DELEGATION} · Backend: ${DELEGATION === 'client' ? `muse:${MUSE_MODEL} (Meta direct)` : `responses:${BACKEND_MODEL}`}`);
+    setupTerminalHotkeys();
   });
 }
 
@@ -787,6 +840,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  try { if (process.stdin && process.stdin.isTTY) process.stdin.setRawMode(false); } catch {}
   cancelOp();
   try { sbSend({ type: 'session.close', event_id: `bye_${Date.now()}` }); } catch {}
   try { if (sideband && sideband.ws) sideband.ws.close(); } catch {}
