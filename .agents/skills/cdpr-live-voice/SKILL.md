@@ -7,15 +7,15 @@ description: Operate the CDPR robot by voice through motor_cli/live_agent (GPT-L
 
 App: `motor_cli/live_agent/` — `server.js` (HTTP ABI + GPT-Live session), `rig.js` (sole serial owner), `index.html` (browser console + WebRTC + tool executor).
 
-Start (SIM, default — no COM ports opened):
+Start live motors directly (requires all 4 boards, see cdpr-motor-bringup skill):
 ```powershell
-cdpr-live                        (global command, any terminal — or: motor_cli\start_live_agent.cmd)
+cdpr live                        (or: cdpr-live — global commands, opens http://127.0.0.1:8790, then press ARM LIVE)
 ```
-Live motors (requires all 4 boards, see cdpr-motor-bringup skill):
+Safe SIM (no COM ports opened):
 ```powershell
-cdpr-live --live                 (then press ARM LIVE in the browser UI)
+cdpr live --sim                  (or: node server.js)
 ```
-Checks: `cdpr-live --sim --check` (no motion, no ports), `cdpr-live --live --check` (HELLO/TMC only + hold).
+Checks: `cdpr live --check` (HELLO/TMC only + hold, no browser), `cdpr live --sim --check` (no ports).
 
 GPT-Live needs `OPENAI_API_KEY` in `motor_cli/live_agent/.env` (copy `.env.example`) or the environment. Backend delegation: `CDPR_LIVE_DELEGATION=client` runs **Muse Ember 1.1 via the DIRECT Meta Model API** (`MODEL_API_KEY` in `.env`, an `LLM_…` key from the Meta Model API dashboard; endpoint `https://api.meta.ai/v1/chat/completions`, model `CDPR_LIVE_MUSE_MODEL` default `muse-ember-1.1`, `CDPR_LIVE_MUSE_REASONING` default `low`; client mode auto-selects when the Meta key is present) — GPT-Live delegates to `server.js`, which runs Muse as the tool-using planner and executes its calls via the sideband. `CDPR_LIVE_DELEGATION=responses` uses the OpenAI backend (`CDPR_LIVE_BACKEND_MODEL`, default `gpt-6-luna`). Optional: `CDPR_LIVE_PORT` (8790), `CDPR_HUB_URL` (http://127.0.0.1:8789).
 
