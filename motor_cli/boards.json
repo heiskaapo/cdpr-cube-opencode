@@ -1,4 +1,5 @@
 {
+  "chassisYawDeg": 180,
   "boards": [
     {
       "board": 1,
@@ -12,7 +13,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 80,
-          "corner": "TOP_FL"
+          "corner": "TOP_BR"
         },
         {
           "ch": 2,
@@ -21,7 +22,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 80,
-          "corner": "BOT_FL"
+          "corner": "BOT_BR"
         }
       ]
     },
@@ -37,7 +38,7 @@
           "dirVerified": true,
           "fixedMres": 8,
           "sgThresh": null,
-          "corner": "BOT_FR"
+          "corner": "BOT_BL"
         },
         {
           "ch": 2,
@@ -46,7 +47,7 @@
           "dirVerified": true,
           "fixedMres": 32,
           "sgThresh": null,
-          "corner": "TOP_FR"
+          "corner": "TOP_BL"
         }
       ]
     },
@@ -62,7 +63,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 70,
-          "corner": "BOT_BR"
+          "corner": "BOT_FL"
         },
         {
           "ch": 2,
@@ -71,7 +72,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 80,
-          "corner": "TOP_BR"
+          "corner": "TOP_FL"
         }
       ]
     },
@@ -87,7 +88,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 80,
-          "corner": "BOT_BL"
+          "corner": "BOT_FR"
         },
         {
           "ch": 2,
@@ -96,7 +97,7 @@
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 80,
-          "corner": "TOP_BL"
+          "corner": "TOP_FR"
         }
       ]
     }

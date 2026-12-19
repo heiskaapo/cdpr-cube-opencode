@@ -475,7 +475,8 @@ async function pollStatus() {
 
     const r = s.rig;
     const p = s.phone;
-    $('miniStats').textContent = `X ${r.poseMm[0]} · Y ${r.poseMm[1]} · Z ${r.poseMm[2]} mm`;
+    $('robotImg').style.transform = r.chassisYawDeg === 180 ? 'rotate(180deg)' : '';
+    $('miniStats').textContent = `X ${r.poseMm[0]} · Y ${r.poseMm[1]} · Z ${r.poseMm[2]} mm${r.chassisYawDeg ? ' · 180°' : ''}`;
 
     const ag = s.agents;
     const ap = $('agentPill');

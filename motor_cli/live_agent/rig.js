@@ -475,6 +475,7 @@ class Rig {
       mode: this.sim ? 'SIM' : 'LIVE',
       connected: this.connected,
       homed: this.homed,
+      chassisYawDeg: Number(this.boardConfig && this.boardConfig.chassisYawDeg) || 0,
       poseMm: this.pose.pos.map((v) => Number(v.toFixed(2))),
       rotDeg: this.pose.rot.map((v) => Number(v.toFixed(2))),
       homeMm: this.homePos,

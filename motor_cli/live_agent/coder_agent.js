@@ -330,7 +330,7 @@ async function runCoderAgent({
   history = [],
   metaKey,
   model = 'muse-ember-1.1',
-  reasoning = 'medium',
+  reasoning = 'max',
   hooks = {},
 }) {
   if (!metaKey) throw new Error('MODEL_API_KEY is not configured for Muse Coder');
@@ -383,7 +383,7 @@ async function runCoderAgent({
         tool_choice: 'auto',
         reasoning_effort: reasoning,
       }),
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(120000),
     });
     const text = await res.text();
     let json = null;

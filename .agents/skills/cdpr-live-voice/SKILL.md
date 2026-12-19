@@ -19,8 +19,8 @@ Checks: `cdpr live --check` (HELLO/TMC only + hold, no browser), `cdpr live --si
 
 GPT-Live needs `OPENAI_API_KEY` in `motor_cli/live_agent/.env` (copy `.env.example`) or the environment. **3-System Dual-Agent Architecture** (`CDPR_LIVE_DELEGATION=client`, auto-selected when Meta key is set):
 - **System 1 (`GPT-Live-1.2`)**: Voice/video front end talking to the operator. Delegates robot & software tasks to `server.js` over the sideband.
-- **System 2 (`Muse Ember 1.1 · OPS`)**: Operational planner (`CDPR_LIVE_MUSE_MODEL=muse-ember-1.1`, `CDPR_LIVE_MUSE_REASONING=low`) using Meta `MODEL_API_KEY` (`https://api.meta.ai/v1/chat/completions`). Executes the 11 motor/sensor tools plus `route_to_coding_agent`.
-- **System 3 (`Muse Ember 1.1 · CODER`, `coder_agent.js`)**: Software modification agent (`CDPR_LIVE_CODER_MODEL=muse-ember-1.1`, `CDPR_LIVE_CODER_REASONING=medium`) sharing the **same** Meta `MODEL_API_KEY`. Has repo-sandboxed `list_files`, `read_file`, `search_code`, `edit_file` (auto `node --check` + revert on syntax error), `git_diff`, read-only `get_robot_status`, and `apply_operational_update` (in-place kinematics hot-reload or clean exit-42 restart via `cdpr-live.cmd` with motors frozen & disarmed). Never accesses `.env` or motor-motion tools.
+- **System 2 (`Muse Ember 1.1 · OPS`)**: Operational planner (`CDPR_LIVE_MUSE_MODEL=muse-ember-1.1`, `CDPR_LIVE_MUSE_REASONING=max`) using Meta `MODEL_API_KEY` (`https://api.meta.ai/v1/chat/completions`). Executes the 11 motor/sensor tools plus `route_to_coding_agent`.
+- **System 3 (`Muse Ember 1.1 · CODER`, `coder_agent.js`)**: Software modification agent (`CDPR_LIVE_CODER_MODEL=muse-ember-1.1`, `CDPR_LIVE_CODER_REASONING=max`) sharing the **same** Meta `MODEL_API_KEY`. Has repo-sandboxed `list_files`, `read_file`, `search_code`, `edit_file` (auto `node --check` + revert on syntax error), `git_diff`, read-only `get_robot_status`, and `apply_operational_update` (in-place kinematics hot-reload or clean exit-42 restart via `cdpr-live.cmd` with motors frozen & disarmed). Never accesses `.env` or motor-motion tools.
 Live architecture graph: `http://127.0.0.1:8790/architecture`. Optional: `CDPR_LIVE_PORT` (8790), `CDPR_HUB_URL` (http://127.0.0.1:8789).
 
 Safety invariants — do not weaken:
@@ -47,7 +47,8 @@ Closed-loop rules:
 - For optimization goals (tensioning cables, leveling tilt, aligning with rails/vision), iterate in small safe steps (1-3 mm tighten or small jogs), read the returned `before -> after -> delta` IMU & vision feedback after every step, and continue adjusting until sensors/vision VERIFY the goal is met. Never make one guess and claim it is done.
 - If mode is SIM, say clearly that motion is simulated and nothing physical moved. If LIVE but not armed, the tool will refuse; tell the user to press ARM LIVE in the browser.
 - Camera axis signs are not fully verified: left/right in the downward image may not equal robot X/Y sign. Use small relative jogs and verify sensor/vision delta after each step.
-- Rail identity (back to front): back end beam, plus-marked rail (camera end of phone), minus-marked rail (charging-port end), front beam. Never infer rail identity from image height alone.
+- Chassis orientation (`chassisYawDeg: 180` in `boards.json`): the physical robot is currently rotated 180° around Z relative to the operator (`B1=BR`, `B2=BL`, `B3=FL`, `B4=FR`), and `get_robot_status` already applies the 180° IMU roll/pitch sign inversion.
+- Rail identity (physical order along the phone): back end beam, plus-marked rail (camera end of phone), minus-marked rail (charging-port end), front beam. With the chassis turned 180°, the camera end (`+` rail) now sits toward the operator's front side. Never infer rail identity from image height alone.
 - If vision.ok is false or the phone is offline, say position is only commanded/dead-reckoned, not visually verified.
 - Completion claims must come from verified sensor/tool results, never from predictions or single blind steps.
 - Keep spoken answers short. Confirm numbers as digits ("X 20, Y minus 10, Z 180").

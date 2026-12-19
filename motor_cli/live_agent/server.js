@@ -44,9 +44,9 @@ const BACKEND_MODEL = process.env.CDPR_LIVE_BACKEND_MODEL || 'gpt-6-luna';
 // MODEL_API_KEY (or META_API_KEY) is present; force with CDPR_LIVE_DELEGATION.
 const META_KEY = process.env.MODEL_API_KEY || process.env.META_API_KEY || '';
 const MUSE_MODEL = process.env.CDPR_LIVE_MUSE_MODEL || 'muse-ember-1.1';
-const MUSE_REASONING = process.env.CDPR_LIVE_MUSE_REASONING || 'low';
+const MUSE_REASONING = process.env.CDPR_LIVE_MUSE_REASONING || 'max';
 const CODER_MODEL = process.env.CDPR_LIVE_CODER_MODEL || MUSE_MODEL;
-const CODER_REASONING = process.env.CDPR_LIVE_CODER_REASONING || 'medium';
+const CODER_REASONING = process.env.CDPR_LIVE_CODER_REASONING || 'max';
 const MAX_OPS_STEPS = clamp(Number(process.env.CDPR_LIVE_OPS_MAX_STEPS) || 28, 6, 50);
 const DELEGATION = (process.env.CDPR_LIVE_DELEGATION || (META_KEY ? 'client' : 'responses')).toLowerCase();
 const API_KEY = process.env.OPENAI_API_KEY || '';
@@ -176,16 +176,19 @@ function computeSensorDelta(before, after) {
 function summarizePhone(s) {
   if (!s) return { online: false, camOnline: false, note: `phone hub unreachable at ${HUB_URL}` };
   const l = s.latest || {};
+  const flip180 = Number(rig.boardConfig && rig.boardConfig.chassisYawDeg) === 180;
+  const sgn = flip180 ? -1 : 1;
   return {
     online: Boolean(s.online),
     camOnline: Boolean(s.camOnline),
     camFps: s.camFps || 0,
     sampleRateHz: s.sampleRateHz || 0,
+    chassisYawDeg: flip180 ? 180 : 0,
     imu: {
-      rollDeg: l.roll != null ? Number(Number(l.roll).toFixed(2)) : null,
-      pitchDeg: l.pitch != null ? Number(Number(l.pitch).toFixed(2)) : null,
-      accel: [l.ax, l.ay, l.az].map((v) => (v != null ? Number(Number(v).toFixed(2)) : null)),
-      gyro: [l.gx, l.gy, l.gz].map((v) => (v != null ? Number(Number(v).toFixed(2)) : null)),
+      rollDeg: l.roll != null ? Number((sgn * Number(l.roll)).toFixed(2)) : null,
+      pitchDeg: l.pitch != null ? Number((sgn * Number(l.pitch)).toFixed(2)) : null,
+      accel: [l.ax, l.ay, l.az].map((v, i) => (v != null ? Number(((i < 2 ? sgn : 1) * Number(v)).toFixed(2)) : null)),
+      gyro: [l.gx, l.gy, l.gz].map((v, i) => (v != null ? Number(((i < 2 ? sgn : 1) * Number(v)).toFixed(2)) : null)),
     },
     vision: s.vision ? {
       ok: s.vision.ok, fresh: s.vision.fresh, widthPx: s.vision.widthPx,
@@ -626,8 +629,8 @@ const activeClientDelegations = new Set();
 const agentState = {
   active: 'idle', // 'idle' | 'ops' | 'coder'
   lastRoute: null, // 'ops' | 'coder' | 'ops->coder'
-  ops: { model: MUSE_MODEL, status: 'idle', step: 0, maxSteps: MAX_OPS_STEPS, progress: '', lastTool: null, lastAt: null },
-  coder: { model: CODER_MODEL, status: 'idle', lastTool: null, lastEdited: [], lastAt: null },
+  ops: { model: MUSE_MODEL, reasoning: MUSE_REASONING, status: 'idle', step: 0, maxSteps: MAX_OPS_STEPS, progress: '', lastTool: null, lastAt: null },
+  coder: { model: CODER_MODEL, reasoning: CODER_REASONING, status: 'idle', lastTool: null, lastEdited: [], lastAt: null },
 };
 
 function looksLikeCodingRequest(text) {
@@ -712,7 +715,7 @@ async function callMuse(messages) {
       model: MUSE_MODEL, messages, tools: CHAT_TOOLS, tool_choice: 'auto',
       reasoning_effort: MUSE_REASONING,
     }),
-    signal: AbortSignal.timeout(60000),
+    signal: AbortSignal.timeout(120000),
   });
   const text = await res.text();
   let json = null;
