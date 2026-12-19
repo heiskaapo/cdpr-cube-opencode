@@ -5,6 +5,6 @@ if (typeof module !== 'undefined') {
   module.exports = require('../cdpr_sim/vendor/rail_tracker');
 } else {
   const detectorScript = document.createElement('script');
-  detectorScript.src = '/vendor/rail_tracker.js?v=2';
+  detectorScript.src = '/vendor/rail_tracker.js?v=3';
   document.head.appendChild(detectorScript);
 }

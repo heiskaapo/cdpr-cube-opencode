@@ -46,7 +46,7 @@ test('local phone page and camera/IMU transport',async()=>{
     const url='http://127.0.0.1:'+hub.port;
     const html=await (await fetch(url+'/phone')).text();
     assert.ok(html.includes('/vendor/rail_tracker.js'));
-    const detector=await (await fetch(url+'/vendor/rail_tracker.js?v=2')).text();
+    const detector=await (await fetch(url+'/vendor/rail_tracker.js?v=3')).text();
     assert.match(detector,/function trackRails/);
     for(const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(m[1]);
     await fetch(url+'/api/imu',{method:'POST',body:JSON.stringify({samples:[imu]})});
@@ -75,4 +75,17 @@ test('warm rails with perspective, dark grooves and colored wires',()=>{
   assert.equal(r.cross,null);
   for(let i=0;i<pixels.length;i+=4) if(pixels[i]>80) pixels.set([230,183,12],i);
   assert.equal(track({width,height,data:pixels}).pair,false);
+});
+
+test('individual rails survive pair loss without reporting a gap',()=>{
+  for(const [key,from,to] of [['a',60,170],['b',430,540],['a',0,90],['b',560,height]]) {
+    const pixels=Buffer.alloc(data.length,25);
+    pixels.fill(190,from*width*4,to*width*4);
+    const r=track({width,height,data:pixels});
+    assert.ok(r.single && r[key]);
+    assert.equal(r.pair,false);
+    assert.equal(r.gap,undefined);
+    assert.throws(()=>features(r));
+  }
+  assert.ok(!track({width,height,data:Buffer.alloc(data.length,30)}).single);
 });

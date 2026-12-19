@@ -92,7 +92,37 @@ function trackRails({data, width:w, height:h}) {
     const score=a.score+b.score+dark/5;
     if(!best || score>best.score) best={a,b,score};
   }
-  if(!best) return miss;
+  // A single strip is useful for the viewer, but provides no inter-rail gap.
+  function single() {
+    let strip;
+    for(const top of rising) for(const bottom of falling) {
+      const width=bottom.y-top.y;
+      if(width<h*.07 || width>h*.38 || Math.abs(top.m-bottom.m)>.18) continue;
+      const score=top.score+bottom.score;
+      if(!strip || score>strip.score) strip={top,bottom,score};
+    }
+    if(strip) {
+      const {top,bottom}=strip;
+      const upper=top.y+bottom.y<h;
+      const edge=upper?bottom:top, outer=upper?top:bottom;
+      return {...miss,single:true,widthPx:bottom.y-top.y,
+        [upper?'a':'b']:{...edge,outer:{y:outer.y,m:outer.m}}};
+    }
+    // A clipped rail may expose only its desk-facing edge.
+    const options=[...falling.map(e=>[e,'a',e.y]),...rising.map(e=>[e,'b',h-e.y])];
+    for(const [edge,key,d] of options.sort((a,b)=>b[0].score-a[0].score)) {
+      if(d<h*.05 || d>h*.32 || edge.support<.68) continue;
+      let metalCount=0;
+      for(const {x,metal} of cols) for(const t of [.2,.45,.7,.9]) {
+        const y=edge.y+edge.m*x;
+        if(metal[Math.round(key==='a'?y*t:h-(h-y)*t)]) metalCount++;
+      }
+      if(metalCount>=cols.length*2.7)
+        return {...miss,single:true,clipped:true,[key]:edge};
+    }
+    return miss;
+  }
+  if(!best) return single();
   const {a,b}=best;
   // Measure full width where the outside edge is also in frame.
   const widths=[];
@@ -106,7 +136,7 @@ function trackRails({data, width:w, height:h}) {
       inner.outer={m:edge.m,y:edge.y};
     }
   }
-  if(!widths.length) return miss;
+  if(!widths.length) return single();
   const widthPx=Math.max(...widths);
 
   let cross=null;
