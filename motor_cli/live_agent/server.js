@@ -37,6 +37,12 @@ const CHECK_ONLY = args.includes('--check');
 const PORT = Number(process.env.CDPR_LIVE_PORT || 8790);
 const HUB_URL = (process.env.CDPR_HUB_URL || 'http://127.0.0.1:8789').replace(/\/+$/, '');
 const BACKEND_MODEL = process.env.CDPR_LIVE_BACKEND_MODEL || 'gpt-6-luna';
+// Muse Ember backend via OpenRouter (client delegation): GPT-Live delegates to
+// THIS server, which runs Muse as the tool-using planner. Selected automatically
+// when OPENROUTER_API_KEY is present; force with CDPR_LIVE_DELEGATION=client|responses.
+const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY || '';
+const MUSE_MODEL = process.env.CDPR_LIVE_MUSE_MODEL || process.env.OPENROUTER_DEFAULT_MODEL || 'meta/muse-ember-1.1:free';
+const DELEGATION = (process.env.CDPR_LIVE_DELEGATION || (OPENROUTER_KEY ? 'client' : 'responses')).toLowerCase();
 const API_KEY = process.env.OPENAI_API_KEY || '';
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 
@@ -355,6 +361,14 @@ function sbSend(obj) {
 
 let transcriptBuffer = '';
 let transcriptBufferAt = 0;
+// Merged conversation turns for client-delegation context (Muse backend).
+const transcriptTurns = [];
+function noteTurn(role, text) {
+  const last = transcriptTurns[transcriptTurns.length - 1];
+  if (last && last.role === role) last.text += text;
+  else transcriptTurns.push({ role, text });
+  if (transcriptTurns.length > 40) transcriptTurns.splice(0, transcriptTurns.length - 40);
+}
 function noteTranscriptDelta(text) {
   const now = Date.now();
   if (now - transcriptBufferAt > 4000) transcriptBuffer = '';
@@ -450,7 +464,15 @@ function attachSideband(sessionId) {
       seenEventIds.add(msg.event_id);
       if (seenEventIds.size > 4000) seenEventIds.clear();
     }
-    if (msg.type === 'session.input_transcript.delta' && msg.delta) noteTranscriptDelta(msg.delta);
+    if (msg.type === 'session.input_transcript.delta' && msg.delta) {
+      noteTranscriptDelta(msg.delta);
+      noteTurn('user', msg.delta);
+    }
+    if (msg.type === 'session.output_transcript.delta' && msg.delta) noteTurn('assistant', msg.delta);
+    if (msg.type === 'session.delegation.created' && DELEGATION === 'client') {
+      const depId = msg.delegation && msg.delegation.id;
+      if (depId) runClientDelegation(depId).catch((e) => console.error('[client-delegation] failed:', e.message));
+    }
     if (msg.type === 'error') console.error('[live] error', JSON.stringify(msg.error || msg).slice(0, 300));
     if (msg.type !== 'response.event') return;
     const inner = msg.event || {};
@@ -467,6 +489,109 @@ function attachSideband(sessionId) {
       scheduleContinue(delegationId);
     }
   });
+}
+
+// ------------------------------------------- Muse backend (client delegation)
+const CHAT_TOOLS = TOOLS.map((t) => ({
+  type: 'function',
+  function: { name: t.name, description: t.description, parameters: t.parameters },
+}));
+const activeClientDelegations = new Set();
+
+async function callMuse(messages) {
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${OPENROUTER_KEY}`,
+      'Content-Type': 'application/json',
+      'HTTP-Referer': `http://localhost:${PORT}`,
+      'X-Title': 'CDPR Live Agent',
+    },
+    body: JSON.stringify({ model: MUSE_MODEL, messages, tools: CHAT_TOOLS, tool_choice: 'auto' }),
+    signal: AbortSignal.timeout(60000),
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  if (!res.ok) {
+    const detail = json && json.error && json.error.message ? json.error.message : text.slice(0, 300);
+    throw new Error(`OpenRouter ${res.status}: ${detail}`);
+  }
+  const choice = json && json.choices && json.choices[0];
+  if (!choice || !choice.message) throw new Error('OpenRouter returned no message');
+  return choice.message;
+}
+
+async function runClientDelegation(delegationId) {
+  if (activeClientDelegations.has(delegationId)) return;
+  activeClientDelegations.add(delegationId);
+  const say = (content) => sbSend({
+    type: 'session.commentary.append',
+    event_id: `muse_${Date.now()}`,
+    delegation_id: delegationId,
+    content: String(content).slice(0, 1900),
+  });
+  try {
+    if (!OPENROUTER_KEY) {
+      say('The robot backend AI key is not configured on the PC, so I cannot run tools right now.');
+      return;
+    }
+    // Silent progress append cancels the automatic acknowledgment.
+    sbSend({
+      type: 'session.thinking.append',
+      event_id: `muse_think_${Date.now()}`,
+      delegation_id: delegationId,
+      content: '',
+    });
+    const history = transcriptTurns.slice(-12).map((t) => ({ role: t.role, content: t.text }));
+    const messages = [
+      {
+        role: 'system',
+        content: loadBackendInstructions()
+          + '\n\nYou are the tool-using backend for a live voice session. Use tools for all robot state and actions. '
+          + 'Keep your final reply to 1-3 short spoken sentences, numbers as plain digits. '
+          + 'Never claim motion completed unless a tool result says completed; poll get_operation for running operations.',
+      },
+      ...history,
+      { role: 'user', content: 'Handle the latest user request now, using tools as needed.' },
+    ];
+    let finalText = '';
+    for (let step = 0; step < 8; step++) {
+      const msg = await callMuse(messages);
+      const calls = msg.tool_calls || [];
+      if (!calls.length) { finalText = (msg.content || '').trim(); break; }
+      messages.push({ role: 'assistant', content: msg.content || '', tool_calls: calls });
+      for (const call of calls) {
+        const name = call.function && call.function.name;
+        let pargs = {};
+        try { pargs = JSON.parse((call.function && call.function.arguments) || '{}'); } catch {}
+        console.log(`[tool:muse] ${name} ${JSON.stringify(pargs).slice(0, 220)}`);
+        let raw;
+        try { raw = await executeTool(name, pargs); }
+        catch (e) {
+          raw = { error: String((e && e.message) || e) };
+          if (e && e.busyOpId) raw.runningOperationId = e.busyOpId;
+        }
+        const { _imageDataUrl, ...clean } = raw && typeof raw === 'object' ? raw : { value: raw };
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(clean).slice(0, 6000) });
+        if (_imageDataUrl) {
+          messages.push({
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Fresh robot downward-camera frame (qualitative only; precision from vision numbers):' },
+              { type: 'image_url', image_url: { url: _imageDataUrl } },
+            ],
+          });
+        }
+      }
+    }
+    say(finalText || 'Done.');
+  } catch (e) {
+    console.error('[client-delegation] error:', e.message);
+    say(`I could not complete that through the robot tools: ${String(e.message).slice(0, 300)}`);
+  } finally {
+    activeClientDelegations.delete(delegationId);
+  }
 }
 
 // --------------------------------------------------------------------- HTTP
@@ -523,6 +648,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, {
         ok: true, mode: rig.sim ? 'SIM' : 'LIVE', armed,
         apiKey: Boolean(API_KEY), rigConnected: rig.connected,
+        delegation: DELEGATION,
+        backend: DELEGATION === 'client' ? `muse:${MUSE_MODEL}` : `responses:${BACKEND_MODEL}`,
+        openrouterKey: Boolean(OPENROUTER_KEY),
         sideband: sideband && sideband.ws && sideband.ws.readyState === 1 ? 'open' : 'closed',
         sessionId: sideband ? sideband.sessionId : null,
         currentOp: publicOp(ops.get(currentOpId || '')),
@@ -585,16 +713,18 @@ const server = http.createServer(async (req, res) => {
           model: 'gpt-live-1.2',
           speech_eagerness: 'low',
           instructions: FRONTEND_INSTRUCTIONS,
-          delegation: {
-            type: 'responses',
-            responses: {
-              model: BACKEND_MODEL,
-              instructions: loadBackendInstructions(),
-              tools: TOOLS,
-              tool_choice: 'auto',
-              parallel_tool_calls: false,
-            },
-          },
+          delegation: DELEGATION === 'client'
+            ? { type: 'client', acknowledgement_delay_ms: 800 }
+            : {
+                type: 'responses',
+                responses: {
+                  model: BACKEND_MODEL,
+                  instructions: loadBackendInstructions(),
+                  tools: TOOLS,
+                  tool_choice: 'auto',
+                  parallel_tool_calls: false,
+                },
+              },
         },
         transport: { type: 'webrtc', sdp: body.sdp },
       };

@@ -18,7 +18,7 @@ node server.js --live            (then press ARM LIVE in the browser UI)
 ```
 Checks: `node server.js --sim --check` (no motion, no ports), `node server.js --live --check` (HELLO/TMC only + hold).
 
-GPT-Live needs `OPENAI_API_KEY` in `motor_cli/live_agent/.env` (copy `.env.example`) or the environment. Optional: `CDPR_LIVE_BACKEND_MODEL` (default `gpt-6-luna`), `CDPR_LIVE_PORT` (8790), `CDPR_HUB_URL` (http://127.0.0.1:8789).
+GPT-Live needs `OPENAI_API_KEY` in `motor_cli/live_agent/.env` (copy `.env.example`) or the environment. Backend delegation: `CDPR_LIVE_DELEGATION=client` runs **Muse Ember 1.1 via OpenRouter** (`OPENROUTER_API_KEY` in `.env`, model `CDPR_LIVE_MUSE_MODEL` default `meta/muse-ember-1.1:free`; client mode auto-selects when the OpenRouter key is present) — GPT-Live delegates to `server.js`, which runs Muse as the tool-using planner and executes its calls via the sideband. `CDPR_LIVE_DELEGATION=responses` uses the OpenAI backend (`CDPR_LIVE_BACKEND_MODEL`, default `gpt-6-luna`). Optional: `CDPR_LIVE_PORT` (8790), `CDPR_HUB_URL` (http://127.0.0.1:8789). Provision OpenRouter keys with `~/.agents/skills/openrouter-ai/scripts/set_key.ps1` (one-time) + `provision_key.mjs` into this `.env`.
 
 Safety invariants — do not weaken:
 - Default mode is SIM. LIVE requires `--live` process flag **and** the browser ARM button. Voice tools can never arm it.
