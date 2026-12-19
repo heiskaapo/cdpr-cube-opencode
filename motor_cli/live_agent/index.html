@@ -454,6 +454,7 @@ fetch('/api/geometry').then((r) => r.json()).then(buildMiniRobot).catch(() => bu
 // ------------------------------------------------------------ status polling
 let health = null;
 let heldState = true;
+let lastShownProgress = '';
 
 $('drawerBtn').addEventListener('click', () => {
   $('drawer').classList.toggle('hidden');
@@ -480,10 +481,21 @@ async function pollStatus() {
     const ap = $('agentPill');
     if (ag && ag.active && ag.active !== 'idle') {
       ap.hidden = false;
-      ap.textContent = ag.active === 'coder' ? 'MUSE CODER' : 'MUSE OPS';
+      if (ag.active === 'coder') {
+        ap.textContent = 'MUSE CODER';
+      } else {
+        const stTxt = ag.ops && ag.ops.step ? ` · ${ag.ops.step}/${ag.ops.maxSteps || 28}` : '';
+        ap.textContent = 'MUSE OPS' + stTxt;
+      }
       ap.className = 'pill glass ' + ag.active;
+      if (ag.active === 'ops' && ag.ops && ag.ops.progress && ag.ops.progress !== lastShownProgress) {
+        lastShownProgress = ag.ops.progress;
+        showCaption(`OPS (${ag.ops.step}/${ag.ops.maxSteps || 28}): ${ag.ops.progress}`);
+        log(`OPS progress: ${ag.ops.progress}`, 'a');
+      }
     } else {
       ap.hidden = true;
+      lastShownProgress = '';
     }
 
     targetPose.pos = r.poseMm.slice();

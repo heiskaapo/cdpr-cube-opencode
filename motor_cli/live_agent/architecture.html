@@ -437,7 +437,9 @@ async function poll() {
 
     $('svgUiState').textContent = `${h.mode} · ${h.armed ? 'ARMED' : 'Disarmed (safe)'}`;
     $('svgLiveState').textContent = `Sideband: ${h.sideband}${h.apiKey ? ' · OpenAI key OK' : ' · no key'}`;
-    $('svgOpsState').textContent = `${ag.ops.status || 'idle'}${ag.ops.lastTool ? ' · ' + ag.ops.lastTool : ''}`;
+    $('svgOpsState').textContent = ag.ops.status === 'running'
+      ? `loop ${ag.ops.step || 1}/${ag.ops.maxSteps || 28} · ${ag.ops.lastTool || '…'}`
+      : `${ag.ops.status || 'idle'}${ag.ops.lastTool ? ' · ' + ag.ops.lastTool : ''}`;
     $('svgCoderState').textContent = `${ag.coder.status || 'idle'}${ag.coder.lastTool ? ' · ' + ag.coder.lastTool : ''}`;
     $('svgRouteState').textContent = `Active: ${ag.active} · Last route: ${ag.lastRoute || 'none'}`;
     $('svgOpState').textContent = h.currentOp ? `${h.currentOp.kind} (${h.currentOp.status})` : 'Op: idle';

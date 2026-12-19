@@ -47,6 +47,7 @@ const MUSE_MODEL = process.env.CDPR_LIVE_MUSE_MODEL || 'muse-ember-1.1';
 const MUSE_REASONING = process.env.CDPR_LIVE_MUSE_REASONING || 'low';
 const CODER_MODEL = process.env.CDPR_LIVE_CODER_MODEL || MUSE_MODEL;
 const CODER_REASONING = process.env.CDPR_LIVE_CODER_REASONING || 'medium';
+const MAX_OPS_STEPS = clamp(Number(process.env.CDPR_LIVE_OPS_MAX_STEPS) || 28, 6, 50);
 const DELEGATION = (process.env.CDPR_LIVE_DELEGATION || (META_KEY ? 'client' : 'responses')).toLowerCase();
 const API_KEY = process.env.OPENAI_API_KEY || '';
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
@@ -69,8 +70,8 @@ function loadBackendInstructions() {
 
 const FRONTEND_INSTRUCTIONS = `You are GPT-Live-1.2, the voice front end of a 3-system CDPR cable-robot controller. Speak briefly and naturally.
 You cannot move motors or edit files yourself. Instead, delegate requests to the two specialized Muse Ember 1.1 backend agents and wait for their verified result before speaking numbers or claiming completion:
-1. Operational Agent (Muse OPS): robot status (pose, motors, IMU, camera vision), move/jog cradle, tighten/loosen cables, go/zero home, hold/release motors, inspect downward camera, stop/cancel operations.
-2. Coding Agent (Muse CODER): inspect, diagnose, and modify the operational robot software (rig.js, server.js, cdpr_kinematics.js, index.html, boards.json, SKILL.md) whenever the user reports a fault in motor/program behavior or asks to change code, UI, speeds, or limits — and safely hot-reload or restart the operational server.
+1. Operational Agent (Muse OPS): runs closed-loop feedback control over motors, IMU, and downward camera (status, move/jog, tighten/loosen cables, leveling, home, hold, stop). For multi-step goals like tensioning cables, leveling tilt, or aligning vision, Muse OPS iterates in a closed loop—act, measure IMU/vision delta, adjust—and may send live progress updates along the way before reporting final verified results.
+2. Coding Agent (Muse CODER): inspects, diagnoses, and modifies operational robot software (rig.js, server.js, cdpr_kinematics.js, index.html, boards.json, SKILL.md) and safely hot-reloads or restarts.
 Interruption policy: stop speaking immediately when the user interrupts or says stop/wait. Do not finish your sentence.
 Numbers: read back coordinates digit-clear (say "minus" for negatives). Never invent a pose, tension, code edit, or completion.
 If the backend says SIM mode, tell the user nothing physical moved. If it says LIVE is not armed, tell the user to press ARM LIVE in the browser.`;
@@ -92,21 +93,25 @@ const TOOLS = [
     'Fresh robot + sensor truth: commanded pose (mm/deg), homed state, feasibility/tensions, all 8 motors (board, port, pulley, UART or STEP/DIR, held), estimated cable lengths, phone IMU (roll/pitch/gyro/accel), downward-camera vision detector (ok, widthPx, angleDeg, cross) and camera online/fps. Call before any robot request and to verify results.',
     {}),
   fnTool('move_robot',
-    'Move the cradle to an absolute pose (mm, deg). Omit a field to keep its current value (read from get_robot_status first). Rejected if the pose is outside the workspace box, not wrench-feasible, or the jump is too large for one call — split big moves. Returns an operationId immediately; poll get_operation.',
+    'Move the cradle to an absolute pose (mm, deg). Omit a field to keep its current value (read from get_robot_status first). By default waits for completion + 180 ms settle and returns before/after/delta IMU & vision readings for closed-loop control (set wait=false to return immediately with operationId).',
     { xMm: num('Target X mm'), yMm: num('Target Y mm'), zMm: num('Target Z mm'),
       rollDeg: num('Target roll deg'), pitchDeg: num('Target pitch deg'), yawDeg: num('Target yaw deg'),
-      speedMmS: num('Speed mm/s, 5..60, default 25') }),
+      speedMmS: num('Speed mm/s, 5..60, default 25'),
+      wait: { type: 'boolean', description: 'Wait for completion and return before/after/delta IMU & vision (default true)' } }),
   fnTool('jog_robot',
-    'Relative move from the current pose: dxMm/dyMm/dzMm in mm, dRollDeg/dPitchDeg/dYawDeg in degrees. Use for "left 20 mm", "up a bit", "tilt forward". Values are clamped server-side. Returns operationId.',
+    'Relative move from the current pose: dxMm/dyMm/dzMm in mm, dRollDeg/dPitchDeg/dYawDeg in degrees. Clamped server-side. By default waits for completion + settle and returns before/after/delta IMU & vision readings so you can iterate in a closed loop.',
     { dxMm: num('Delta X mm'), dyMm: num('Delta Y mm'), dzMm: num('Delta Z mm'),
       dRollDeg: num('Delta roll deg'), dPitchDeg: num('Delta pitch deg'), dYawDeg: num('Delta yaw deg'),
-      speedMmS: num('Speed mm/s, 5..60, default 25') }),
+      speedMmS: num('Speed mm/s, 5..60, default 25'),
+      wait: { type: 'boolean', description: 'Wait for completion and return before/after/delta IMU & vision (default true)' } }),
   fnTool('tighten_cable',
-    'Reel cable(s) in to tighten (positive amountMm) or out to loosen (negative). motorId 1..8 = one cable (mapping motor->pulley is in get_robot_status); omit motorId for all 8 cables. Default amountMm 2. Returns operationId.',
+    'Reel cable(s) in to tighten (positive amountMm) or out to loosen (negative). motorId 1..8 = one cable (mapping motor->pulley is in get_robot_status); omit motorId for all 8 cables. By default waits for completion + settle and returns before/after/delta IMU (roll/pitch/accel) & vision so you can verify slack vs taut response and iterate.',
     { motorId: { type: 'integer', minimum: 1, maximum: 8, description: 'Motor 1..8; omit for all cables' },
-      amountMm: num('mm per cable, positive tightens') },
+      amountMm: num('mm per cable, positive tightens'),
+      wait: { type: 'boolean', description: 'Wait for completion and return before/after/delta IMU & vision (default true)' } },
     ['amountMm']),
-  fnTool('go_home', 'Move to the configured home pose and zero home there. Returns operationId.', {}),
+  fnTool('go_home', 'Move to the configured home pose and zero home there. By default waits for completion and returns before/after/delta sensor telemetry.',
+    { wait: { type: 'boolean', description: 'Wait for completion and return sensor delta (default true)' } }),
   fnTool('zero_home', 'Declare the CURRENT commanded pose as home (no motion). Only when the user explicitly says the current position is home.', {}),
   fnTool('set_all_hold', 'Lock (on=true) or release (on=false) holding torque on all 8 motors.',
     { on: { type: 'boolean', description: 'true locks, false releases' } }, ['on']),
@@ -121,8 +126,8 @@ const TOOLS = [
 
 // ---------------------------------------------------------------- phone hub
 let hubCache = { at: 0, data: null };
-async function phoneSnapshot() {
-  if (hubCache.data && Date.now() - hubCache.at < 500) return hubCache.data;
+async function phoneSnapshot(forceFresh = false) {
+  if (!forceFresh && hubCache.data && Date.now() - hubCache.at < 500) return hubCache.data;
   let data = null;
   try {
     const res = await fetch(`${HUB_URL}/api/status`, { signal: AbortSignal.timeout(2000) });
@@ -130,6 +135,42 @@ async function phoneSnapshot() {
   } catch {}
   hubCache = { at: Date.now(), data };
   return data;
+}
+
+function compactSensor(phone) {
+  if (!phone || (!phone.online && !phone.camOnline)) return { online: false };
+  return {
+    online: Boolean(phone.online),
+    camOnline: Boolean(phone.camOnline),
+    rollDeg: phone.imu ? phone.imu.rollDeg : null,
+    pitchDeg: phone.imu ? phone.imu.pitchDeg : null,
+    accel: phone.imu ? phone.imu.accel : null,
+    visionOk: phone.vision ? Boolean(phone.vision.ok) : false,
+    widthPx: phone.vision ? phone.vision.widthPx : 0,
+    angleDeg: phone.vision ? phone.vision.angleDeg : 0,
+    centerY: phone.vision ? phone.vision.centerY : null,
+    crossOk: phone.vision && phone.vision.cross ? Boolean(phone.vision.cross.ok) : false,
+  };
+}
+
+function round2(v) {
+  return Number.isFinite(v) ? Number(v.toFixed(2)) : null;
+}
+
+function computeSensorDelta(before, after) {
+  const b = compactSensor(before);
+  const a = compactSensor(after);
+  if (!b.online && !a.online) return { note: 'phone IMU offline — no sensor feedback available' };
+  const dRollDeg = (b.rollDeg != null && a.rollDeg != null) ? round2(a.rollDeg - b.rollDeg) : null;
+  const dPitchDeg = (b.pitchDeg != null && a.pitchDeg != null) ? round2(a.pitchDeg - b.pitchDeg) : null;
+  let accelShift = null;
+  if (Array.isArray(b.accel) && Array.isArray(a.accel) && b.accel.every((v) => v != null) && a.accel.every((v) => v != null)) {
+    accelShift = round2(Math.hypot(a.accel[0] - b.accel[0], a.accel[1] - b.accel[1], a.accel[2] - b.accel[2]));
+  }
+  const dWidthPx = (b.widthPx != null && a.widthPx != null) ? round2(a.widthPx - b.widthPx) : null;
+  const dAngleDeg = (b.angleDeg != null && a.angleDeg != null) ? round2(a.angleDeg - b.angleDeg) : null;
+  const tiltResponseDeg = (dRollDeg != null && dPitchDeg != null) ? round2(Math.hypot(dRollDeg, dPitchDeg)) : null;
+  return { dRollDeg, dPitchDeg, tiltResponseDeg, accelShift, dWidthPx, dAngleDeg };
 }
 
 function summarizePhone(s) {
@@ -185,6 +226,11 @@ function fetchHubFrame(timeoutMs = 4000) {
 const ops = new Map();
 let currentOpId = null;
 let opSeq = 0;
+let delegationAbortGen = 0;
+
+function abortActiveLoops() {
+  delegationAbortGen += 1;
+}
 
 function publicOp(op) {
   if (!op) return null;
@@ -206,7 +252,9 @@ function startOp(kind, fn) {
   }
   const id = `op_${Date.now().toString(36)}_${++opSeq}`;
   const ctrl = new AbortController();
-  const op = { id, kind, status: 'running', startedAt: new Date().toISOString(), ctrl, result: null, error: null, finishedAt: null };
+  let resolveDone;
+  const done = new Promise((r) => { resolveDone = r; });
+  const op = { id, kind, status: 'running', startedAt: new Date().toISOString(), ctrl, done, result: null, error: null, finishedAt: null };
   ops.set(id, op);
   currentOpId = id;
   (async () => {
@@ -219,12 +267,34 @@ function startOp(kind, fn) {
     } finally {
       op.finishedAt = new Date().toISOString();
       if (currentOpId === id) currentOpId = ops.get(id).status === 'running' ? id : currentOpId;
+      resolveDone(op);
     }
   })();
   return op;
 }
 
+async function waitForOpWithFeedback(op, beforePhone, extra = {}) {
+  await op.done;
+  if (op.status === 'completed') {
+    // Brief mechanical settle window for IMU/camera to reflect the move
+    await sleep(180);
+  }
+  const afterPhone = summarizePhone(await phoneSnapshot(true));
+  return {
+    operationId: op.id,
+    status: op.status,
+    error: op.error || null,
+    ...extra,
+    result: op.result || null,
+    poseMm: rig.status().poseMm,
+    before: compactSensor(beforePhone),
+    after: compactSensor(afterPhone),
+    delta: computeSensorDelta(beforePhone, afterPhone),
+  };
+}
+
 function cancelOp(id) {
+  abortActiveLoops();
   const op = ops.get(id || currentOpId);
   if (!op || op.status !== 'running') return false;
   try { op.ctrl.abort(); } catch {}
@@ -240,7 +310,7 @@ function needArmed() {
 async function executeTool(name, a = {}) {
   switch (name) {
     case 'get_robot_status': {
-      const phone = summarizePhone(await phoneSnapshot());
+      const phone = summarizePhone(await phoneSnapshot(true));
       return { rig: rig.status(), phone, armed, mode: rig.sim ? 'SIM' : 'LIVE' };
     }
     case 'move_robot': {
@@ -267,7 +337,10 @@ async function executeTool(name, a = {}) {
         throw new Error(`jump too large (dx/dy/dz up to ${Math.max(...delta).toFixed(0)} mm, rot up to ${Math.max(...rDelta).toFixed(0)} deg) — split into smaller moves`);
       }
       const speed = clamp(Number(a.speedMmS) || 25, 5, 60);
+      const wait = a.wait !== false;
+      const beforePhone = wait ? summarizePhone(await phoneSnapshot(true)) : null;
       const op = startOp('move', (signal) => rig.moveTo(target.pos, target.rot, { speedMmS: speed, signal }));
+      if (wait) return waitForOpWithFeedback(op, beforePhone, { target, speedMmS: speed });
       return { operationId: op.id, status: 'running', target, speedMmS: speed };
     }
     case 'jog_robot': {
@@ -278,7 +351,10 @@ async function executeTool(name, a = {}) {
       const speed = clamp(Number(a.speedMmS) || 25, 5, 60);
       const targetPos = rig.pose.pos.map((v, i) => v + d[i]);
       const targetRot = rig.pose.rot.map((v, i) => v + dr[i]);
+      const wait = a.wait !== false;
+      const beforePhone = wait ? summarizePhone(await phoneSnapshot(true)) : null;
       const op = startOp('jog', (signal) => rig.moveTo(targetPos, targetRot, { speedMmS: speed, signal }));
+      if (wait) return waitForOpWithFeedback(op, beforePhone, { deltaMm: d, deltaDeg: dr, targetPos, targetRot });
       return { operationId: op.id, status: 'running', deltaMm: d, deltaDeg: dr, targetPos, targetRot };
     }
     case 'tighten_cable': {
@@ -289,12 +365,19 @@ async function executeTool(name, a = {}) {
       if (motorId !== null && (!Number.isInteger(motorId) || motorId < 1 || motorId > 8)) {
         throw new Error('motorId must be 1..8 or omitted for all cables');
       }
+      const wait = a.wait !== false;
+      const beforePhone = wait ? summarizePhone(await phoneSnapshot(true)) : null;
+      const pulley = motorId && rig.motors[motorId] ? rig.motors[motorId].pulley : 'all';
       const op = startOp('tighten', (signal) => rig.tighten({ motorId, amountMm: amount }, { signal }));
-      return { operationId: op.id, status: 'running', motorId: motorId || 'all', amountMm: amount };
+      if (wait) return waitForOpWithFeedback(op, beforePhone, { motorId: motorId || 'all', pulley, amountMm: amount });
+      return { operationId: op.id, status: 'running', motorId: motorId || 'all', pulley, amountMm: amount };
     }
     case 'go_home': {
       needArmed();
+      const wait = a.wait !== false;
+      const beforePhone = wait ? summarizePhone(await phoneSnapshot(true)) : null;
       const op = startOp('go_home', (signal) => rig.goHome({ signal, speedMmS: 25 }));
+      if (wait) return waitForOpWithFeedback(op, beforePhone, { homeMm: rig.homePos });
       return { operationId: op.id, status: 'running', homeMm: rig.homePos };
     }
     case 'zero_home': {
@@ -514,11 +597,28 @@ const OPS_HANDOFF_TOOL = {
   },
 };
 
+const OPS_PROGRESS_TOOL = {
+  type: 'function',
+  function: {
+    name: 'report_progress',
+    description: 'Send a brief live progress update to the operator and browser HUD during a multi-step closed-loop optimization (e.g., after probing several cables or adjusting tilt) WITHOUT ending the loop.',
+    parameters: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'Short 1-sentence progress status with key numbers (e.g., "M1-M4 checked; roll improved from 17 to 8 deg, tightening M5-M8 next")' },
+      },
+      required: ['message'],
+      additionalProperties: false,
+    },
+  },
+};
+
 const CHAT_TOOLS = [
   ...TOOLS.map((t) => ({
     type: 'function',
     function: { name: t.name, description: t.description, parameters: t.parameters },
   })),
+  OPS_PROGRESS_TOOL,
   OPS_HANDOFF_TOOL,
 ];
 const activeClientDelegations = new Set();
@@ -526,7 +626,7 @@ const activeClientDelegations = new Set();
 const agentState = {
   active: 'idle', // 'idle' | 'ops' | 'coder'
   lastRoute: null, // 'ops' | 'coder' | 'ops->coder'
-  ops: { model: MUSE_MODEL, status: 'idle', lastTool: null, lastAt: null },
+  ops: { model: MUSE_MODEL, status: 'idle', step: 0, maxSteps: MAX_OPS_STEPS, progress: '', lastTool: null, lastAt: null },
   coder: { model: CODER_MODEL, status: 'idle', lastTool: null, lastEdited: [], lastAt: null },
 };
 
@@ -662,32 +762,69 @@ async function runClientDelegation(delegationId) {
     agentState.active = 'ops';
     agentState.lastRoute = 'ops';
     agentState.ops.status = 'running';
+    agentState.ops.step = 0;
+    agentState.ops.maxSteps = MAX_OPS_STEPS;
+    agentState.ops.progress = '';
     agentState.ops.lastAt = new Date().toISOString();
+    const myAbortGen = delegationAbortGen;
 
     const messages = [
       {
         role: 'system',
         content: loadBackendInstructions()
-          + '\n\nYou are the **Operational Agent** (Muse Ember 1.1) behind GPT-Live-1.2. Use robot tools for all physical state and motor actions. '
-          + 'If the user complains about a software bug, programming fault, or asks to change/modify code, speeds, kinematics, limits, or UI, call `route_to_coding_agent` immediately with a clear task brief instead of trying to apologize. '
-          + 'Keep your final reply to 1-3 short spoken sentences, numbers as plain digits. '
-          + 'Never claim motion completed unless a tool result says completed; poll get_operation for running operations.',
+          + `\n\nYou are the **Operational Agent** (Muse Ember 1.1) behind GPT-Live-1.2, running a **closed-loop feedback optimization** runtime (up to ${MAX_OPS_STEPS} tool iterations per request).\n`
+          + 'CLOSED-LOOP OPERATING PRINCIPLE:\n'
+          + '- Every motion tool (tighten_cable, jog_robot, move_robot, go_home) waits for completion + settle by default and returns `before`, `after`, and `delta` (IMU rollDeg, pitchDeg, tiltResponseDeg, accelShift, and vision widthPx/angleDeg).\n'
+          + '- For multi-step goals (tensioning cables, leveling the cradle, centering on rails/vision, careful repositioning), DO NOT make one blind tweak and stop to predict what could happen next. Instead, ITERATE in a closed loop: act in small steps -> inspect the returned IMU/vision delta -> adjust the next cable or axis -> repeat until sensors/camera VERIFY the goal is actually achieved (or explain why a sensor is offline or a limit was reached).\n'
+          + '- For tensioning all cables: probe/tighten cables individually (1..8) in small 1-3 mm steps and watch `delta.tiltResponseDeg` / `delta.accelShift` (near-zero delta = still slack; measurable tilt/accel shift = taut). Keep tightening slack cables and balancing tilt until cables respond and tilt stays controlled; inspect `look_at_robot_camera` when helpful.\n'
+          + '- During long loops (>3 actions), call `report_progress` periodically with a brief 1-sentence update so the operator hears live progress while you keep iterating.\n'
+          + '- If the user complains about a software bug, programming fault, or asks to change/modify code, speeds, kinematics, limits, motor assignments, or UI, call `route_to_coding_agent` immediately.\n'
+          + '- Keep your final spoken reply to 1-3 crisp sentences with verified sensor numbers as plain digits.',
       },
       ...history,
-      { role: 'user', content: 'Handle the latest user request now, using robot tools or route_to_coding_agent as needed.' },
+      { role: 'user', content: 'Handle the latest user request now using closed-loop feedback verification, or route_to_coding_agent if it is a software/code modification.' },
     ];
     let finalText = '';
-    for (let step = 0; step < 8; step++) {
+    for (let step = 0; step < MAX_OPS_STEPS; step++) {
+      if (delegationAbortGen !== myAbortGen) {
+        finalText = 'Stopped immediately as requested; all motors are frozen.';
+        break;
+      }
+      agentState.ops.step = step + 1;
       const msg = await callMuse(messages);
+      if (delegationAbortGen !== myAbortGen) {
+        finalText = 'Stopped immediately as requested; all motors are frozen.';
+        break;
+      }
       const calls = msg.tool_calls || [];
       if (!calls.length) { finalText = (msg.content || '').trim(); break; }
       messages.push({ role: 'assistant', content: msg.content || '', tool_calls: calls });
       for (const call of calls) {
+        if (delegationAbortGen !== myAbortGen) {
+          finalText = 'Stopped immediately as requested; all motors are frozen.';
+          break;
+        }
         const name = call.function && call.function.name;
         let pargs = {};
         try { pargs = JSON.parse((call.function && call.function.arguments) || '{}'); } catch {}
         agentState.ops.lastTool = name;
         agentState.ops.lastAt = new Date().toISOString();
+
+        if (name === 'report_progress') {
+          const prog = String(pargs.message || '').trim().slice(0, 260);
+          agentState.ops.progress = prog;
+          console.log(`[progress:ops step ${step + 1}/${MAX_OPS_STEPS}] ${prog}`);
+          if (prog) {
+            sbSend({
+              type: 'session.thinking.append',
+              event_id: `prog_${Date.now()}`,
+              delegation_id: delegationId,
+              content: `Progress update (still iterating, step ${step + 1}/${MAX_OPS_STEPS}): ${prog}`,
+            });
+          }
+          messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ ok: true, step: step + 1, maxSteps: MAX_OPS_STEPS }) });
+          continue;
+        }
 
         if (name === 'route_to_coding_agent') {
           agentState.ops.status = 'idle';
@@ -698,7 +835,7 @@ async function runClientDelegation(delegationId) {
           return;
         }
 
-        console.log(`[tool:ops] ${name} ${JSON.stringify(pargs).slice(0, 220)}`);
+        console.log(`[tool:ops ${step + 1}/${MAX_OPS_STEPS}] ${name} ${JSON.stringify(pargs).slice(0, 220)}`);
         let raw;
         try { raw = await executeTool(name, pargs); }
         catch (e) {
@@ -717,6 +854,7 @@ async function runClientDelegation(delegationId) {
           });
         }
       }
+      if (delegationAbortGen !== myAbortGen) break;
     }
     say(finalText || 'Done.');
   } catch (e) {
@@ -724,6 +862,8 @@ async function runClientDelegation(delegationId) {
     say(`I could not complete that through the robot agents: ${String(e.message).slice(0, 300)}`);
   } finally {
     agentState.ops.status = 'idle';
+    agentState.ops.step = 0;
+    agentState.ops.progress = '';
     agentState.coder.status = 'idle';
     agentState.active = 'idle';
     activeClientDelegations.delete(delegationId);
