@@ -5,6 +5,13 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const {
+  detectXiaoDevices,
+  resolveBoardNum,
+  motorIdsForBoard,
+  motorIdFor,
+  missingBoardsMessage,
+} = require('../xiao_boards');
 
 const PORT = Number(process.env.GAME_PORT || 8785);
 const HOST = '0.0.0.0';
@@ -97,48 +104,6 @@ function loadBoardConfig() {
 
 function saveBoardConfig(cfg) {
   fs.writeFileSync(BOARDS_CONFIG, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
-}
-
-function detectXiaoDevices(boardMap) {
-  const ps =
-    '$p = Get-CimInstance Win32_PnPEntity -Filter "PNPClass=\'Ports\' AND Present=True" | ' +
-    'Select-Object @{N=\'Name\';E={$_.Name}},@{N=\'Id\';E={$_.DeviceID}}; ' +
-    'if ($p) { $p | ConvertTo-Json -Compress } else { \'[]\' }';
-  const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 10000,
-  });
-  const parsed = JSON.parse(raw.trim() || '[]');
-  const list = Array.isArray(parsed) ? parsed : [parsed];
-  const seen = new Set();
-  const found = [];
-  for (const d of list) {
-    const m = /\b(COM[1-9]\d*)\b/i.exec(d?.Name || '');
-    const id = String(d?.Id || '');
-    if (m && /VID_2E8A&PID_(000A|8042|010A|800A|810A)/i.test(id)) {
-      const port = m[1].toUpperCase();
-      if (seen.has(port)) continue;
-      seen.add(port);
-      const serial = id.split('\\').pop().toUpperCase();
-      const entry =
-        boardMap.find((e) => e.serial && e.serial.toUpperCase() === serial) ||
-        boardMap.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port);
-      found.push({
-        port,
-        serial,
-        boardNum: entry ? Number(entry.board) : null,
-        cfgEntry: entry || null,
-      });
-    }
-  }
-  found.sort((a, b) => {
-    const ao = a.boardNum ?? 999;
-    const bo = b.boardNum ?? 999;
-    if (ao !== bo) return ao - bo;
-    return Number(a.port.slice(3)) - Number(b.port.slice(3));
-  });
-  return found;
 }
 
 class XiaoClient {
@@ -716,21 +681,26 @@ async function connectRig(forceFreePorts = true) {
     rig.boardConfig = loadBoardConfig();
     const devices = detectXiaoDevices(rig.boardConfig.boards);
     if (devices.length === 0) throw new Error('No Seeed XIAO RP2040 boards found on USB.');
+    const missingMsg = missingBoardsMessage(devices, rig.boardConfig.boards);
+    if (missingMsg) console.warn(missingMsg);
 
-    rig.boards = devices.map((d, bi) => ({
-      index: d.boardNum ?? (bi + 1),
-      port: d.port,
-      serial: d.serial,
-      cfgEntry: d.cfgEntry,
-      client: new XiaoClient(d.port),
-      motorIds: [bi * 2 + 1, bi * 2 + 2],
-    }));
+    rig.boards = devices.map((d, bi) => {
+      const boardNum = resolveBoardNum(d, bi, devices);
+      return {
+        index: boardNum,
+        port: d.port,
+        serial: d.serial,
+        cfgEntry: d.cfgEntry,
+        client: new XiaoClient(d.port),
+        motorIds: motorIdsForBoard(boardNum),
+      };
+    });
 
     rig.motors = {};
     for (let bi = 0; bi < rig.boards.length; bi++) {
       const b = rig.boards[bi];
       for (let ch = 1; ch <= 2; ch++) {
-        const id = bi * 2 + ch;
+        const id = motorIdFor(b.index, ch);
         const mCfg = Array.isArray(b.cfgEntry?.motors) ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
         const corner = (mCfg && mCfg.corner) || DEFAULT_CORNER_BY_MOTOR[id] || 'TOP_FR';
         const meta = HOOK_META[corner] || HOOK_META.TOP_FR;

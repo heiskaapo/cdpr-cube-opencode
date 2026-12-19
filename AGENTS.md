@@ -37,3 +37,6 @@
 
 ## Robot rail identification
 For camera, homing, or localization work, read the rail identification section of motor_cli/CALIBRATION_SPEC.md first. The back-to-front order is back end beam, plus rail (camera end), minus rail (charging port end), front beam.
+
+## CDPR motor-board access checks
+If the user reports the app cannot access all motor controllers, a COM port is missing/changed, or asks to re-check ports after replugging USB: read `.agents/skills/cdpr-motor-bringup/SKILL.md` first and run its procedure (PnP enumeration → `node stepper_cli.js --check` → `boards.json` identity update → per-app checks). Motor IDs are always `(board − 1) × 2 + channel` via `motor_cli/xiao_boards.js` — never detection order. Board 2 being STEP/DIR-only is expected healthy behaviour.

@@ -3,6 +3,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const {
+  detectXiaoDevices,
+  explicitDevices,
+  resolveBoardNum,
+  motorIdsForBoard,
+  motorIdFor,
+  missingBoardsMessage,
+} = require('./xiao_boards');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -54,51 +62,6 @@ function saveBoardConfig(cfg) {
   try {
     fs.writeFileSync(BOARDS_CONFIG, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
   } catch {}
-}
-
-function detectXiaoDevices(boardMap) {
-  const ps =
-    '$p = Get-CimInstance Win32_PnPEntity -Filter "PNPClass=\'Ports\' AND Present=True" | ' +
-    'Select-Object @{N=\'Name\';E={$_.Name}},@{N=\'Id\';E={$_.DeviceID}}; ' +
-    'if ($p) { $p | ConvertTo-Json -Compress } else { \'[]\' }';
-  const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 10000,
-  });
-  const parsed = JSON.parse(raw.trim() || '[]');
-  const list = Array.isArray(parsed) ? parsed : [parsed];
-  const seen = new Set();
-  const found = [];
-  for (const d of list) {
-    const m = /\b(COM[1-9]\d*)\b/i.exec(d?.Name || '');
-    const id = String(d?.Id || '');
-    if (m && /VID_2E8A&PID_(000A|8042|010A|800A|810A)/i.test(id)) {
-      const port = m[1].toUpperCase();
-      if (seen.has(port)) continue;
-      seen.add(port);
-      const serial = id.split('\\').pop().toUpperCase();
-      const entry =
-        boardMap.find((e) => e.serial && e.serial.toUpperCase() === serial) ||
-        boardMap.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port);
-      found.push({
-        port,
-        serial,
-        boardNum: entry ? Number(entry.board) : null,
-        cfgEntry: entry || null,
-      });
-    }
-  }
-  found.sort((a, b) => {
-    const ao = a.boardNum ?? 999;
-    const bo = b.boardNum ?? 999;
-    if (ao !== bo) return ao - bo;
-    return Number(a.port.slice(3)) - Number(b.port.slice(3));
-  });
-  if (found.length === 0) {
-    throw new Error('No Seeed XIAO RP2040 found on USB. Check USB hub cables.');
-  }
-  return found;
 }
 
 class XiaoClient {
@@ -234,7 +197,7 @@ function sgBar(sg, thresh) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
-    console.log('Usage: cable-tension [--ports=COM7,COM13,COM11,COM14] [--rpm=25] [--irun=12] [--max-ms=12000] [--check]');
+    console.log('Usage: cable-tension [--ports=COM7,COM13,COM11,COM16] [--rpm=25] [--irun=12] [--max-ms=12000] [--check]');
     console.log('Manual 8-cable tensioning. Use cdpr H for camera + IMU tensioning.');
     return;
   }
@@ -243,28 +206,31 @@ async function main() {
   const devices =
     opts.ports === 'auto'
       ? detectXiaoDevices(boardConfig.boards)
-      : opts.ports.split(',').map((s) => s.trim()).filter(Boolean).map((port, i) => ({
-          port,
-          serial: '',
-          boardNum: i + 1,
-          cfgEntry: boardConfig.boards.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port) || null,
-        }));
+      : explicitDevices(opts.ports.split(',').map((s) => s.trim()).filter(Boolean), boardConfig.boards);
+  if (devices.length === 0) {
+    throw new Error('No Seeed XIAO RP2040 found on USB. Check USB hub cables.');
+  }
+  const missingMsg = missingBoardsMessage(devices, boardConfig.boards);
+  if (missingMsg) console.log(missingMsg);
 
-  const boards = devices.map((d, bi) => ({
-    index: d.boardNum ?? (bi + 1),
-    port: d.port,
-    serial: d.serial,
-    cfgEntry: d.cfgEntry,
-    client: new XiaoClient(d.port),
-    motorIds: [bi * 2 + 1, bi * 2 + 2],
-  }));
+  const boards = devices.map((d, bi) => {
+    const boardNum = resolveBoardNum(d, bi, devices);
+    return {
+      index: boardNum,
+      port: d.port,
+      serial: d.serial,
+      cfgEntry: d.cfgEntry,
+      client: new XiaoClient(d.port),
+      motorIds: motorIdsForBoard(boardNum),
+    };
+  });
 
   const totalMotors = boards.length * 2;
   const motors = {};
   for (let bi = 0; bi < boards.length; bi++) {
     const b = boards[bi];
     for (let ch = 1; ch <= 2; ch++) {
-      const id = bi * 2 + ch;
+      const id = motorIdFor(b.index, ch);
       const mCfg = Array.isArray(b.cfgEntry?.motors) ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
       const fixedMres = mCfg && mCfg.fixedMres ? Number(mCfg.fixedMres) : null;
       motors[id] = {
@@ -287,7 +253,7 @@ async function main() {
   }
 
   const app = {
-    selected: 1,
+    selected: Object.keys(motors).map(Number).sort((a, b) => a - b)[0] || 1,
     rpm: opts.rpm,
     irun: opts.irun,
     ihold: opts.ihold,
@@ -542,7 +508,7 @@ async function main() {
     if (app.busy) return;
     app.verifyMode = true;
     const firstUnverified = Object.keys(motors).map(Number).sort((a, b) => a - b).find((id) => !motors[id].dirVerified);
-    app.selected = firstUnverified || 1;
+    app.selected = firstUnverified || app.selected;
     app.status = `DIR CHECK on M${app.selected}: tap [N] (tiny IN) or [M] (tiny OUT) to see spool motion, then [Y]=correct or [F]=flip`;
     render();
   }
@@ -733,7 +699,7 @@ async function main() {
 
       if (/^[1-8]$/.test(key)) {
         const id = Number(key);
-        if (id <= totalMotors && (!app.busy || app.guidedManualId !== null)) {
+        if (motors[id] && (!app.busy || app.guidedManualId !== null)) {
           if (app.continuousId !== null) await stopContinuousKeepHold();
           app.selected = id;
           app.status = `Selected M${id} (Board ${motors[id].board.index} · ${motors[id].board.port} ch${motors[id].ch})`;

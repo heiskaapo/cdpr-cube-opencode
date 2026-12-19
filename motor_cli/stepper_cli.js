@@ -3,6 +3,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const {
+  detectXiaoDevices,
+  explicitDevices,
+  resolveBoardNum,
+  motorIdsForBoard,
+  motorIdFor,
+  missingBoardsMessage,
+} = require('./xiao_boards');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -39,51 +47,6 @@ function saveBoardConfig(cfg) {
   try {
     fs.writeFileSync(BOARDS_CONFIG, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
   } catch {}
-}
-
-function detectXiaoDevices(boardMap) {
-  const ps =
-    '$p = Get-CimInstance Win32_PnPEntity -Filter "PNPClass=\'Ports\' AND Present=True" | ' +
-    'Select-Object @{N=\'Name\';E={$_.Name}},@{N=\'Id\';E={$_.DeviceID}}; ' +
-    'if ($p) { $p | ConvertTo-Json -Compress } else { \'[]\' }';
-  const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 10000,
-  });
-  const parsed = JSON.parse(raw.trim() || '[]');
-  const list = Array.isArray(parsed) ? parsed : [parsed];
-  const seen = new Set();
-  const found = [];
-  for (const d of list) {
-    const m = /\b(COM[1-9]\d*)\b/i.exec(d?.Name || '');
-    const id = String(d?.Id || '');
-    if (m && /VID_2E8A&PID_(000A|8042|010A|800A|810A)/i.test(id)) {
-      const port = m[1].toUpperCase();
-      if (seen.has(port)) continue;
-      seen.add(port);
-      const serial = id.split('\\').pop().toUpperCase();
-      const entry =
-        boardMap.find((e) => e.serial && e.serial.toUpperCase() === serial) ||
-        boardMap.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port);
-      found.push({
-        port,
-        serial,
-        boardNum: entry ? Number(entry.board) : null,
-        cfgEntry: entry || null,
-      });
-    }
-  }
-  found.sort((a, b) => {
-    const ao = a.boardNum ?? 999;
-    const bo = b.boardNum ?? 999;
-    if (ao !== bo) return ao - bo;
-    return Number(a.port.slice(3)) - Number(b.port.slice(3));
-  });
-  if (found.length === 0) {
-    throw new Error('No Seeed XIAO RP2040 found on USB. Check cables or pass --ports=COM7,COM13,COM11,COM14.');
-  }
-  return found;
 }
 
 function clamp(v, lo, hi) {
@@ -205,30 +168,34 @@ async function main() {
   const devices =
     opts.ports === 'auto'
       ? detectXiaoDevices(boardConfig.boards)
-      : opts.ports.split(',').map((s) => s.trim()).filter(Boolean).map((port, i) => ({
-          port,
-          serial: '',
-          boardNum: i + 1,
-          cfgEntry: boardConfig.boards.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port) || null,
-        }));
+      : explicitDevices(opts.ports.split(',').map((s) => s.trim()).filter(Boolean), boardConfig.boards);
+  if (devices.length === 0) {
+    throw new Error('No Seeed XIAO RP2040 found on USB. Check cables/hub or pass --ports=COM7,COM13,COM11,COM16.');
+  }
+  const missingMsg = missingBoardsMessage(devices, boardConfig.boards);
+  if (missingMsg) console.log(missingMsg);
   const ports = devices.map((d) => d.port);
 
-  // Build board + global motor table using boards.json order (Board 1 -> M1,M2; Board 2 -> M3,M4; etc.)
-  const boards = devices.map((d, bi) => ({
-    index: d.boardNum ?? (bi + 1),
-    port: d.port,
-    serial: d.serial,
-    cfgEntry: d.cfgEntry,
-    client: new XiaoClient(d.port),
-    motorIds: [bi * 2 + 1, bi * 2 + 2],
-  }));
+  // Global motor IDs come from board identity: Board 1 -> M1,M2; Board 2 -> M3,M4; etc.
+  // (never from detection order — see xiao_boards.js)
+  const boards = devices.map((d, bi) => {
+    const boardNum = resolveBoardNum(d, bi, devices);
+    return {
+      index: boardNum,
+      port: d.port,
+      serial: d.serial,
+      cfgEntry: d.cfgEntry,
+      client: new XiaoClient(d.port),
+      motorIds: motorIdsForBoard(boardNum),
+    };
+  });
 
   const totalMotors = boards.length * 2;
   const motors = {};
   for (let bi = 0; bi < boards.length; bi++) {
     const b = boards[bi];
     for (let ch = 1; ch <= 2; ch++) {
-      const id = bi * 2 + ch;
+      const id = motorIdFor(b.index, ch);
       const mCfg = Array.isArray(b.cfgEntry?.motors) ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
       const fixedMres = mCfg && mCfg.fixedMres ? Number(mCfg.fixedMres) : null;
       motors[id] = {
@@ -246,8 +213,10 @@ async function main() {
     }
   }
 
+  const presentMotorIds = Object.keys(motors).map(Number).sort((a, b) => a - b);
+
   const state = {
-    selected: opts.all ? 0 : clamp(opts.motor, 1, totalMotors), // 0 = ALL motors
+    selected: opts.all ? 0 : (motors[opts.motor] ? opts.motor : presentMotorIds[0]), // 0 = ALL motors
     status: `Connecting to ${boards.length} XIAO board(s): ${ports.join(', ')}...`,
     quitting: false,
   };
@@ -291,7 +260,7 @@ async function main() {
     rows.push(
       '--------------------------------------------------------------------',
       `  SELECTED: ${selLabel}`,
-      `    [1]..[${totalMotors}]       Select single motor  |  [0] or [Tab]  Select ALL ${totalMotors} motors`,
+      `    [${presentMotorIds.join(',')}]       Select single motor  |  [0] or [Tab]  Select ALL ${totalMotors} motors`,
       '    [Up] / [Down]   Speed  +5 / -5 RPM     |  [Right]/[Left]  +/-1 RPM',
       '    [W]  / [S]      Current +2 / -2 (1..31)|  [D] / [A]       Step size finer/coarser',
       '    [E]             Toggle 1.8d/0.9d motor |  [R] / [Z]       Reverse / Zero selected',
@@ -513,7 +482,7 @@ async function main() {
     return;
   }
 
-  state.status = `Ready · ${boards.length} XIAO boards (${totalMotors} motors) online · [1..${totalMotors}] select, [0] ALL`;
+  state.status = `Ready · ${boards.length} XIAO boards (${totalMotors} motors) online · [${presentMotorIds.join(',')}] select, [0] ALL`;
   render();
 
   if (process.stdin.isTTY) {
@@ -530,16 +499,16 @@ async function main() {
       if (key === '\u001b[6~') { changeStepSize(-1); return; } // PgDn
 
       if (key === '0' || key === '\t') {
-        state.selected = state.selected === 0 ? 1 : 0;
+        state.selected = state.selected === 0 ? presentMotorIds[0] : 0;
         state.status = state.selected === 0
           ? `Selected ALL ${totalMotors} motors (synced)`
-          : 'Selected Motor 1';
+          : `Selected Motor ${presentMotorIds[0]}`;
         render();
         return;
       }
       if (/^[1-8]$/.test(key)) {
         const id = Number(key);
-        if (id <= totalMotors) {
+        if (motors[id]) {
           state.selected = id;
           state.status = `Selected M${id} (Board ${motors[id].board.index} · ${motors[id].board.port} ch${motors[id].ch})`;
           render();

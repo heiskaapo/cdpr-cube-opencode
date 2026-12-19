@@ -25,6 +25,15 @@ const {
   saveHomingTarget,
 } = require('./phone_imu_bridge');
 const { runUnifiedAutoCalibrate } = require('./auto_calibrate');
+const {
+  detectXiaoDevices,
+  explicitDevices,
+  resolveBoardNum,
+  motorIdsForBoard,
+  motorIdFor,
+  missingBoardNums,
+  missingBoardsMessage,
+} = require('./xiao_boards');
 
 // Lightweight HTTP client used when persistent `cdpr-hub` is already running on :8789
 // so restarting/updating `cdpr` NEVER drops your phone camera or gyroscope stream!
@@ -161,48 +170,6 @@ function loadBoardConfig() {
 
 function saveBoardConfig(cfg) {
   fs.writeFileSync(BOARDS_CONFIG, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
-}
-
-function detectXiaoDevices(boardMap) {
-  const ps =
-    '$p = Get-CimInstance Win32_PnPEntity -Filter "PNPClass=\'Ports\' AND Present=True" | ' +
-    'Select-Object @{N=\'Name\';E={$_.Name}},@{N=\'Id\';E={$_.DeviceID}}; ' +
-    'if ($p) { $p | ConvertTo-Json -Compress } else { \'[]\' }';
-  const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 10000,
-  });
-  const parsed = JSON.parse(raw.trim() || '[]');
-  const list = Array.isArray(parsed) ? parsed : [parsed];
-  const seen = new Set();
-  const found = [];
-  for (const d of list) {
-    const m = /\b(COM[1-9]\d*)\b/i.exec(d?.Name || '');
-    const id = String(d?.Id || '');
-    if (m && /VID_2E8A&PID_(000A|8042|010A|800A|810A)/i.test(id)) {
-      const port = m[1].toUpperCase();
-      if (seen.has(port)) continue;
-      seen.add(port);
-      const serial = id.split('\\').pop().toUpperCase();
-      const entry =
-        boardMap.find((e) => e.serial && e.serial.toUpperCase() === serial) ||
-        boardMap.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port);
-      found.push({
-        port,
-        serial,
-        boardNum: entry ? Number(entry.board) : null,
-        cfgEntry: entry || null,
-      });
-    }
-  }
-  found.sort((a, b) => {
-    const ao = a.boardNum ?? 999;
-    const bo = b.boardNum ?? 999;
-    if (ao !== bo) return ao - bo;
-    return Number(a.port.slice(3)) - Number(b.port.slice(3));
-  });
-  return found;
 }
 
 class XiaoClient {
@@ -1492,7 +1459,7 @@ async function runFlightMode(boards, motors, boardConfig, kinCfg, sync, opts, sh
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
-    console.log('Usage: cdpr [--ports=COM7,COM13,COM11,COM14] [--map] [--skip-map] [--sim] [--check] [--speed=30]');
+    console.log('Usage: cdpr [--ports=COM7,COM13,COM11,COM16] [--map] [--skip-map] [--sim] [--check] [--speed=30]');
     console.log('');
     console.log('  Uses the saved motor-to-pulley mapping from boards.json automatically.');
     console.log('  Pass --map (or press M inside the app) to re-run the pulley routing wizard.');
@@ -1515,31 +1482,29 @@ async function main() {
     devices =
       opts.ports === 'auto'
         ? detectXiaoDevices(boardConfig.boards)
-        : opts.ports.split(',').map((s) => s.trim()).filter(Boolean).map((port, i) => ({
-            port,
-            serial: '',
-            boardNum: i + 1,
-            cfgEntry: boardConfig.boards.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port) || null,
-          }));
+        : explicitDevices(opts.ports.split(',').map((s) => s.trim()).filter(Boolean), boardConfig.boards);
     if (devices.length === 0) {
       throw new Error('No Seeed XIAO RP2040 boards detected on USB. Plug in the USB hub or run with --sim.');
     }
   }
 
-  const boards = devices.map((d, bi) => ({
-    index: d.boardNum ?? (bi + 1),
-    port: d.port,
-    serial: d.serial,
-    cfgEntry: d.cfgEntry,
-    client: opts.sim ? new MockClient(d.port) : new XiaoClient(d.port),
-    motorIds: [bi * 2 + 1, bi * 2 + 2],
-  }));
+  const boards = devices.map((d, bi) => {
+    const boardNum = resolveBoardNum(d, bi, devices);
+    return {
+      index: boardNum,
+      port: d.port,
+      serial: d.serial,
+      cfgEntry: d.cfgEntry,
+      client: opts.sim ? new MockClient(d.port) : new XiaoClient(d.port),
+      motorIds: motorIdsForBoard(boardNum),
+    };
+  });
 
   const motors = {};
   for (let bi = 0; bi < boards.length; bi++) {
     const b = boards[bi];
     for (let ch = 1; ch <= 2; ch++) {
-      const id = bi * 2 + ch;
+      const id = motorIdFor(b.index, ch);
       const mCfg = Array.isArray(b.cfgEntry?.motors) ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
       const fixedMres = mCfg && mCfg.fixedMres ? Number(mCfg.fixedMres) : null;
       const pulley = (mCfg && mCfg.corner && kinCfg.pulleys[mCfg.corner]) ? mCfg.corner : (DEFAULT_PULLEY_BY_MOTOR[id] || 'TOP_FR');
@@ -1599,6 +1564,11 @@ async function main() {
         await b.client.close();
       } catch {}
     }));
+  }
+
+  if (!opts.sim) {
+    const missingMsg = missingBoardsMessage(devices, boardConfig.boards);
+    if (missingMsg) console.log(missingMsg);
   }
 
   console.log(opts.sim
@@ -1670,6 +1640,18 @@ async function main() {
       );
       await shutdown();
       return;
+    }
+
+    // Flight control needs all 8 cables; refuse to run a partial rig (the
+    // --check path above still reports which boards are present/missing).
+    if (!opts.sim) {
+      const missing = missingBoardNums(devices, boardConfig.boards);
+      if (missing.length) {
+        throw new Error(
+          `Cannot start flight control: missing XIAO board(s) ${missing.join(', ')} — expected 4 boards / 8 motors. ` +
+          'Replug the USB hub/cables, then verify with: node stepper_cli.js --check'
+        );
+      }
     }
 
     // Automatically reuse the saved pulley mapping from boards.json when all connected

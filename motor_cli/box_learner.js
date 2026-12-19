@@ -40,6 +40,12 @@ const {
   buildPassBoxSequence,
   ReelingModelLearner,
 } = require('./sensor_math');
+const {
+  detectXiaoDevices,
+  resolveBoardNum,
+  motorIdsForBoard,
+  motorIdFor,
+} = require('./xiao_boards');
 
 const BRIDGE_SCRIPT = path.join(__dirname, 'serial-bridge.ps1');
 const BOARDS_CONFIG = path.join(__dirname, 'boards.json');
@@ -127,36 +133,6 @@ async function captureSensorBurst(hubUrl, minAfterSeq = null, samples = 3, gapMs
   return averageSnapshots(collected);
 }
 
-function detectXiaoDevices(boardMap) {
-  const ps =
-    '$p = Get-CimInstance Win32_PnPEntity -Filter "PNPClass=\'Ports\' AND Present=True" | ' +
-    'Select-Object @{N=\'Name\';E={$_.Name}},@{N=\'Id\';E={$_.DeviceID}}; ' +
-    'if ($p) { $p | ConvertTo-Json -Compress } else { \'[]\' }';
-  const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-    encoding: 'utf8', windowsHide: true, timeout: 10000,
-  });
-  const parsed = JSON.parse(raw.trim() || '[]');
-  const list = Array.isArray(parsed) ? parsed : [parsed];
-  const seen = new Set();
-  const found = [];
-  for (const d of list) {
-    const m = /\b(COM[1-9]\d*)\b/i.exec(d?.Name || '');
-    const id = String(d?.Id || '');
-    if (m && /VID_2E8A&PID_(000A|8042|010A|800A|810A)/i.test(id)) {
-      const port = m[1].toUpperCase();
-      if (seen.has(port)) continue;
-      seen.add(port);
-      const serial = id.split('\\').pop().toUpperCase();
-      const entry =
-        boardMap.find((e) => e.serial && e.serial.toUpperCase() === serial) ||
-        boardMap.find((e) => e.fallbackPort && e.fallbackPort.toUpperCase() === port);
-      found.push({ port, serial, boardNum: entry ? Number(entry.board) : null, cfgEntry: entry || null });
-    }
-  }
-  found.sort((a, b) => (a.boardNum ?? 999) - (b.boardNum ?? 999) || Number(a.port.slice(3)) - Number(b.port.slice(3)));
-  return found;
-}
-
 class XiaoClient {
   constructor(port) {
     this.port = port; this.proc = null; this.buf = ''; this.open = false; this.closed = false; this.waiters = []; this.onLine = null;
@@ -237,7 +213,8 @@ async function main() {
   if (opts.sim) {
     boards = boardConfig.boards.map((b, bi) => ({
       index: Number(b.board || bi + 1), port: `SIM${bi + 1}`, serial: b.serial || `SIM${bi + 1}`,
-      cfgEntry: b, client: { send() {}, close: async () => {}, closeNow() {} }, motorIds: [bi * 2 + 1, bi * 2 + 2],
+      cfgEntry: b, client: { send() {}, close: async () => {}, closeNow() {} },
+      motorIds: motorIdsForBoard(Number(b.board || bi + 1)),
     }));
   } else {
     const devices = detectXiaoDevices(boardConfig.boards);
@@ -255,17 +232,20 @@ async function main() {
     if (devices.length === 0) {
       throw new Error('No Seeed XIAO RP2040 boards found on USB (or COM ports busy). Run with --sim to test without hardware.');
     }
-    boards = devices.map((d, bi) => ({
-      index: d.boardNum ?? (bi + 1), port: d.port, serial: d.serial, cfgEntry: d.cfgEntry,
-      client: new XiaoClient(d.port), motorIds: [bi * 2 + 1, bi * 2 + 2],
-    }));
+    boards = devices.map((d, bi) => {
+      const boardNum = resolveBoardNum(d, bi, devices);
+      return {
+        index: boardNum, port: d.port, serial: d.serial, cfgEntry: d.cfgEntry,
+        client: new XiaoClient(d.port), motorIds: motorIdsForBoard(boardNum),
+      };
+    });
   }
 
   const pulleysByMotor = {};
   for (let bi = 0; bi < boards.length; bi++) {
     const b = boards[bi];
     for (let ch = 1; ch <= 2; ch++) {
-      const id = bi * 2 + ch;
+      const id = motorIdFor(b.index, ch);
       const mCfg = Array.isArray(b.cfgEntry?.motors) ? b.cfgEntry.motors.find((x) => Number(x.ch) === ch) : null;
       const pulley = mCfg?.corner || 'TOP_FR';
       pulleysByMotor[id] = pulley;
@@ -285,7 +265,7 @@ async function main() {
   if (!opts.sim) {
     if(new Set(Object.values(pulleysByMotor)).size!==8 || motorIds.some(id=>!motors[id].cfg?.dirVerified))
       throw Error('Verify all eight cable assignments and reel directions');
-    // Open serial ports strictly sequentially (non-unique serial boards like COM14 first!)
+    // Open serial ports strictly sequentially (non-unique-serial Board 4 first!)
     const openOrder = boards.slice().sort((a, b) => Number(/&/.test(b.serial)) - Number(/&/.test(a.serial)));
     for (const b of openOrder) await b.client.connect();
     await Promise.all(boards.map(async (b) => {

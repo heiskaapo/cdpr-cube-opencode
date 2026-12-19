@@ -77,8 +77,8 @@
     },
     {
       "board": 4,
-      "serial": "7&1A6ECBB5&0&4",
-      "fallbackPort": "COM14",
+      "serial": "6&1A2BE4F&0&2",
+      "fallbackPort": "COM16",
       "motors": [
         {
           "ch": 1,
