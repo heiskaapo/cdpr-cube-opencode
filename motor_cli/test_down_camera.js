@@ -53,3 +53,24 @@ test('local phone page and camera/IMU transport',async()=>{
     assert.equal(read(s).cross.x,190);
   } finally {hub.stop();}
 });
+
+test('warm rails with perspective, dark grooves and colored wires',()=>{
+  const pixels=Buffer.alloc(width*height*4,32);
+  for(let x=0;x<width;x++) {
+    for(let y=0;y<height;y++) {
+      const u=y+.07*(x-180), v=y+.21*(x-180);
+      let rgb;
+      if(u>110 && u<250) rgb=u>160 && u<195?[144,125,108]:[230,205,192];
+      if(v>490) rgb=v<550?[119,102,76]:[214,194,167];
+      if(Math.abs(y+.6*x-420)<5) rgb=[231,191,30];
+      if(Math.abs(x-42)<6) rgb=[10,151,154];
+      if(rgb) pixels.set(rgb,4*(y*width+x));
+    }
+  }
+  const r=track({width,height,data:pixels});
+  assert.ok(r.pair);
+  assert.ok(Math.abs(r.a.y-250)<4 && Math.abs(r.b.y-490)<4);
+  assert.equal(r.cross,null);
+  for(let i=0;i<pixels.length;i+=4) if(pixels[i]>80) pixels.set([230,183,12],i);
+  assert.equal(track({width,height,data:pixels}).pair,false);
+});
