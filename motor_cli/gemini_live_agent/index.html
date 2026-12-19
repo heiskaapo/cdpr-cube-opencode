@@ -172,7 +172,7 @@
 
 <div class="hud">
   <span id="modePill" class="pill glass">…</span>
-  <span class="pill glass gemini">GEMINI LIVE</span>
+  <span id="geminiPill" class="pill glass gemini">GEMINI · LOW</span>
   <span id="miniStats" class="pose-chip glass">X 0 · Y 0 · Z 132.5 mm</span>
   <span id="toolPill" class="pill glass tool" hidden></span>
   <span class="spacer"></span>
@@ -197,7 +197,16 @@
       <option value="gemini-3.1-flash-live-preview">gemini-3.1-flash-live-preview</option>
       <option value="gemini-2.5-flash-native-audio-preview-12-2025">gemini-2.5-flash-native-audio-preview-12-2025</option>
     </select>
-    <select id="voiceSelect" title="Gemini voice" style="flex:0 0 92px;">
+  </div>
+  <div class="row">
+    <select id="thinkingSelect" title="Gemini thinking level">
+      <option value="MINIMAL">Think: MINIMAL</option>
+      <option value="LOW" selected>Think: LOW</option>
+      <option value="MEDIUM">Think: MEDIUM</option>
+      <option value="HIGH">Think: HIGH</option>
+      <option value="OFF">Think: OFF</option>
+    </select>
+    <select id="voiceSelect" title="Gemini voice" style="flex:0 0 100px;">
       <option value="Puck">Puck</option>
       <option value="Charon">Charon</option>
       <option value="Kore">Kore</option>
@@ -479,6 +488,12 @@ async function pollStatus() {
       tp.textContent = `TOOL · ${s.live.activeTool}`;
     } else {
       tp.hidden = true;
+    }
+    if (s.live && s.live.thinkingLevel) {
+      $('geminiPill').textContent = `GEMINI · ${s.live.thinkingLevel}`;
+      if (document.activeElement !== $('thinkingSelect')) {
+        $('thinkingSelect').value = s.live.thinkingLevel;
+      }
     }
 
     targetPose.pos = r.poseMm.slice();
@@ -794,6 +809,31 @@ $('typedSend').addEventListener('click', () => {
 });
 $('typedInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('typedSend').click(); });
 
+async function applyLiveConfig() {
+  const payload = {
+    model: $('modelSelect').value,
+    voice: $('voiceSelect').value,
+    thinkingLevel: $('thinkingSelect').value,
+  };
+  $('geminiPill').textContent = `GEMINI · ${payload.thinkingLevel}`;
+  await fetch('/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+  if (callActive && ws && ws.readyState === 1) {
+    flushPlayback();
+    ws.send(JSON.stringify({ type: 'reconfigure', ...payload }));
+    log(`Reconnecting Gemini Live (thinking=${payload.thinkingLevel}, model=${payload.model}, voice=${payload.voice})…`, 'sys');
+    showCaption(`Applying thinking: ${payload.thinkingLevel}…`);
+  } else {
+    log(`Thinking level set to ${payload.thinkingLevel}`, 'sys');
+    showCaption(`Thinking: ${payload.thinkingLevel}`);
+  }
+}
+$('thinkingSelect').addEventListener('change', applyLiveConfig);
+$('modelSelect').addEventListener('change', applyLiveConfig);
+$('voiceSelect').addEventListener('change', applyLiveConfig);
+
 voiceBtn.addEventListener('click', async () => {
   voiceBtn.blur();
   if (callActive) {
@@ -817,6 +857,7 @@ voiceBtn.addEventListener('click', async () => {
         type: 'start',
         model: $('modelSelect').value,
         voice: $('voiceSelect').value,
+        thinkingLevel: $('thinkingSelect').value,
       }));
     });
 
@@ -829,8 +870,10 @@ voiceBtn.addEventListener('click', async () => {
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg.type === 'setup_complete') {
         setCallUi(true);
-        log(`Gemini Live ready (${msg.model}, voice=${msg.voice}, ${msg.tools} direct tools)`, 'sys');
-        showCaption(`🎙 Gemini Live (${msg.model}) — speak or press Space to stop`);
+        const tl = msg.thinkingLevel || $('thinkingSelect').value;
+        $('geminiPill').textContent = `GEMINI · ${tl}`;
+        log(`Gemini Live ready (${msg.model}, think=${tl}, voice=${msg.voice}, ${msg.tools} direct tools)`, 'sys');
+        showCaption(`🎙 Gemini Live (${msg.model} · ${tl}) — speak or press Space to stop`);
       } else if (msg.type === 'interrupted') {
         flushPlayback();
       } else if (msg.type === 'transcript') {

@@ -66,6 +66,12 @@ const PORT = Number(process.env.CDPR_GEMINI_PORT || 8791);
 const HUB_URL = (process.env.CDPR_HUB_URL || 'http://127.0.0.1:8789').replace(/\/+$/, '');
 const DEFAULT_MODEL_ENV = (process.env.GEMINI_LIVE_MODEL || 'auto').trim();
 const DEFAULT_VOICE = (process.env.GEMINI_LIVE_VOICE || 'Puck').trim();
+const VALID_THINKING_LEVELS = new Set(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'OFF']);
+function normalizeThinkingLevel(v, fallback = 'LOW') {
+  const s = String(v || '').trim().toUpperCase();
+  return VALID_THINKING_LEVELS.has(s) ? s : fallback;
+}
+const DEFAULT_THINKING_LEVEL = normalizeThinkingLevel(process.env.GEMINI_LIVE_THINKING, 'LOW');
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
 
 const GEMINI_WS_ENDPOINT =
@@ -636,6 +642,7 @@ const liveState = {
   connected: false,
   model: null,
   voice: DEFAULT_VOICE,
+  thinkingLevel: DEFAULT_THINKING_LEVEL,
   activeTool: null,
   lastToolAt: null,
   toolCount: 0,
@@ -683,11 +690,12 @@ function attachBrowserWs(clientWs) {
 
     closeActiveSession('restarting');
     const model = await resolveModelName(opts.model);
-    const voice = String(opts.voice || DEFAULT_VOICE || 'Puck').trim();
+    const voice = String(opts.voice || liveState.voice || DEFAULT_VOICE || 'Puck').trim();
+    const thinkingLevel = normalizeThinkingLevel(opts.thinkingLevel, liveState.thinkingLevel || DEFAULT_THINKING_LEVEL);
     const initialSnap = await executeTool('get_robot_status', {});
 
     const url = `${GEMINI_WS_ENDPOINT}?key=${encodeURIComponent(apiKey)}`;
-    console.log(`[gemini] connecting model=${model} voice=${voice}`);
+    console.log(`[gemini] connecting model=${model} voice=${voice} thinking=${thinkingLevel}`);
 
     const geminiWs = new WebSocket(url);
     const session = {
@@ -696,6 +704,7 @@ function attachBrowserWs(clientWs) {
       setupDone: false,
       model,
       voice,
+      thinkingLevel,
       cancelledIds: new Set(),
       transcriptBuf: '',
       transcriptAt: 0,
@@ -703,20 +712,25 @@ function attachBrowserWs(clientWs) {
     activeSession = session;
     liveState.model = model;
     liveState.voice = voice;
+    liveState.thinkingLevel = thinkingLevel;
 
     geminiWs.addEventListener('open', () => {
       if (activeSession !== session) return;
+      const generationConfig = {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: voice },
+          },
+        },
+      };
+      if (thinkingLevel !== 'OFF') {
+        generationConfig.thinkingConfig = { thinkingLevel };
+      }
       const setupPayload = {
         setup: {
           model: `models/${model}`,
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: voice },
-              },
-            },
-          },
+          generationConfig,
           systemInstruction: {
             parts: [{ text: buildSystemInstruction(initialSnap) }],
           },
@@ -747,8 +761,14 @@ function attachBrowserWs(clientWs) {
       if (msg.setupComplete) {
         session.setupDone = true;
         liveState.connected = true;
-        console.log(`[gemini] setupComplete (${model})`);
-        clientWs.sendJson({ type: 'setup_complete', model, voice, tools: GEMINI_FUNCTION_DECLARATIONS.length });
+        console.log(`[gemini] setupComplete (${model}, thinking=${thinkingLevel})`);
+        clientWs.sendJson({
+          type: 'setup_complete',
+          model,
+          voice,
+          thinkingLevel,
+          tools: GEMINI_FUNCTION_DECLARATIONS.length,
+        });
         return;
       }
 
@@ -879,9 +899,9 @@ function attachBrowserWs(clientWs) {
   clientWs.on('text', (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
-    if (msg.type === 'start') {
+    if (msg.type === 'start' || msg.type === 'reconfigure') {
       startGemini(msg).catch((e) => {
-        console.error('[gemini] start failed:', e.message);
+        console.error(`[gemini] ${msg.type} failed:`, e.message);
         clientWs.sendJson({ type: 'error', message: e.message });
       });
     } else if (msg.type === 'stop_session') {
@@ -1007,6 +1027,20 @@ const server = http.createServer(async (req, res) => {
         liveModels: disc.liveModels,
         preferred: PREFERRED_LIVE_MODELS,
         error: disc.error || null,
+      });
+    }
+    if (p === '/api/config' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (body.thinkingLevel !== undefined) {
+        liveState.thinkingLevel = normalizeThinkingLevel(body.thinkingLevel, liveState.thinkingLevel);
+      }
+      if (body.voice) liveState.voice = String(body.voice).trim();
+      if (body.model) liveState.model = String(body.model).trim();
+      return sendJson(res, {
+        ok: true,
+        thinkingLevel: liveState.thinkingLevel,
+        voice: liveState.voice,
+        model: liveState.model,
       });
     }
     if (p === '/api/status' && req.method === 'GET') {
