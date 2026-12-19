@@ -1,0 +1,210 @@
+[
+  {
+    "part": "tray",
+    "qty": 1,
+    "size_mm": [
+      104.0,
+      202.0,
+      18.0
+    ],
+    "solid": false,
+    "layers": 90,
+    "max_roof_short_side_mm": 6.05,
+    "grams_each": 60.17
+  },
+  {
+    "part": "sleeve",
+    "qty": 1,
+    "size_mm": [
+      99.0,
+      47.0,
+      34.0
+    ],
+    "solid": false,
+    "layers": 170,
+    "max_roof_short_side_mm": 0.2,
+    "grams_each": 40.27
+  },
+  {
+    "part": "rear",
+    "qty": 1,
+    "size_mm": [
+      99.0,
+      68.5,
+      5.0
+    ],
+    "solid": false,
+    "layers": 25,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 15.49
+  },
+  {
+    "part": "bearing",
+    "qty": 1,
+    "size_mm": [
+      99.0,
+      70.5,
+      12.0
+    ],
+    "solid": false,
+    "layers": 60,
+    "max_roof_short_side_mm": 2.57,
+    "grams_each": 36.78
+  },
+  {
+    "part": "rails",
+    "qty": 1,
+    "size_mm": [
+      99.0,
+      54.0,
+      6.6
+    ],
+    "solid": false,
+    "layers": 33,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 14.73
+  },
+  {
+    "part": "cover",
+    "qty": 1,
+    "size_mm": [
+      99.0,
+      54.0,
+      4.0
+    ],
+    "solid": false,
+    "layers": 20,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 15.07
+  },
+  {
+    "part": "rotor",
+    "qty": 1,
+    "size_mm": [
+      23.99,
+      39.2,
+      16.6
+    ],
+    "solid": true,
+    "layers": 83,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 5.14
+  },
+  {
+    "part": "slide",
+    "qty": 2,
+    "size_mm": [
+      50.0,
+      19.0,
+      27.1
+    ],
+    "solid": true,
+    "layers": 136,
+    "max_roof_short_side_mm": 5.4,
+    "grams_each": 11.57
+  },
+  {
+    "part": "right",
+    "qty": 1,
+    "size_mm": [
+      20.0,
+      72.0,
+      10.0
+    ],
+    "solid": false,
+    "layers": 50,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 7.85
+  },
+  {
+    "part": "left",
+    "qty": 1,
+    "size_mm": [
+      20.0,
+      44.0,
+      10.0
+    ],
+    "solid": false,
+    "layers": 50,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 4.58
+  },
+  {
+    "part": "tie",
+    "qty": 4,
+    "size_mm": [
+      10.0,
+      72.4,
+      6.0
+    ],
+    "solid": true,
+    "layers": 30,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 3.43
+  },
+  {
+    "part": "tie_lock",
+    "qty": 4,
+    "size_mm": [
+      5.9,
+      12.0,
+      3.25
+    ],
+    "solid": true,
+    "layers": 16,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 0.19
+  },
+  {
+    "part": "jaw_lock",
+    "qty": 2,
+    "size_mm": [
+      10.0,
+      19.0,
+      3.25
+    ],
+    "solid": true,
+    "layers": 16,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 0.48
+  },
+  {
+    "part": "deck_lock",
+    "qty": 2,
+    "size_mm": [
+      10.0,
+      59.0,
+      3.25
+    ],
+    "solid": true,
+    "layers": 16,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 1.36
+  },
+  {
+    "part": "phone_bar",
+    "qty": 2,
+    "size_mm": [
+      12.0,
+      92.0,
+      3.15
+    ],
+    "solid": true,
+    "layers": 16,
+    "max_roof_short_side_mm": 0,
+    "grams_each": 2.83
+  },
+  {
+    "part": "fit_check",
+    "qty": 0,
+    "size_mm": [
+      86.0,
+      19.0,
+      18.0
+    ],
+    "solid": false,
+    "layers": 90,
+    "max_roof_short_side_mm": 6.05,
+    "grams_each": 8.95
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "tray": 1,
+  "sleeve": 1,
+  "rear": 1,
+  "bearing": 1,
+  "rails": 1,
+  "cover": 1,
+  "rotor": 1,
+  "slide": 2,
+  "right": 1,
+  "left": 1,
+  "tie": 4,
+  "tie_lock": 4,
+  "jaw_lock": 2,
+  "deck_lock": 2,
+  "phone_bar": 2,
+  "fit_check": 0
+}

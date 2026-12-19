@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CDPR 02 · Parallel gripper</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#153547;background:radial-gradient(ellipse at 50% 46%,#fff 0%,#f2f6f7 65%,#e7edef);font:15px "Segoe UI",sans-serif;overflow:hidden}
+header,footer,aside{position:fixed;z-index:2}header{top:5vh;left:4vw;pointer-events:none}
+b{color:#187370;letter-spacing:.18em;font:600 12px monospace}h1{font-size:clamp(23px,3vw,44px);margin:7px 0 4px;letter-spacing:-.05em;line-height:1.04}
+header div{font-size:14px;color:#516b76}aside{right:4vw;top:5vh;display:flex;flex-direction:column;gap:6px;align-items:end}
+button,footer{border:1px solid #d5dfe3;background:#ffffffeb;border-radius:22px;font:inherit;color:inherit;padding:10px 16px}
+button{cursor:pointer}button.active{background:#163749;color:white;border-color:#163749}
+footer{left:50%;transform:translateX(-50%);bottom:4vh;white-space:nowrap;display:flex;align-items:center;gap:14px;box-shadow:0 6px 26px #17354311}
+input{width:clamp(95px,22vw,350px);accent-color:#e96e36}output{min-width:55px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+select{font:inherit;color:inherit;background:white;border:1px solid #d5dfe3;border-radius:20px;padding:8px 10px}
+@media(max-width:650px){aside{top:auto;bottom:14vh;flex-direction:row;right:50%;transform:translateX(50%)}button{padding:9px;font-size:13px}header{top:4vh}
+footer{display:grid;grid-template-columns:auto auto auto;gap:6px;bottom:1vh;padding:6px 12px}select{grid-column:1/-1;padding:2px}}
+</style>
+<header><b>CDPR &nbsp; / &nbsp; 02</b><h1>Parallel gripper</h1><div id="caption">OnePlus 8 &nbsp;·&nbsp; STS3215</div></header>
+<aside><button id="whole">Assembly</button><button id="drive">Drive</button><button id="phone">Phone</button><button id="explode">Explode</button></aside>
+<footer><select id="object" aria-label="Test piece"><option value="0">No part</option>
+<option value="4">4 mm block</option><option value="12">12 mm block</option>
+<option value="20">20 mm block</option><option value="35">35 mm block</option>
+<option value="-6">Ø6 mm rod</option><option value="-8">Ø8 mm rod</option></select>
+<label for="gap">Opening</label><input id="gap" type="range" min="1" max="37" step="any" value="19"><output id="read"></output></footer>
+<script src="../05_PCB_3D_Soldering_Viewer/vendor/three-bundle.js"></script>
+<script src="geometry.js"></script>
+<script>
+const T=THREE,scene=new T.Scene(),cam=new T.OrthographicCamera(-1,1,1,-1,.1,2400)
+cam.up.set(0,0,1)
+const ren=new T.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true})
+ren.setPixelRatio(Math.min(2,devicePixelRatio));document.body.appendChild(ren.domElement)
+const orbit=new T.OrbitControls(cam,ren.domElement)
+const $=id=>document.getElementById(id)
+scene.add(new T.HemisphereLight(0xfffaf4,0xc3d1e6,1.58))
+for(let [x,y,z,i] of [[-130,-220,190,2.1],[160,90,-100,1.35],[-70,-40,-120,.42]]){
+ const l=new T.DirectionalLight(0xffffff,i);l.position.set(x,y,z);scene.add(l)
+}
+let mode='whole',items=[]
+for(const [name,col,offset,kind,coords,idx] of models){
+ let g=new T.BufferGeometry()
+ g.setAttribute('position',new T.Float32BufferAttribute(coords,3));g.setIndex(idx)
+ if(kind==='turn')g.translate(0,0,37)
+ g.computeVertexNormals()
+ let m=new T.Mesh(g,new T.MeshStandardMaterial({color:'#'+col,roughness:.72,metalness:.04}))
+ let line=new T.LineSegments(new T.EdgesGeometry(g,29),new T.LineBasicMaterial({color:0x122933,transparent:true,opacity:.43}))
+ m.add(line);scene.add(m);items.push({m,name,kind,offset,line})
+}
+let sample
+function fitPart(){
+ const width=Number($('object').value),r=Math.abs(width)/2
+ if(sample){scene.remove(sample);sample.geometry.dispose();sample.material.dispose();sample=null}
+ if(width){
+  if(mode!=='drive')select('drive')
+  const shape=width>0?new T.BoxGeometry(width,13,19):new T.CylinderGeometry(r,r,31,64)
+  sample=new T.Mesh(shape,new T.MeshStandardMaterial({color:0x358cc9,roughness:.5}))
+  sample.position.set(0,-39.5,width>0?-76:-75);scene.add(sample)
+ }
+ const limit=width<0?-width*Math.hypot(3,2.5)/3-5:width||1
+ $('gap').min=limit
+ if(width)$('gap').value=limit
+ update()
+}
+$('object').onchange=fitPart
+function render(){ren.render(scene,cam)}
+function resize(){
+ let aspect=innerWidth/innerHeight
+ let [h,w]={whole:[108,139],phone:[147,105],drive:[72,105],explode:[179,228]}[mode]
+ let span=Math.max(h,w/aspect)
+ if(innerWidth<650)span*=1.17
+ Object.assign(cam,{left:-span*aspect,right:span*aspect,top:span,bottom:-span})
+ cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);render()
+}
+function update(){
+ const gap=Number($('gap').value),s=(gap-19)/2,theta=Math.asin(s/15)
+ $('read').textContent=gap.toFixed(1)+' mm'
+ if(sample)sample.visible=mode==='drive'||mode==='whole'
+ for(const {m,name,kind,offset,line} of items){
+  m.position.fromArray(offset).multiplyScalar(mode==='explode'?1:0)
+  if(kind==='turn'){m.position.z-=37;m.rotation.y=theta}
+  if(kind==='right')m.position.x+=s
+  if(kind==='left')m.position.x-=s
+  const faint=mode==='drive'&&['Upper','Lower'].includes(name)
+  if(m.material.transparent!==faint)m.material.needsUpdate=true
+  m.material.transparent=faint;m.material.opacity=faint?.43:1
+  m.material.depthWrite=!faint;line.material.opacity=faint?.19:.43
+  m.visible=!(mode==='drive'&&/^(Phone|Camera|Buttons|Bar|Tray|Pin|Bearing|Cover|Rear|Clip|Rails|Tie)/.test(name))
+ }
+ const state=sample?(gap<=Number($('gap').min)+.001?'Contact':'Clear'):'15 mm radius'
+ $('caption').textContent={whole:'OnePlus 8  ·  STS3215',drive:'Crank  '+(theta*180/Math.PI).toFixed(1)+'°  ·  '+state,phone:'Bare device  ·  160.2 × 72.9 × 8 mm',explode:'25 printed pieces  ·  fasteners omitted'}[mode]
+ render()
+}
+function select(which){
+ mode=which
+ document.querySelectorAll('button').forEach(el=>el.classList.toggle('active',el.id===which))
+ const [x,y,z,cz]={whole:[-245,-440,-165,-23],drive:[0,-510,-49,-49],phone:[50,-130,525,0],explode:[-400,-172,171,-40]}[mode]
+ cam.position.set(x,y,z);cam.zoom=1;orbit.target.set(0,0,cz);orbit.update();update();resize()
+}
+orbit.addEventListener('change',render)
+document.querySelectorAll('button').forEach(el=>el.onclick=()=>select(el.id))
+$('gap').oninput=update;window.onresize=resize;select('whole')
+</script></html>
