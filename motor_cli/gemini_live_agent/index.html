@@ -1,0 +1,884 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CDPR Gemini Live</title>
+<link rel="icon" href="data:," />
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #06080b; color: #eef2f6;
+    font: 13px system-ui, -apple-system, sans-serif;
+  }
+
+  /* Clean 50 / 50 full-bleed split: Left 3D simulation | Right full camera frame */
+  .split {
+    position: fixed; inset: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: #06080b;
+  }
+  .pane {
+    position: relative; width: 100%; height: 100%; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .pane-sim {
+    background: radial-gradient(circle at 50% 45%, #121922 0%, #070a0e 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .pane-cam { background: #050709; }
+
+  #sim3d { width: 100%; height: 100%; display: block; cursor: grab; }
+  #sim3d:active { cursor: grabbing; }
+  #robotImg { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; }
+
+  /* Minimal floating top HUD */
+  .hud {
+    position: fixed; top: 14px; left: 14px; right: 14px;
+    display: flex; align-items: center; gap: 8px;
+    pointer-events: none; z-index: 10;
+  }
+  .hud > * { pointer-events: auto; }
+  .spacer { flex: 1; pointer-events: none !important; }
+
+  .glass {
+    background: rgba(11, 15, 20, 0.6);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 999px;
+  }
+  .pill {
+    padding: 5px 11px; font-size: 11px; font-weight: 700;
+    letter-spacing: .04em; white-space: nowrap;
+  }
+  .pill.sim { background: rgba(38, 66, 94, 0.78); }
+  .pill.live { background: rgba(126, 38, 38, 0.82); }
+  .pill.armed { background: rgba(28, 108, 52, 0.86); }
+  .pill.gemini { background: rgba(37, 99, 235, 0.84); }
+  .pill.tool { background: rgba(180, 92, 24, 0.88); }
+  .pose-chip {
+    padding: 5px 12px; font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px; color: #d2dce7; white-space: nowrap;
+  }
+
+  button {
+    background: rgba(16, 22, 29, 0.7);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: #eef2f6;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 6px 13px; cursor: pointer; font-size: 12px; font-weight: 600;
+    transition: background .15s, border-color .15s;
+  }
+  button:hover:not(:disabled) { background: rgba(34, 44, 56, 0.86); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.arm { background: rgba(28, 108, 52, 0.84); border-color: rgba(94, 214, 128, 0.45); }
+  button.arm.on { background: rgba(122, 82, 26, 0.84); border-color: rgba(242, 184, 78, 0.45); }
+  button.voice.on { background: rgba(37, 99, 235, 0.88); border-color: rgba(147, 197, 253, 0.55); }
+  button.stop {
+    background: rgba(172, 34, 34, 0.9);
+    border-color: rgba(255, 114, 114, 0.55);
+    font-weight: 800; letter-spacing: .04em;
+  }
+  button.stop:hover { background: rgba(208, 42, 42, 0.96); }
+
+  .imu-pill {
+    position: absolute; left: 14px; bottom: 14px;
+    display: flex; align-items: center; gap: 12px;
+    padding: 6px 13px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px; color: #d0dce8;
+    z-index: 8; user-select: none;
+  }
+  .imu-pill .dot, .cam-pill .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #5c6a78; display: inline-block;
+  }
+  .imu-pill .dot { margin-right: 6px; }
+  .imu-pill .dot.on, .cam-pill .dot.on { background: #4ade80; box-shadow: 0 0 6px rgba(74, 222, 128, 0.7); }
+  .imu-pill b { color: #ff9c54; font-weight: 700; }
+
+  .cam-pill {
+    position: absolute; right: 14px; bottom: 14px;
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 13px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px; color: #d0dce8;
+    z-index: 8; user-select: none;
+  }
+  .cam-pill b { color: #58b8ff; font-weight: 700; }
+
+  #caption {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    max-width: min(580px, calc(100vw - 40px));
+    padding: 7px 14px; border-radius: 12px;
+    background: rgba(10, 14, 18, 0.8);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 12.5px; color: #dbe6f0; text-align: center;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    z-index: 15; display: none;
+  }
+
+  .drawer {
+    position: fixed; top: 58px; right: 14px; bottom: 14px; width: 310px;
+    background: rgba(13, 17, 22, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
+    overflow: auto; z-index: 20;
+    transition: transform .18s ease, opacity .18s ease;
+  }
+  .drawer.hidden { transform: translateX(330px); opacity: 0; pointer-events: none; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .drawer button { border-radius: 8px; padding: 6px 10px; }
+  .drawer input, .drawer select {
+    flex: 1; min-width: 0; background: rgba(28, 35, 43, 0.9); color: #eef2f6;
+    border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 6px 9px;
+    font-size: 12px;
+  }
+  .sec { border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 8px; }
+  .sec h2 { font-size: 10.5px; margin: 0 0 5px; color: #8da0b2; text-transform: uppercase; letter-spacing: .06em; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.45; white-space: pre-wrap; }
+  #log { max-height: 200px; overflow: auto; word-break: break-word; }
+  .u { color: #8ecbff; } .a { color: #b8e6b0; } .t { color: #fbbf24; } .sys { color: #8b98a5; }
+  video#selfview { width: 100%; border-radius: 8px; background: #000; display: none; }
+</style>
+</head>
+<body>
+<div class="split">
+  <section class="pane pane-sim" id="simPane" title="Drag to orbit · Scroll to zoom · Double-click to reset">
+    <canvas id="sim3d"></canvas>
+    <div class="imu-pill glass">
+      <span><i id="imuDot" class="dot"></i><span id="imuHz">IMU</span></span>
+      <span>Roll <b id="imuRoll">—</b></span>
+      <span>Pitch <b id="imuPitch">—</b></span>
+    </div>
+  </section>
+
+  <section class="pane pane-cam">
+    <img id="robotImg" alt="Robot downward camera" src="/api/camera.mjpg" />
+    <canvas id="vidCanvas" width="640" height="480" hidden></canvas>
+    <div class="cam-pill glass"><i id="camDot" class="dot"></i><span>CAM</span><b id="camFps">— fps</b></div>
+  </section>
+</div>
+
+<div class="hud">
+  <span id="modePill" class="pill glass">…</span>
+  <span class="pill glass gemini">GEMINI LIVE</span>
+  <span id="miniStats" class="pose-chip glass">X 0 · Y 0 · Z 132.5 mm</span>
+  <span id="toolPill" class="pill glass tool" hidden></span>
+  <span class="spacer"></span>
+  <button id="armBtn" class="arm" hidden>ARM LIVE</button>
+  <button id="voiceBtn" class="voice">🎙 Voice</button>
+  <button id="stopBtn" class="stop" title="Freeze all motors (Space)">■ STOP</button>
+  <button id="drawerBtn" title="Controls & telemetry">⋯</button>
+</div>
+
+<div id="caption"></div>
+
+<aside id="drawer" class="drawer hidden">
+  <div class="row">
+    <input id="typedInput" type="text" placeholder="Type command to Gemini…" />
+    <button id="typedSend" disabled>Send</button>
+  </div>
+  <div class="row">
+    <select id="modelSelect" title="Gemini Live model">
+      <option value="auto">Model: auto</option>
+      <option value="gemini-live-duplex-1">gemini-live-duplex-1</option>
+      <option value="gemini-live-1">gemini-live-1</option>
+      <option value="gemini-3.1-flash-live-preview">gemini-3.1-flash-live-preview</option>
+      <option value="gemini-2.5-flash-native-audio-preview-12-2025">gemini-2.5-flash-native-audio-preview-12-2025</option>
+    </select>
+    <select id="voiceSelect" title="Gemini voice" style="flex:0 0 92px;">
+      <option value="Puck">Puck</option>
+      <option value="Charon">Charon</option>
+      <option value="Kore">Kore</option>
+      <option value="Fenrir">Fenrir</option>
+      <option value="Aoede">Aoede</option>
+    </select>
+  </div>
+  <div class="row" role="group" aria-label="Video streamed to Gemini Live">
+    <button id="vidRobot" disabled>Robot cam</button>
+    <button id="vidWebcam" disabled>Webcam</button>
+    <button id="vidOff" disabled>Vid off</button>
+  </div>
+  <video id="selfview" autoplay muted playsinline></video>
+  <div class="row">
+    <button data-tool="go_home" data-args="{}">Home</button>
+    <button data-tool="tighten_cable" data-args='{"amountMm":3}'>+3 mm</button>
+    <button data-tool="tighten_cable" data-args='{"amountMm":-3}'>−3 mm</button>
+    <button id="holdBtn">Hold: on</button>
+  </div>
+  <div class="sec"><h2>Robot</h2><div id="robotState" class="mono">loading…</div></div>
+  <div class="sec"><h2>Phone</h2><div id="phoneState" class="mono">loading…</div></div>
+  <div class="sec"><h2>Log</h2><div id="log" class="mono"></div></div>
+</aside>
+
+<script type="module">
+import * as THREE from '/vendor/three.module.min.js';
+
+const $ = (id) => document.getElementById(id);
+const logEl = $('log');
+const capEl = $('caption');
+let capTimer = null;
+
+function showCaption(text) {
+  capEl.textContent = text;
+  capEl.style.display = 'block';
+  clearTimeout(capTimer);
+  capTimer = setTimeout(() => { capEl.style.display = 'none'; }, 5500);
+}
+
+function log(text, cls = 'sys') {
+  const span = document.createElement('div');
+  span.className = cls;
+  span.textContent = text;
+  logEl.appendChild(span);
+  logEl.scrollTop = logEl.scrollHeight;
+  while (logEl.children.length > 150) logEl.firstChild.remove();
+}
+
+// ------------------------------------------------ full half-screen 3D robot
+const r2t = (x, y, z) => new THREE.Vector3(x, z, -y);
+
+const simPane = $('simPane');
+const simCanvas = $('sim3d');
+const renderer = new THREE.WebGLRenderer({ canvas: simCanvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(36, 1, 10, 4000);
+
+scene.add(new THREE.AmbientLight(0xdbe8f6, 0.85));
+const keyLight = new THREE.DirectionalLight(0xfff1e0, 1.15);
+keyLight.position.set(340, 520, 380);
+scene.add(keyLight);
+const rimLight = new THREE.DirectionalLight(0x7cb8ff, 0.45);
+rimLight.position.set(-320, 260, -280);
+scene.add(rimLight);
+
+const center = new THREE.Vector3(0, 135, 0);
+let yaw = 0.64, pitch = 0.34, dist = 620;
+function updateCam() {
+  camera.position.set(
+    center.x + dist * Math.cos(pitch) * Math.sin(yaw),
+    center.y + dist * Math.sin(pitch),
+    center.z + dist * Math.cos(pitch) * Math.cos(yaw)
+  );
+  camera.lookAt(center);
+}
+function resize3D() {
+  const w = Math.max(100, simPane.clientWidth);
+  const h = Math.max(100, simPane.clientHeight);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);
+}
+new ResizeObserver(resize3D).observe(simPane);
+resize3D();
+updateCam();
+
+let drag = null;
+simCanvas.addEventListener('pointerdown', (e) => {
+  drag = { x: e.clientX, y: e.clientY, yaw, pitch };
+  simCanvas.setPointerCapture(e.pointerId);
+});
+simCanvas.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  yaw = drag.yaw - (e.clientX - drag.x) * 0.008;
+  pitch = Math.max(-0.55, Math.min(1.3, drag.pitch + (e.clientY - drag.y) * 0.008));
+  updateCam();
+});
+simCanvas.addEventListener('pointerup', () => { drag = null; });
+simCanvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  dist = Math.max(280, Math.min(1200, dist * (1 + Math.sign(e.deltaY) * 0.08)));
+  updateCam();
+}, { passive: false });
+simCanvas.addEventListener('dblclick', () => { yaw = 0.64; pitch = 0.34; dist = 620; updateCam(); });
+
+const frameGroup = new THREE.Group();
+scene.add(frameGroup);
+const cradleGroup = new THREE.Group();
+scene.add(cradleGroup);
+const cableLines = [];
+
+const fallbackGeom = {
+  endEffector: { halfXMm: 46, halfYMm: 95, halfZMm: 8 },
+  pulleys: {
+    TOP_FL: { layer: 'TOP', anchor: [-112.5, -160, 270], lug: [-46, -95, 5] },
+    TOP_FR: { layer: 'TOP', anchor: [ 112.5, -160, 270], lug: [ 46, -95, 5] },
+    TOP_BR: { layer: 'TOP', anchor: [ 112.5,  160, 270], lug: [ 46,  95, 5] },
+    TOP_BL: { layer: 'TOP', anchor: [-112.5,  160, 270], lug: [-46,  95, 5] },
+    BOT_FL: { layer: 'BOT', anchor: [-112.5, -160,   0], lug: [-46, -95,-5] },
+    BOT_FR: { layer: 'BOT', anchor: [ 112.5, -160,   0], lug: [ 46, -95,-5] },
+    BOT_BR: { layer: 'BOT', anchor: [ 112.5,  160,   0], lug: [ 46,  95,-5] },
+    BOT_BL: { layer: 'BOT', anchor: [-112.5,  160,   0], lug: [-46,  95,-5] },
+  },
+};
+
+function addBar(p1, p2, size, mat) {
+  const v1 = r2t(...p1), v2 = r2t(...p2);
+  const len = v1.distanceTo(v2);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(size, len, size), mat);
+  mesh.position.copy(v1).add(v2).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v2.clone().sub(v1).normalize());
+  frameGroup.add(mesh);
+}
+
+function buildMiniRobot(geom) {
+  const pulleys = geom.pulleys || fallbackGeom.pulleys;
+  const ee = geom.endEffector || fallbackGeom.endEffector;
+
+  const xs = Object.values(pulleys).map((p) => p.anchor[0]);
+  const ys = Object.values(pulleys).map((p) => p.anchor[1]);
+  const zs = Object.values(pulleys).map((p) => p.anchor[2]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const z0 = Math.min(...zs), z1 = Math.max(...zs);
+
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x8997a5, metalness: 0.55, roughness: 0.35, transparent: true, opacity: 0.78 });
+  const plusMat = new THREE.MeshStandardMaterial({ color: 0xff8c42, metalness: 0.3, roughness: 0.4 });
+  const r = 12;
+  for (const x of [x0, x1]) for (const y of [y0, y1]) addBar([x, y, z0], [x, y, z1], r, railMat);
+  for (const z of [z0, z1]) {
+    addBar([x0, y0, z], [x1, y0, z], r, railMat);
+    addBar([x0, y1, z], [x1, y1, z], r, z === z0 ? plusMat : railMat);
+    addBar([x0, y0, z], [x0, y1, z], r, railMat);
+    addBar([x1, y0, z], [x1, y1, z], r, railMat);
+  }
+
+  const grid = new THREE.GridHelper(380, 10, 0x324150, 0x19212a);
+  grid.position.set(0, z0 - 6, 0);
+  frameGroup.add(grid);
+
+  const dotGeo = new THREE.SphereGeometry(6, 12, 12);
+  const topDotMat = new THREE.MeshStandardMaterial({ color: 0xff8c42, emissive: 0x552200 });
+  const botDotMat = new THREE.MeshStandardMaterial({ color: 0x58b8ff, emissive: 0x0d2b44 });
+
+  const cradleBody = new THREE.Mesh(
+    new THREE.BoxGeometry(ee.halfXMm * 2, ee.halfZMm * 2, ee.halfYMm * 2),
+    new THREE.MeshStandardMaterial({ color: 0x1e2936, metalness: 0.25, roughness: 0.42 })
+  );
+  cradleGroup.add(cradleBody);
+  cradleGroup.add(new THREE.LineSegments(
+    new THREE.EdgesGeometry(cradleBody.geometry),
+    new THREE.LineBasicMaterial({ color: 0xff9c54 })
+  ));
+
+  const lens = new THREE.Mesh(
+    new THREE.CylinderGeometry(8, 8, 5, 16),
+    new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x185c30 })
+  );
+  lens.position.set(0, -ee.halfZMm - 2, -ee.halfYMm * 0.55);
+  cradleGroup.add(lens);
+
+  const rayGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, -ee.halfZMm - 4, -ee.halfYMm * 0.55),
+    new THREE.Vector3(0, -ee.halfZMm - 110, -ee.halfYMm * 0.55),
+  ]);
+  cradleGroup.add(new THREE.Line(rayGeo, new THREE.LineBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.38 })));
+
+  for (const p of Object.values(pulleys)) {
+    const isTop = p.layer === 'TOP';
+    const dot = new THREE.Mesh(dotGeo, isTop ? topDotMat : botDotMat);
+    dot.position.copy(r2t(...p.anchor));
+    frameGroup.add(dot);
+
+    const anchorVec = r2t(...p.anchor);
+    const lugVec = r2t(...p.lug);
+    const geo = new THREE.BufferGeometry().setFromPoints([anchorVec, lugVec.clone()]);
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
+      color: isTop ? 0xff9c54 : 0x58b8ff, transparent: true, opacity: 0.88,
+    }));
+    scene.add(line);
+    cableLines.push({ line, anchorVec, lugVec });
+  }
+}
+
+const targetPose = { pos: [0, 0, 132.5], rot: [0, 0, 0] };
+const smoothPose = { pos: [0, 0, 132.5], rot: [0, 0, 0] };
+function syncCradleAndCables() {
+  for (let i = 0; i < 3; i++) {
+    smoothPose.pos[i] += (targetPose.pos[i] - smoothPose.pos[i]) * 0.25;
+    smoothPose.rot[i] += (targetPose.rot[i] - smoothPose.rot[i]) * 0.25;
+  }
+  const [x, y, z] = smoothPose.pos;
+  const [rollDeg, pitchDeg, yawDeg] = smoothPose.rot;
+  const deg = Math.PI / 180;
+  cradleGroup.position.copy(r2t(x, y, z));
+  cradleGroup.rotation.set(pitchDeg * deg, yawDeg * deg, -rollDeg * deg, 'YXZ');
+  cradleGroup.updateMatrixWorld(true);
+  for (const c of cableLines) {
+    const worldLug = c.lugVec.clone().applyMatrix4(cradleGroup.matrixWorld);
+    const posAttr = c.line.geometry.attributes.position;
+    posAttr.setXYZ(0, c.anchorVec.x, c.anchorVec.y, c.anchorVec.z);
+    posAttr.setXYZ(1, worldLug.x, worldLug.y, worldLug.z);
+    posAttr.needsUpdate = true;
+  }
+}
+
+fetch('/api/geometry').then((r) => r.json()).then(buildMiniRobot).catch(() => buildMiniRobot(fallbackGeom));
+(function animate() {
+  requestAnimationFrame(animate);
+  syncCradleAndCables();
+  renderer.render(scene, camera);
+})();
+
+// ------------------------------------------------------------ status polling
+let health = null;
+let heldState = true;
+
+$('drawerBtn').addEventListener('click', () => {
+  $('drawer').classList.toggle('hidden');
+  $('drawerBtn').blur();
+});
+
+async function refreshModels() {
+  try {
+    const res = await fetch('/api/models', { cache: 'no-store' });
+    const data = await res.json();
+    if (Array.isArray(data.liveModels) && data.liveModels.length) {
+      const sel = $('modelSelect');
+      const cur = sel.value;
+      sel.innerHTML = `<option value="auto">auto (${data.resolved || data.liveModels[0]})</option>` +
+        data.liveModels.map((m) => `<option value="${m}">${m}</option>`).join('');
+      if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
+    }
+  } catch {}
+}
+
+async function pollStatus() {
+  try {
+    const s = await (await fetch('/api/status', { cache: 'no-store' })).json();
+    health = s;
+    const pill = $('modePill');
+    pill.textContent = s.mode === 'SIM' ? 'SIM' : (s.armed ? 'LIVE · ARMED' : 'LIVE');
+    pill.className = 'pill glass ' + (s.mode === 'SIM' ? 'sim' : (s.armed ? 'armed' : 'live'));
+
+    const armBtn = $('armBtn');
+    armBtn.hidden = s.mode !== 'LIVE';
+    armBtn.textContent = s.armed ? 'DISARM' : 'ARM LIVE';
+    armBtn.classList.toggle('on', Boolean(s.armed));
+
+    const r = s.rig;
+    const p = s.phone;
+    $('miniStats').textContent = `X ${r.poseMm[0]} · Y ${r.poseMm[1]} · Z ${r.poseMm[2]} mm${r.chassisYawDeg ? ' · 180°' : ''}`;
+
+    const tp = $('toolPill');
+    if (s.live && s.live.activeTool) {
+      tp.hidden = false;
+      tp.textContent = `TOOL · ${s.live.activeTool}`;
+    } else {
+      tp.hidden = true;
+    }
+
+    targetPose.pos = r.poseMm.slice();
+    if (p.online && p.imu && p.imu.rollDeg != null && p.imu.pitchDeg != null) {
+      targetPose.rot = [p.imu.rollDeg, p.imu.pitchDeg, r.rotDeg[2] || 0];
+    } else {
+      targetPose.rot = r.rotDeg.slice();
+    }
+
+    $('imuDot').classList.toggle('on', Boolean(p.online));
+    $('imuHz').textContent = p.online ? `IMU ${p.sampleRateHz}Hz` : 'IMU off';
+    $('imuRoll').textContent = p.imu && p.imu.rollDeg != null ? `${p.imu.rollDeg.toFixed(1)}°` : '—';
+    $('imuPitch').textContent = p.imu && p.imu.pitchDeg != null ? `${p.imu.pitchDeg.toFixed(1)}°` : '—';
+    $('camDot').classList.toggle('on', Boolean(p.camOnline));
+    $('camFps').textContent = p.camOnline ? `${p.camFps} fps` : 'off';
+
+    const held = r.motors.filter((m) => m.held).length;
+    $('robotState').textContent =
+      `pose  X ${r.poseMm[0]}  Y ${r.poseMm[1]}  Z ${r.poseMm[2]} mm\n` +
+      `rot   R ${r.rotDeg[0]}  P ${r.rotDeg[1]}  Y ${r.rotDeg[2]}°\n` +
+      `homed ${r.homed}  feasible ${r.feasible}${r.feasibleReason ? ' (' + r.feasibleReason + ')' : ''}\n` +
+      `held  ${held}/8  ${r.boards.map((b) => 'B' + b.board + ':' + b.port).join(' ')}\n` +
+      r.motors.map((m) => `M${m.id} ${m.pulley} ${m.uart} 1/${m.mres} ${m.held ? 'LOCK' : 'FREE'}`).join('\n');
+
+    $('phoneState').textContent = p.online || p.camOnline
+      ? `${p.online ? p.sampleRateHz + 'Hz IMU' : 'IMU off'} · ${p.camOnline ? p.camFps + 'fps' : 'cam off'}\n` +
+        `roll ${p.imu.rollDeg}°  pitch ${p.imu.pitchDeg}°\n` +
+        `vision ok=${p.vision ? p.vision.ok : '?'} w=${p.vision ? p.vision.widthPx : '?'}px`
+      : 'phone offline';
+  } catch {}
+}
+setInterval(pollStatus, 120);
+
+// ------------------------------------------------------------ emergency stop
+async function triggerStop(source) {
+  flushPlayback();
+  await fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+  log(`STOP (${source}) — motors frozen, holding torque kept`, 'sys');
+  showCaption('■ STOPPED — all motors frozen');
+  pollStatus();
+}
+
+$('stopBtn').addEventListener('click', () => { $('stopBtn').blur(); triggerStop('button'); });
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && document.activeElement && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA' && document.activeElement.tagName !== 'SELECT') {
+    e.preventDefault();
+    triggerStop('spacebar');
+  }
+});
+
+$('armBtn').addEventListener('click', async () => {
+  $('armBtn').blur();
+  const armed = !(health && health.armed);
+  const r = await (await fetch('/api/arm', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ armed }),
+  })).json();
+  log(`LIVE ${r.armed ? 'ARMED' : 'disarmed'}`, 'sys');
+  showCaption(r.armed ? 'LIVE ARMED' : 'LIVE disarmed');
+  pollStatus();
+});
+
+$('holdBtn').addEventListener('click', async () => {
+  heldState = !heldState;
+  const r = await (await fetch('/api/tools/call', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'set_all_hold', arguments: { on: heldState } }),
+  })).json();
+  $('holdBtn').textContent = 'Hold: ' + (heldState ? 'on' : 'off');
+  log('set_all_hold -> ' + JSON.stringify(r), 'sys');
+});
+
+async function runToolButton(name, args) {
+  const out = await (await fetch('/api/tools/call', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, arguments: args }),
+  })).json();
+  log(`${name} -> ${JSON.stringify(out).slice(0, 220)}`, 't');
+  if (out.error) showCaption(out.error);
+  pollStatus();
+}
+document.querySelectorAll('[data-tool]').forEach((b) => {
+  b.addEventListener('click', () => runToolButton(b.dataset.tool, JSON.parse(b.dataset.args || '{}')));
+});
+
+// -------------------------------------------------- 24 kHz PCM audio playback
+let playCtx = null;
+let nextPlayTime = 0;
+const playingSources = new Set();
+
+function ensurePlayCtx() {
+  if (!playCtx) playCtx = new AudioContext({ sampleRate: 24000 });
+  if (playCtx.state === 'suspended') playCtx.resume().catch(() => {});
+  return playCtx;
+}
+
+function flushPlayback() {
+  for (const src of playingSources) {
+    try { src.stop(); } catch {}
+  }
+  playingSources.clear();
+  nextPlayTime = 0;
+}
+
+function enqueuePcm24k(arrayBuffer) {
+  const ctx = ensurePlayCtx();
+  const int16 = new Int16Array(arrayBuffer);
+  if (!int16.length) return;
+  const audioBuf = ctx.createBuffer(1, int16.length, 24000);
+  const chan = audioBuf.getChannelData(0);
+  for (let i = 0; i < int16.length; i++) chan[i] = int16[i] / 32768;
+
+  const src = ctx.createBufferSource();
+  src.buffer = audioBuf;
+  src.connect(ctx.destination);
+  const now = ctx.currentTime;
+  const startAt = Math.max(now + 0.015, nextPlayTime);
+  nextPlayTime = startAt + audioBuf.duration;
+  playingSources.add(src);
+  src.onended = () => playingSources.delete(src);
+  src.start(startAt);
+}
+
+// -------------------------------------------------- 16 kHz PCM mic capture
+let ws = null;
+let callActive = false;
+let micStream = null;
+let micCtx = null;
+let micNode = null;
+let webcamStream = null;
+let videoMode = 'off'; // 'off' | 'robot' | 'webcam'
+let videoTimer = null;
+
+const voiceBtn = $('voiceBtn');
+const vidBtns = [$('vidRobot'), $('vidWebcam'), $('vidOff')];
+
+function downsampleToInt16(float32, inputRate, targetRate = 16000) {
+  if (inputRate === targetRate) {
+    const out = new Int16Array(float32.length);
+    for (let i = 0; i < float32.length; i++) {
+      const s = Math.max(-1, Math.min(1, float32[i]));
+      out[i] = s < 0 ? s * 32768 : s * 32767;
+    }
+    return out;
+  }
+  const ratio = inputRate / targetRate;
+  const newLen = Math.max(1, Math.floor(float32.length / ratio));
+  const out = new Int16Array(newLen);
+  for (let i = 0; i < newLen; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(float32.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    let count = 0;
+    for (let j = start; j < end; j++) { sum += float32[j]; count++; }
+    const avg = count ? sum / count : float32[start] || 0;
+    const s = Math.max(-1, Math.min(1, avg));
+    out[i] = s < 0 ? s * 32768 : s * 32767;
+  }
+  return out;
+}
+
+async function startMicStreaming() {
+  micStream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+  micCtx = new AudioContext();
+  if (micCtx.state === 'suspended') await micCtx.resume();
+  const src = micCtx.createMediaStreamSource(micStream);
+  const inputRate = micCtx.sampleRate;
+
+  // Prefer AudioWorklet; fall back cleanly to ScriptProcessorNode if needed.
+  if (micCtx.audioWorklet) {
+    const workletSrc = `
+      class PcmCapture extends AudioWorkletProcessor {
+        constructor() { super(); this._buf = []; this._len = 0; }
+        process(inputs) {
+          const ch = inputs[0] && inputs[0][0];
+          if (ch && ch.length) {
+            this._buf.push(new Float32Array(ch));
+            this._len += ch.length;
+            if (this._len >= 2400) {
+              const out = new Float32Array(this._len);
+              let off = 0;
+              for (const b of this._buf) { out.set(b, off); off += b.length; }
+              this._buf = []; this._len = 0;
+              this.port.postMessage(out, [out.buffer]);
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('pcm-capture', PcmCapture);
+    `;
+    const blobUrl = URL.createObjectURL(new Blob([workletSrc], { type: 'application/javascript' }));
+    try {
+      await micCtx.audioWorklet.addModule(blobUrl);
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+    const worklet = new AudioWorkletNode(micCtx, 'pcm-capture');
+    worklet.port.onmessage = (e) => {
+      if (!ws || ws.readyState !== 1) return;
+      const pcm = downsampleToInt16(e.data, inputRate, 16000);
+      ws.send(pcm.buffer);
+    };
+    const muteGain = micCtx.createGain();
+    muteGain.gain.value = 0;
+    src.connect(worklet);
+    worklet.connect(muteGain);
+    muteGain.connect(micCtx.destination);
+    micNode = worklet;
+  } else {
+    const proc = micCtx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = (e) => {
+      if (!ws || ws.readyState !== 1) return;
+      const pcm = downsampleToInt16(e.inputBuffer.getChannelData(0), inputRate, 16000);
+      ws.send(pcm.buffer);
+    };
+    const muteGain = micCtx.createGain();
+    muteGain.gain.value = 0;
+    src.connect(proc);
+    proc.connect(muteGain);
+    muteGain.connect(micCtx.destination);
+    micNode = proc;
+  }
+}
+
+function stopVideoStream() {
+  if (videoTimer) { clearInterval(videoTimer); videoTimer = null; }
+  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; }
+  $('selfview').style.display = 'none';
+  videoMode = 'off';
+}
+
+function sendCanvasFrame(sourceEl, w, h) {
+  if (!ws || ws.readyState !== 1 || !w || !h) return;
+  const maxDim = 640;
+  const scale = Math.min(1, maxDim / Math.max(w, h));
+  const cw = Math.max(64, Math.round(w * scale));
+  const ch = Math.max(64, Math.round(h * scale));
+  const canvas = $('vidCanvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  try {
+    ctx.drawImage(sourceEl, 0, 0, cw, ch);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    const b64 = dataUrl.split(',')[1];
+    if (b64) ws.send(JSON.stringify({ type: 'video_frame', data: b64 }));
+  } catch {}
+}
+
+function setVideoMode(mode) {
+  stopVideoStream();
+  videoMode = mode;
+  if (mode === 'robot') {
+    const img = $('robotImg');
+    log('Gemini video: robot downward camera (1 fps)', 'sys');
+    videoTimer = setInterval(() => {
+      if (img.complete && img.naturalWidth > 0) sendCanvasFrame(img, img.naturalWidth, img.naturalHeight);
+    }, 1000);
+  } else if (mode === 'webcam') {
+    navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } }).then((stream) => {
+      webcamStream = stream;
+      const vid = $('selfview');
+      vid.srcObject = stream;
+      vid.style.display = 'block';
+      log('Gemini video: operator webcam (1 fps)', 'sys');
+      videoTimer = setInterval(() => {
+        if (vid.videoWidth > 0) sendCanvasFrame(vid, vid.videoWidth, vid.videoHeight);
+      }, 1000);
+    }).catch((e) => log('webcam failed: ' + e.message, 'sys'));
+  } else {
+    log('Gemini video: off', 'sys');
+  }
+}
+
+$('vidRobot').addEventListener('click', () => setVideoMode('robot'));
+$('vidWebcam').addEventListener('click', () => setVideoMode('webcam'));
+$('vidOff').addEventListener('click', () => setVideoMode('off'));
+
+function setCallUi(on) {
+  callActive = on;
+  voiceBtn.textContent = on ? '🎙 End voice' : '🎙 Voice';
+  voiceBtn.classList.toggle('on', on);
+  voiceBtn.disabled = false;
+  vidBtns.forEach((b) => (b.disabled = !on));
+  $('typedSend').disabled = !on;
+}
+
+function cleanupCall() {
+  stopVideoStream();
+  flushPlayback();
+  if (micNode) { try { micNode.disconnect(); } catch {} micNode = null; }
+  if (micCtx) { try { micCtx.close(); } catch {} micCtx = null; }
+  if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  if (ws) { try { ws.close(); } catch {} ws = null; }
+  setCallUi(false);
+}
+
+$('typedSend').addEventListener('click', () => {
+  const text = $('typedInput').value.trim();
+  if (!text || !ws || ws.readyState !== 1) return;
+  $('typedInput').value = '';
+  ws.send(JSON.stringify({ type: 'text', text }));
+  log('You (typed): ' + text, 'u');
+  showCaption('You: ' + text);
+});
+$('typedInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('typedSend').click(); });
+
+voiceBtn.addEventListener('click', async () => {
+  voiceBtn.blur();
+  if (callActive) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stop_session' }));
+    cleanupCall();
+    log('Gemini Live session ended', 'sys');
+    showCaption('Voice ended');
+    return;
+  }
+  voiceBtn.disabled = true;
+  try {
+    ensurePlayCtx();
+    await startMicStreaming();
+
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws/live`);
+    ws.binaryType = 'arraybuffer';
+
+    ws.addEventListener('open', () => {
+      ws.send(JSON.stringify({
+        type: 'start',
+        model: $('modelSelect').value,
+        voice: $('voiceSelect').value,
+      }));
+    });
+
+    ws.addEventListener('message', (ev) => {
+      if (ev.data instanceof ArrayBuffer) {
+        enqueuePcm24k(ev.data);
+        return;
+      }
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === 'setup_complete') {
+        setCallUi(true);
+        log(`Gemini Live ready (${msg.model}, voice=${msg.voice}, ${msg.tools} direct tools)`, 'sys');
+        showCaption(`🎙 Gemini Live (${msg.model}) — speak or press Space to stop`);
+      } else if (msg.type === 'interrupted') {
+        flushPlayback();
+      } else if (msg.type === 'transcript') {
+        if (msg.role === 'user') {
+          log('You: ' + msg.text, 'u');
+          showCaption('You: ' + msg.text);
+        } else {
+          log('Gemini: ' + msg.text, 'a');
+          showCaption(msg.text);
+        }
+      } else if (msg.type === 'tool_start') {
+        log(`→ ${msg.name}(${JSON.stringify(msg.args || {})})`, 't');
+        showCaption(`Running ${msg.name}…`);
+      } else if (msg.type === 'tool_done') {
+        const err = msg.output && msg.output.error ? ` ERR: ${msg.output.error}` : '';
+        log(`✓ ${msg.name} (${msg.ms} ms)${err}`, 't');
+        pollStatus();
+      } else if (msg.type === 'guardrail_stop') {
+        flushPlayback();
+        log('■ Voice STOP guardrail cancelled active motion', 'sys');
+        showCaption('■ STOPPED (voice guardrail)');
+      } else if (msg.type === 'error') {
+        log('Gemini error: ' + msg.message, 'sys');
+        showCaption(msg.message);
+        cleanupCall();
+      } else if (msg.type === 'closed') {
+        log(`Gemini closed (${msg.code}): ${msg.reason}`, 'sys');
+        showCaption(`Closed: ${msg.reason}`);
+        cleanupCall();
+      }
+    });
+
+    ws.addEventListener('close', () => {
+      if (callActive) cleanupCall();
+    });
+    ws.addEventListener('error', () => {
+      log('Local WebSocket error', 'sys');
+      cleanupCall();
+    });
+  } catch (e) {
+    log('Start failed: ' + e.message, 'sys');
+    showCaption('Voice failed: ' + e.message);
+    cleanupCall();
+  }
+});
+
+refreshModels();
+pollStatus();
+</script>
+</body>
+</html>
