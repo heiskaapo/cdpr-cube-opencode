@@ -1,0 +1,17 @@
+{
+  "deck": 1,
+  "sleeve": 1,
+  "rear": 1,
+  "dock_plate": 1,
+  "drive_hub": 1,
+  "tie": 4,
+  "tie_lock": 4,
+  "deck_lock": 2,
+  "cam_clip": 1,
+  "head_lock": 2,
+  "hub_lock": 1,
+  "tuna_peel_hook": 1,
+  "tuna_rim_saddle": 1,
+  "proto_hub_arm": 1,
+  "proto_dock_bracket": 1
+}
