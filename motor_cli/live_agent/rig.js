@@ -622,35 +622,37 @@ class Rig {
       let openOrder = this.boards.slice().sort((a, b) => Number(/&/.test(b.serial)) - Number(/&/.test(a.serial)));
       for (let round = 1; round <= 3; round++) {
         let failed = null;
+        let lastErr = '';
         for (const b of openOrder) {
-          try { await b.client.connect(); } catch { failed = b; break; }
+          try { await b.client.connect(12000); await sleep(250); } catch (e) { failed = b; lastErr = e.message; break; }
         }
         if (!failed) break;
         for (const b of this.boards) {
           const handler = b.client.onLine;
-          b.client.closeNow();
+          await b.client.close();
           b.client = new XiaoClient(b.port);
           b.client.onLine = handler;
           b.boardRef = b.client;
         }
         for (const m of Object.values(this.motors)) m.board.client = this.boards.find((x) => x.index === m.board.index).client;
-        if (round === 3) throw new Error(`Cannot open ${failed.port}. Check USB (cdpr-motor-bringup skill).`);
+        if (round === 3) throw new Error(`Cannot open ${failed.port} (${lastErr}). Check USB (cdpr-motor-bringup skill).`);
         openOrder = [failed, ...openOrder.filter((x) => x !== failed)];
         await sleep(800);
       }
 
-      await Promise.all(this.boards.map(async (b) => {
-        await b.client.command('HELLO', (l) => l.startsWith('READY LIVE4 '), 3000);
-        const scan = await b.client.command('TMC_REINIT', (l) => l.startsWith('TMC_SCAN '), 3500);
+      for (const b of this.boards) {
+        await b.client.command('HELLO', (l) => l.startsWith('READY LIVE4 '), 4000);
+        const scan = await b.client.command('TMC_REINIT', (l) => l.startsWith('TMC_SCAN '), 7000);
         if (b.client.onLine) b.client.onLine(scan);
         for (const id of b.motorIds) {
           const m = this.motors[id];
           if (m.online) {
-            try { await b.client.command(`TMC_CURRENT ${m.ch} 16 16 20`, (l) => l.startsWith('TMC_OK '), 2000); } catch {}
+            try { await b.client.command(`TMC_CURRENT ${m.ch} 16 16 20`, (l) => l.startsWith('TMC_OK '), 2500); } catch {}
           }
-          try { await b.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 2000); m.held = true; } catch {}
+          try { await b.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 2500); m.held = true; } catch {}
         }
-      }));
+        await sleep(120);
+      }
     }
 
     this.sync = new StepSynchronizer(this.kinCfg, this.motors, MAX_RATE_HZ);
