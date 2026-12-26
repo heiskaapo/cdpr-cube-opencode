@@ -130,18 +130,40 @@
     addPart(makeBox(P.deckW, 2.6, 8.6, mats.deck, mats.edgeLine), 0, 6.3, -32);
     addPart(makeBox(P.deckW, 2.6, 8.6, mats.deck, mats.edgeLine), 0, 49.7, -32);
 
+    // 8 High-Load 100%-Printed Corner Bollard Tie-Offs at exact (±46, ±62, ±5) mm (NO metal rings/inserts!)
     const cableGroup = new THREE.Group();
-    [-1, 1].forEach((sx) => [-1, 1].forEach((sy) => [-1, 1].forEach((sz) => {
-      const lugPos = cadToThree(sx * P.lugX, sy * P.lugY, sz * P.lugZ);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.65, 8, 16), mats.steel);
-      ring.rotation.y = Math.PI / 2; ring.position.copy(lugPos); g.add(ring);
-      const endPos = cadToThree(sx * (P.lugX + 95), sy * (P.lugY + 95), sz > 0 ? 115 : -85);
-      const dir = new THREE.Vector3().subVectors(endPos, lugPos);
-      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, dir.length(), 8), sz > 0 ? mats.cableUpper : mats.cableLower);
-      cable.position.copy(lugPos).addScaledVector(dir, 0.5);
-      cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-      cableGroup.add(cable);
-    })));
+    [-1, 1].forEach((sx) => [-1, 1].forEach((sy) => {
+      // Reinforced printed PETG corner bollard boss + dual vertical cable bores
+      const boss = makeCyl(7.5, 7.5, P.deckT, 24, mats.deck, mats.edgeLine);
+      boss.position.copy(cadToThree(sx * P.lugX, sy * P.lugY, 0));
+      shell.add(boss);
+
+      // Visual bore caps showing the exit fairlead + inner bollard tie-off hole (pure printed PETG!)
+      [0, -sy * 6.8].forEach((dy) => {
+        const hole = makeCyl(1.75, 1.75, P.deckT + 0.5, 14, mats.servo, null);
+        hole.position.copy(cadToThree(sx * P.lugX, sy * P.lugY + dy, 0));
+        g.add(hole);
+      });
+
+      [-1, 1].forEach((sz) => {
+        const lugPos = cadToThree(sx * P.lugX, sy * P.lugY, sz * P.lugZ);
+        // Printed cable wrap loop + departure line straight out of the chamfered fairlead bore
+        const wrap = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.65, 0.65, 6.8, 8),
+          sz > 0 ? mats.cableUpper : mats.cableLower
+        );
+        wrap.rotation.x = Math.PI / 2;
+        wrap.position.copy(cadToThree(sx * P.lugX, sy * P.lugY - sy * 3.4, sz * (P.deckT / 2 + 0.4)));
+        cableGroup.add(wrap);
+
+        const endPos = cadToThree(sx * (P.lugX + 95), sy * (P.lugY + 95), sz > 0 ? 115 : -85);
+        const dir = new THREE.Vector3().subVectors(endPos, lugPos);
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, dir.length(), 8), sz > 0 ? mats.cableUpper : mats.cableLower);
+        cable.position.copy(lugPos).addScaledVector(dir, 0.5);
+        cable.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        cableGroup.add(cable);
+      });
+    }));
     g.add(cableGroup);
 
     const hw = new THREE.Group();

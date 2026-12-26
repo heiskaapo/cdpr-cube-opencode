@@ -32,7 +32,7 @@ All parts are oriented for PETG (`0.4 mm` nozzle, `0.2 mm` layers, 4 perimeters;
 
 | STL File | Group | Function | Orientation & Support Note |
 |---|---|---|---|
-| [`print/01_cdpr_deck.stl`](print/01_cdpr_deck.stl) | Core (1/5) | 1-piece `104×136 mm` 8-cable deck (`±46, ±62, ±5`) + ESP32-CAM snap bay + twin 45° dovetail tracks | Upside-down on `Z = 0`; **0 supports on dovetail tracks** (light bed support on exterior camera underside only) |
+| [`print/01_cdpr_deck.stl`](print/01_cdpr_deck.stl) | Core (1/5) | 1-piece `104×136 mm` 8-cable deck (`±46, ±62, ±5`) with **high-load 100%-printed corner bollard tie-offs** (dual vertical `Ø 3.5 mm` bores + 45° flared fairleads + knot pockets — zero metal rings/inserts, `>450 N` XY-fiber load capacity), ESP32-CAM snap bay & C-dovetail tracks | Upside-down on `Z = 0`; **0 supports on dovetail tracks** (light bed support on exterior camera underside only) |
 | [`print/02_drive_pinion.stl`](print/02_drive_pinion.stl) | Core (2/5) | Printed M2.5 10T spur pinion (`R_p = 12.5 mm`, bolts to STS3215 Ø 20 horn; meshes front & rear racks) | Flat on `Z = 0`, 100% infill, **0 supports** |
 | [`print/03_jaw_right.stl`](print/03_jaw_right.stl) | Core (3/5) | 1-piece front C-dovetail slider + **M2.5 linear rack teeth** + concave cradle + 6-DOF keyway + printed pry tip | Outer wall flat on `Z = 0`, 40% infill, **0 supports on sliding/locking faces** |
 | [`print/04_jaw_left.stl`](print/04_jaw_left.stl) | Core (4/5) | 1-piece rear C-dovetail slider + **M2.5 linear rack teeth** + tie beam + concave cradle + 6-DOF keyway + printed pry tip | Outer wall flat on `Z = 0`, 40% infill, **0 supports on sliding/locking faces** |

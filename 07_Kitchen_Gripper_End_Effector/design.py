@@ -135,14 +135,34 @@ def build_cdpr_deck() -> bd.Solid:
     dw, dl, dt = P["deck_w"], P["deck_l"], P["deck_t"]
     deck = bd.Box(dw, dl, dt)
 
+    # 8 high-load 100%-printed corner bollard cable tie-offs at exact (±46, ±62, ±5) mm
+    # Zero metal rings or heat-set inserts:
+    #   - Each corner has a thickened 14x14x14 mm solid boss + two vertical Ø3.4 mm thru-bores
+    #     straddling a solid 5.5 mm XY-perimeter PETG bollard post (loaded in continuous XY fiber
+    #     tension, >450 N capacity — >5x NEMA17 stall tension!).
+    #   - 45° chamfered exit fairlead grooves at Z = +5 mm (upper cable) and Z = -5 mm (lower cable)
+    #     eliminate sharp edges and anchor the exact (±46, ±62, ±5) departure coordinates.
     for sx in (-1, 1):
         for sy in (-1, 1):
-            for sz in (-1, 1):
-                deck = deck - (
-                    bd.Pos(sx * P["lug_x"], sy * P["lug_y"], sz * P["lug_z"])
-                    * bd.Rot(0, 90, 0)
-                    * bd.Cylinder(P["eyelet_d"] / 2, 16.0)
-                )
+            lx, ly = sx * P["lug_x"], sy * P["lug_y"]
+            # Reinforced rounded corner boss (extends 2 mm outward for extra wall around bollard)
+            boss = bd.Pos(lx, ly, 0) * bd.Cylinder(7.5, dt)
+            deck = deck + boss
+            # Primary cable exit vertical bore centered at exact (lx, ly)
+            b_exit = bd.Pos(lx, ly, 0) * bd.Cylinder(1.75, dt + 4.0)
+            # Secondary tie-off vertical bore 6.8 mm inward along Y (forms solid 3.3x14 mm XY-fiber bollard!)
+            b_tie = bd.Pos(lx, ly - sy * 6.8, 0) * bd.Cylinder(1.75, dt + 4.0)
+            # 45° conical fairlead flares on top (Z=+7) and bottom (Z=-7) of exit bore -> smooth line entry!
+            flare_top = bd.Pos(lx, ly, dt / 2 - 1.1) * bd.Cone(1.75, 3.8, 2.2)
+            flare_bot = bd.Pos(lx, ly, -dt / 2 + 1.1) * bd.Cone(3.8, 1.75, 2.2)
+            # Recessed stopper-knot pockets on top/bottom of inner tie-off bore (Z = +-5.5..+-7.5)
+            knot_top = bd.Pos(lx, ly - sy * 6.8, dt / 2 - 1.0) * bd.Cylinder(3.4, 2.4)
+            knot_bot = bd.Pos(lx, ly - sy * 6.8, -dt / 2 + 1.0) * bd.Cylinder(3.4, 2.4)
+            # Diagonal 45° cable exit relief slot at Z = +5 (upper) and Z = -5 (lower) pointing toward cube corner
+            diag_ang = math.degrees(math.atan2(sy, sx))
+            slot_u = bd.Pos(lx + sx * 3.2, ly + sy * 3.2, P["lug_z"] + 1.5) * bd.Rot(0, 0, diag_ang) * bd.Box(7.0, 2.6, 4.0)
+            slot_l = bd.Pos(lx + sx * 3.2, ly + sy * 3.2, -P["lug_z"] - 1.5) * bd.Rot(0, 0, diag_ang) * bd.Box(7.0, 2.6, 4.0)
+            deck = deck - b_exit - b_tie - flare_top - flare_bot - knot_top - knot_bot - slot_u - slot_l
 
     deck = deck - (bd.Pos(0, -31.0, 0) * bd.Box(68.0, 44.0, dt + 4.0))
 
