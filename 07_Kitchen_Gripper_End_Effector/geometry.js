@@ -8,7 +8,7 @@
     lugX: 46, lugY: 62, lugZ: 5, eyeletD: 4,
     deckW: 104, deckL: 136, deckT: 14,
     servoY: 28, servoW: 25.4, servoL: 46.0, servoH: 35.5,
-    pinionR: 11.0, pinionZ: -22.0,
+    gearM: 2.5, gearZ: 10, pinionR: 12.5, pinionZ: -22.0,
     camY: -34.0, camZ: 1.0, camPitchDeg: 22.0,
     jawCy: 4.0, jawThick: 10.5, jawYSpan: 32.0,
     cradleDepth: 5.0, keyZTop: -46.0, keyZBot: -70.0,
@@ -124,9 +124,11 @@
     addPart(makeBox(68, P.deckT, 24, mats.deck, mats.edgeLine), 0, 4, 0);
     addPart(makeBox(68, P.deckT, 10, mats.deck, mats.edgeLine), 0, 63, 0);
     [-16.2, 16.2].forEach((sx) => addPart(makeBox(7, 24, 52, mats.deck, mats.edgeLine), sx, P.servoY + 10.5, 4));
-    addPart(makeBox(P.deckW, 24, 3, mats.deck, mats.edgeLine), 0, 8, -20);
-    addPart(makeBox(P.deckW, 24, 16, mats.deck, mats.edgeLine), 0, 28, -20);
-    addPart(makeBox(P.deckW, 24, 3, mats.deck, mats.edgeLine), 0, 48, -20);
+    // Under-deck C-dovetail front & rear guide rails (open center bay shows meshing M2.5 pinion + dual racks!)
+    addPart(makeBox(P.deckW, 24, 3.4, mats.deck, mats.edgeLine), 0, 3.7, -20);
+    addPart(makeBox(P.deckW, 24, 3.4, mats.deck, mats.edgeLine), 0, 52.3, -20);
+    addPart(makeBox(P.deckW, 2.6, 8.6, mats.deck, mats.edgeLine), 0, 6.3, -32);
+    addPart(makeBox(P.deckW, 2.6, 8.6, mats.deck, mats.edgeLine), 0, 49.7, -32);
 
     const cableGroup = new THREE.Group();
     [-1, 1].forEach((sx) => [-1, 1].forEach((sy) => [-1, 1].forEach((sz) => {
@@ -148,11 +150,17 @@
     const horn = makeCyl(10, 10, 2.5, 24, mats.steel, mats.edgeLine);
     horn.position.copy(cadToThree(0, P.servoY, -17.5)); hw.add(horn);
 
-    const gearPts = [], nT = 12, rRoot = P.pinionR - 1.8, rTip = P.pinionR + 1.6;
+    // Exact M2.5 10T Spur Pinion (valley centered at +-90 deg so s=0 meshes with rack peaks!)
+    const gearPts = [], nT = P.gearZ, rp = P.pinionR, rRoot = rp - 2.85, rTip = rp + 2.00;
+    const step = (2 * Math.PI) / nT;
     for (let i = 0; i < nT; i++) {
-      const a0 = (2 * Math.PI * i) / nT, da = (2 * Math.PI) / (nT * 4);
-      gearPts.push([rRoot * Math.cos(a0), rRoot * Math.sin(a0)], [rTip * Math.cos(a0 + da), rTip * Math.sin(a0 + da)],
-        [rTip * Math.cos(a0 + 2 * da), rTip * Math.sin(a0 + 2 * da)], [rRoot * Math.cos(a0 + 3 * da), rRoot * Math.sin(a0 + 3 * da)]);
+      const am = -Math.PI / 2 + (i + 0.5) * step;
+      gearPts.push(
+        [rRoot * Math.cos(am - 0.30 * step), rRoot * Math.sin(am - 0.30 * step)],
+        [rTip * Math.cos(am - 0.13 * step), rTip * Math.sin(am - 0.13 * step)],
+        [rTip * Math.cos(am + 0.13 * step), rTip * Math.sin(am + 0.13 * step)],
+        [rRoot * Math.cos(am + 0.30 * step), rRoot * Math.sin(am + 0.30 * step)]
+      );
     }
     const pinion = extrudeCadXY(gearPts, -4, 4, mats.pinion, mats.edgeLine);
     pinion.position.copy(cadToThree(0, P.servoY, P.pinionZ)); hw.add(pinion);
@@ -204,6 +212,23 @@
   // =========================================================================
   // Parts 3 & 4: 1-Piece Printed Jaws (Integrated Printed Pry-Wedge Tips)
   // =========================================================================
+  function buildRackStrip(xMin, xMax, sideSign, mat, edgeMat) {
+    const pitch = Math.PI * P.gearM;
+    const yBack = sideSign > 0 ? 10.5 : 45.5;
+    const yRoot = sideSign > 0 ? 12.8 : 43.2;
+    const yTip = sideSign > 0 ? 17.4 : 38.6;
+    const k0 = Math.ceil((xMin + 2.2) / pitch);
+    const k1 = Math.floor((xMax - 2.2) / pitch);
+    let pts = [[xMin, yBack], [xMin, yRoot]];
+    for (let k = k0; k <= k1; k++) {
+      const xc = k * pitch;
+      pts.push([xc - 0.25 * pitch, yRoot], [xc - 0.11 * pitch, yTip], [xc + 0.11 * pitch, yTip], [xc + 0.25 * pitch, yRoot]);
+    }
+    pts.push([xMax, yRoot], [xMax, yBack]);
+    if (sideSign < 0) pts = pts.reverse();
+    return extrudeCadXY(pts, P.pinionZ - 4, P.pinionZ + 4, mat, edgeMat);
+  }
+
   function buildJaw(side, mats) {
     const g = new THREE.Group();
     const t = P.jawThick, c = P.cradleDepth, cy = P.jawCy;
@@ -211,13 +236,15 @@
     const shells = [];
 
     if (side > 0) {
-      shells.push(extrudeCadYZ([[9.6, -15.6], [18.4, -15.6], [16.5, -30.4], [11.5, -30.4]], -18, t, mats.jaw, mats.edgeLine));
-      const nk = makeBox(t, 5, 5.4, mats.jaw, mats.edgeLine); nk.position.copy(cadToThree(t / 2, 14, -32.2)); shells.push(nk);
-      const sh = makeBox(t, 4.5, P.jawYSpan, mats.jaw, mats.edgeLine); sh.position.copy(cadToThree(t / 2, cy, -36)); shells.push(sh);
+      shells.push(extrudeCadYZ([[5.9, -15.8], [13.2, -15.8], [13.2, -30.2], [8.9, -30.2], [5.9, -27.2]], -50, t, mats.jaw, mats.edgeLine));
+      g.add(buildRackStrip(-50, t - 0.5, +1, mats.jaw, mats.edgeLine));
+      const nk = makeBox(t, 6.0, 4.4, mats.jaw, mats.edgeLine); nk.position.copy(cadToThree(t / 2, 14.8, -32.5)); shells.push(nk);
+      const sh = makeBox(t, 4.5, P.jawYSpan + 6, mats.jaw, mats.edgeLine); sh.position.copy(cadToThree(t / 2, cy, -36.5)); shells.push(sh);
     } else {
-      shells.push(extrudeCadYZ([[37.6, -15.6], [46.4, -15.6], [44.5, -30.4], [39.5, -30.4]], -t, 18, mats.jaw, mats.edgeLine));
-      const nk = makeBox(t, 5, 5.4, mats.jaw, mats.edgeLine); nk.position.copy(cadToThree(-t / 2, 42, -32.2)); shells.push(nk);
-      const tb = makeBox(t, 4.5, 58, mats.jaw, mats.edgeLine); tb.position.copy(cadToThree(-t / 2, 16, -36)); shells.push(tb);
+      shells.push(extrudeCadYZ([[42.8, -15.8], [50.1, -15.8], [50.1, -27.2], [47.1, -30.2], [42.8, -30.2]], -t, 50, mats.jaw, mats.edgeLine));
+      g.add(buildRackStrip(-t + 0.5, 50, -1, mats.jaw, mats.edgeLine));
+      const nk = makeBox(t, 6.0, 4.4, mats.jaw, mats.edgeLine); nk.position.copy(cadToThree(-t / 2, 41.2, -32.5)); shells.push(nk);
+      const tb = makeBox(t, 4.5, 56, mats.jaw, mats.edgeLine); tb.position.copy(cadToThree(-t / 2, 15.5, -36.5)); shells.push(tb);
     }
 
     const ptsFull = [[0, cy - 16], [0, cy - 10], [c, cy - 4], [c, cy + 4], [0, cy + 10], [0, cy + 16], [t, cy + 16], [t, cy - 16]];
@@ -563,7 +590,8 @@
 
       jawR.group.position.set(jawS + explode * 32, -explode * 14, 0);
       jawL.group.position.set(-(jawS + explode * 32), -explode * 14, 0);
-      deck.pinion.rotation.y = -(jawS / P.pinionR);
+      // CCW (+Y in Three.js = +Z in CAD) opens both jaws symmetrically by s = R_p * theta!
+      deck.pinion.rotation.y = (jawS / P.pinionR);
 
       if (explode > 0.001) {
         deck.shell.position.set(0, explode * 24, 0);

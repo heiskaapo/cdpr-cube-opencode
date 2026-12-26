@@ -41,11 +41,13 @@ P = {
     "deck_l": 136.0,
     "deck_t": 14.0,
 
-    # STS3215 Servo & Pinion
+    # STS3215 Servo & Meshing M2.5 10T Spur Pinion (R_pitch = 12.5 mm, circular pitch = 7.854 mm)
     "servo_y": 28.0,
     "servo_w": 25.4,
     "servo_l": 46.0,
-    "pinion_r": 11.0,
+    "gear_m": 2.5,
+    "gear_z": 10,
+    "pinion_r": 12.5,       # 2.5 * 10 / 2 -> 211 deg rotation = 92 mm total jaw stroke!
     "pinion_z": -22.0,
 
     # AI-Thinker ESP32-CAM (22 deg toward jaws at Y = +4)
@@ -183,34 +185,44 @@ def build_cdpr_deck() -> bd.Solid:
     )
     deck = deck + collar
 
-    # Under-deck Twin Self-Supporting 45° Dovetail Slide Tracks (0 supports on sliding surfaces when printed inverted!)
-    guide_outer = bd.Pos(0, 28.0, -20.0) * bd.Box(dw, 42.0, 26.0)
-    pinion_cav = bd.Pos(0, P["servo_y"], -21.0) * bd.Cylinder(14.5, 30.0)
-    ch_front = extrude_yz([(9.0, -15.0), (19.0, -15.0), (17.0, -31.0), (11.0, -31.0)], -dw / 2 - 2.0, dw / 2 + 2.0)
-    ch_rear = extrude_yz([(37.0, -15.0), (47.0, -15.0), (45.0, -31.0), (39.0, -31.0)], -dw / 2 - 2.0, dw / 2 + 2.0)
-    neck_f = bd.Pos(0, 14.0, -32.0) * bd.Box(dw + 4.0, 6.4, 8.0)
-    neck_r = bd.Pos(0, 42.0, -32.0) * bd.Box(dw + 4.0, 6.4, 8.0)
+    # Under-deck Twin Monolithic 1-Piece C-Dovetail Slide Tracks (open toward central pinion!)
+    # Front rail body: Y in [2.0, 12.6], Z in [-33.0, -7.0]; Rear rail body: Y in [43.4, 54.0], Z in [-33.0, -7.0]
+    # Center bay (Y in [12.6, 43.4]) is 100% open below Z = -15.5 for the M2.5 10T pinion + dual meshing racks!
+    rail_f = bd.Pos(0, 7.3, -20.0) * bd.Box(dw, 10.6, 26.0)
+    rail_r = bd.Pos(0, 48.7, -20.0) * bd.Box(dw, 10.6, 26.0)
+    # Cut single continuous 45° dovetail slide pocket into each rail (leaves solid roof, outer wall & bottom hook!)
+    ch_front = extrude_yz([(5.4, -15.2), (14.0, -15.2), (14.0, -30.8), (8.6, -30.8), (5.4, -27.6)], -dw / 2 - 2.0, dw / 2 + 2.0)
+    ch_rear = extrude_yz([(42.0, -15.2), (50.6, -15.2), (50.6, -27.6), (47.4, -30.8), (42.0, -30.8)], -dw / 2 - 2.0, dw / 2 + 2.0)
+    # Upper roof plate spanning above pinion (Z = -15.2..-7.0) with Ø12 shaft clearance bore
+    pin_roof = (
+        bd.Pos(0, P["servo_y"], -11.1) * bd.Box(dw, 32.0, 8.2)
+        - bd.Pos(0, P["servo_y"], -11.1) * bd.Cylinder(11.0, 12.0)
+    )
 
-    deck = (deck + (guide_outer - pinion_cav - ch_front - ch_rear - neck_f - neck_r)).solid()
+    deck = (deck + (rail_f - ch_front) + (rail_r - ch_rear) + pin_roof).solid()
     deck.label = "cdpr_deck"
     return deck
 
 
 # =============================================================================
-# Part 2: 1-Piece Printed Drive Pinion
+# Part 2: 1-Piece Printed M2.5 10T Spur Pinion (Valley at +-90 deg for exact s=0 mesh!)
 # =============================================================================
 def build_pinion() -> bd.Solid:
     z0 = P["pinion_z"]
-    r_root, r_tip, n_teeth = P["pinion_r"] - 1.8, P["pinion_r"] + 1.6, 12
+    rp = P["pinion_r"]          # 12.50 mm
+    r_root = rp - 2.85          # 9.65 mm
+    r_tip = rp + 2.00           # 14.50 mm
+    n_teeth = P["gear_z"]       # 10 (even -> symmetric valleys at -90 deg and +90 deg!)
+    step = 2.0 * math.pi / n_teeth
+    # Shift phase by +step/2 relative to -pi/2 so a TOOTH VALLEY sits dead-center at -90 deg & +90 deg!
     pts = []
     for i in range(n_teeth):
-        a0 = (2 * math.pi * i) / n_teeth
-        da = (2 * math.pi) / (n_teeth * 4)
+        a_mid = -math.pi / 2.0 + (i + 0.5) * step
         pts.extend([
-            (r_root * math.cos(a0), r_root * math.sin(a0)),
-            (r_tip * math.cos(a0 + da), r_tip * math.sin(a0 + da)),
-            (r_tip * math.cos(a0 + 2 * da), r_tip * math.sin(a0 + 2 * da)),
-            (r_root * math.cos(a0 + 3 * da), r_root * math.sin(a0 + 3 * da)),
+            (r_root * math.cos(a_mid - 0.30 * step), r_root * math.sin(a_mid - 0.30 * step)),
+            (r_tip * math.cos(a_mid - 0.13 * step), r_tip * math.sin(a_mid - 0.13 * step)),
+            (r_tip * math.cos(a_mid + 0.13 * step), r_tip * math.sin(a_mid + 0.13 * step)),
+            (r_root * math.cos(a_mid + 0.30 * step), r_root * math.sin(a_mid + 0.30 * step)),
         ])
     gear = extrude_xy(pts, z0 - 4.0, z0 + 4.0)
     gear = gear - (bd.Pos(0, 0, z0) * bd.Cylinder(3.6, 12.0))
@@ -222,26 +234,58 @@ def build_pinion() -> bd.Solid:
     return gear
 
 
+def _rack_strip(x_min: float, x_max: float, side_sign: int) -> bd.Solid:
+    """Build exact M2.5 trapezoidal rack teeth meshing with build_pinion() (peaks at x = k * pi * m).
+
+    side_sign = +1 -> Front rack (jaw_right): root Y = 12.9, tips point +Y to Y = 17.5 (pitch Y = 15.5)
+    side_sign = -1 -> Rear rack (jaw_left):   root Y = 43.1, tips point -Y to Y = 38.5 (pitch Y = 40.5)
+    """
+    pitch = math.pi * P["gear_m"]  # 7.854 mm
+    y_back = 10.5 if side_sign > 0 else 45.5
+    y_root = 12.8 if side_sign > 0 else 43.2
+    y_tip = 17.4 if side_sign > 0 else 38.6
+
+    # Start & end tooth indices k such that peaks at x = k * pitch stay inside [x_min, x_max]
+    k0 = math.ceil((x_min + 2.2) / pitch)
+    k1 = math.floor((x_max - 2.2) / pitch)
+
+    pts = [(x_min, y_back), (x_min, y_root)]
+    for k in range(k0, k1 + 1):
+        xc = k * pitch
+        pts.extend([
+            (xc - 0.25 * pitch, y_root),
+            (xc - 0.11 * pitch, y_tip),
+            (xc + 0.11 * pitch, y_tip),
+            (xc + 0.25 * pitch, y_root),
+        ])
+    pts.extend([(x_max, y_root), (x_max, y_back)])
+    if side_sign < 0:
+        pts = list(reversed(pts))
+    return extrude_xy(pts, P["pinion_z"] - 4.0, P["pinion_z"] + 4.0)
+
+
 # =============================================================================
-# Parts 3 & 4: 1-Piece Right & Left Multi-Zone Jaws (100% Printed, Integrated Pry Tips)
+# Parts 3 & 4: 1-Piece Right & Left Multi-Zone Jaws (WITH Real Meshing M2.5 Racks!)
 # =============================================================================
 def build_jaw_right() -> bd.Solid:
     t, c, cy = P["jaw_thick"], P["cradle_depth"], P["jaw_cy"]
-    slider = extrude_yz([(9.6, -15.6), (18.4, -15.6), (16.5, -30.4), (11.5, -30.4)], -18.0, t)
-    neck = bd.Pos(t / 2, 14.0, -32.2) * bd.Box(t, 5.4, 5.0)
-    shoulder = bd.Pos(t / 2, cy, -36.2) * bd.Box(t, P["jaw_y_span"], 5.0)
+    # Front C-dovetail slider riding in Y = 5.8..13.0 + integrated meshing M2.5 rack bar (x_local in [-50, +10.5])!
+    slider = extrude_yz([(5.9, -15.8), (13.2, -15.8), (13.2, -30.2), (8.9, -30.2), (5.9, -27.2)], -50.0, t)
+    rack = _rack_strip(-50.0, t - 0.5, +1)
+    # Neck drops cleanly inside open inner edge (Y = 13.0..18.5? Wait: clear bottom rail Y <= 12.6!)
+    neck = bd.Pos(t / 2, 14.8, -32.5) * bd.Box(t, 4.4, 6.0)
+    shoulder = bd.Pos(t / 2, cy, -36.5) * bd.Box(t, P["jaw_y_span"] + 6.0, 5.0)
     pts_cradle = [
         (0.0, cy - 16.0), (0.0, cy - 10.0), (c, cy - 4.0), (c, cy + 4.0),
         (0.0, cy + 10.0), (0.0, cy + 16.0), (t, cy + 16.0), (t, cy - 16.0),
     ]
     finger = extrude_xy(pts_cradle, -74.5, -37.5)
-    # 100%-printed reinforced pull-tab pry wedge + retention hook notch (1.6 mm printed PETG chisel edge)
     pts_tip = [
         (0.0, -74.0), (0.0, -77.5), (2.2, -77.5), (2.2, -82.5),
         (0.4, -82.5), (0.4, -85.0), (0.0, -88.0), (1.6, -88.0), (8.8, -74.0),
     ]
     tip = extrude_xz(pts_tip, cy - 6.0, cy + 6.0)
-    jaw = slider + neck + shoulder + finger + tip
+    jaw = slider + rack + neck + shoulder + finger + tip
 
     km, kb, kd = P["key_mouth_y"] / 2.0, P["key_back_y"] / 2.0, P["key_depth"]
     key_cut = extrude_xy(
@@ -255,9 +299,12 @@ def build_jaw_right() -> bd.Solid:
 
 def build_jaw_left() -> bd.Solid:
     t, c, cy = P["jaw_thick"], P["cradle_depth"], P["jaw_cy"]
-    slider = extrude_yz([(37.6, -15.6), (46.4, -15.6), (44.5, -30.4), (39.5, -30.4)], -t, 18.0)
-    neck = bd.Pos(-t / 2, 42.0, -32.2) * bd.Box(t, 5.4, 5.0)
-    tie_beam = bd.Pos(-t / 2, 16.0, -36.2) * bd.Box(t, 58.0, 5.0)
+    # Rear C-dovetail slider riding in Y = 42.8..50.1 + integrated meshing M2.5 rack bar (x_local in [-10.5, +50])!
+    slider = extrude_yz([(42.8, -15.8), (50.1, -15.8), (50.1, -27.2), (47.1, -30.2), (42.8, -30.2)], -t, 50.0)
+    rack = _rack_strip(-t + 0.5, 50.0, -1)
+    # Neck drops cleanly inside open inner edge (Y = 39.0..43.4, clearing rear rail Y >= 43.4!)
+    neck = bd.Pos(-t / 2, 41.2, -32.5) * bd.Box(t, 4.4, 6.0)
+    tie_beam = bd.Pos(-t / 2, 15.5, -36.5) * bd.Box(t, 56.0, 5.0)
     pts_cradle = [
         (0.0, cy - 16.0), (0.0, cy - 10.0), (-c, cy - 4.0), (-c, cy + 4.0),
         (0.0, cy + 10.0), (0.0, cy + 16.0), (-t, cy + 16.0), (-t, cy - 16.0),
@@ -268,7 +315,7 @@ def build_jaw_left() -> bd.Solid:
         (-0.4, -82.5), (-0.4, -85.0), (0.0, -88.0), (-1.6, -88.0), (-8.8, -74.0),
     ]
     tip = extrude_xz(pts_tip, cy - 6.0, cy + 6.0)
-    jaw = slider + neck + tie_beam + finger + tip
+    jaw = slider + rack + neck + tie_beam + finger + tip
 
     km, kb, kd = P["key_mouth_y"] / 2.0, P["key_back_y"] / 2.0, P["key_depth"]
     key_cut = extrude_xy(
@@ -534,6 +581,15 @@ def verify_and_export(proj_dir: Path) -> dict:
     checks["closed_jl_vs_deck_mm3"] = round(intersection_volume(jl_cl, deck), 4)
     checks["open_jr_vs_deck_mm3"] = round(intersection_volume(bd.Pos(P["s_open"], 0, 0) * jr, deck), 4)
     checks["open_jl_vs_deck_mm3"] = round(intersection_volume(bd.Pos(-P["s_open"], 0, 0) * jl, deck), 4)
+
+    # 1b. EXACT MULTI-ANGLE RACK-AND-PINION MESH CHECKS (verify real tooth engagement with 0.0000 mm^3 collision!)
+    for s_test in (0.2, 13.0, 24.0, 36.6, 46.0):
+        ang_deg = math.degrees(s_test / P["pinion_r"])  # CCW rotation opens both jaws symmetrically!
+        pin_rot = bd.Pos(0, P["servo_y"], 0) * bd.Rot(0, 0, ang_deg) * bd.Pos(0, -P["servo_y"], 0) * pinion
+        jr_s = bd.Pos(s_test, 0, 0) * jr
+        jl_s = bd.Pos(-s_test, 0, 0) * jl
+        checks[f"rack_mesh_s{s_test:.1f}_jr_mm3"] = round(intersection_volume(pin_rot, jr_s), 4)
+        checks[f"rack_mesh_s{s_test:.1f}_jl_mm3"] = round(intersection_volume(pin_rot, jl_s), 4)
 
     # 2. 6-DOF Tool Lock (check all 3 monolithic printed tools!)
     jr_tl = bd.Pos(P["s_tool"], 0, 0) * jr

@@ -33,9 +33,9 @@ All parts are oriented for PETG (`0.4 mm` nozzle, `0.2 mm` layers, 4 perimeters;
 | STL File | Group | Function | Orientation & Support Note |
 |---|---|---|---|
 | [`print/01_cdpr_deck.stl`](print/01_cdpr_deck.stl) | Core (1/5) | 1-piece `104×136 mm` 8-cable deck (`±46, ±62, ±5`) + ESP32-CAM snap bay + twin 45° dovetail tracks | Upside-down on `Z = 0`; **0 supports on dovetail tracks** (light bed support on exterior camera underside only) |
-| [`print/02_drive_pinion.stl`](print/02_drive_pinion.stl) | Core (2/5) | Printed M2.0 12T pinion (bolts onto STS3215 Ø 20 horn) | Flat on `Z = 0`, 100% infill, **0 supports** |
-| [`print/03_jaw_right.stl`](print/03_jaw_right.stl) | Core (3/5) | 1-piece front dovetail slider + concave cradle + 6-DOF keyway + printed pry tip | Outer wall flat on `Z = 0`, 40% infill, **0 supports on sliding/locking faces** |
-| [`print/04_jaw_left.stl`](print/04_jaw_left.stl) | Core (4/5) | 1-piece rear dovetail slider + tie beam + concave cradle + 6-DOF keyway + printed pry tip | Outer wall flat on `Z = 0`, 40% infill, **0 supports on sliding/locking faces** |
+| [`print/02_drive_pinion.stl`](print/02_drive_pinion.stl) | Core (2/5) | Printed M2.5 10T spur pinion (`R_p = 12.5 mm`, bolts to STS3215 Ø 20 horn; meshes front & rear racks) | Flat on `Z = 0`, 100% infill, **0 supports** |
+| [`print/03_jaw_right.stl`](print/03_jaw_right.stl) | Core (3/5) | 1-piece front C-dovetail slider + **M2.5 linear rack teeth** + concave cradle + 6-DOF keyway + printed pry tip | Outer wall flat on `Z = 0`, 40% infill, **0 supports on sliding/locking faces** |
+| [`print/04_jaw_left.stl`](print/04_jaw_left.stl) | Core (4/5) | 1-piece rear C-dovetail slider + **M2.5 linear rack teeth** + tie beam + concave cradle + 6-DOF keyway + printed pry tip | Outer wall flat on `Z = 0`, 40% infill, **0 supports on sliding/locking faces** |
 | [`print/05_desk_can_dock_dual.stl`](print/05_desk_can_dock_dual.stl) | Core (5/5) | **Monolithic 1-piece dual-tier dock:** holds `Ø 83–85.5 × 40 mm` tuna cans, `Ø 73 × 110 mm` tall tin cans, and centers `Ø 66 mm` pesto/salsa jars (no separate risers or rings) | Flat on `Z = 0`, 25% infill; tree support under static upper/lower rim hooks only |
 | [`print/06_tool_jar_spoon.stl`](print/06_tool_jar_spoon.stl) | Tool (1/3) | 1-piece narrow spoon (`22 × 34 mm` bowl, `118 mm` reach below jaws, T-ribbed stem) — clears `Ø 44 mm` pesto jars (`+11 mm/side`) and `Ø 54 mm` Santa Maria salsa jars (`+16 mm/side`) | Side flat on `Z = 0`, 40% infill; tree support under exterior bowl only (**0 supports on 6-DOF wings**) |
 | [`print/07_tool_serrated_knife.stl`](print/07_tool_serrated_knife.stl) | Tool (2/3) | 1-piece printed serrated PETG knife (stiffened spine + 7 scalloped teeth) | Side flat on `Z = 0`, 40% infill, **0 supports on 6-DOF wings** |
@@ -46,9 +46,8 @@ All parts are oriented for PETG (`0.4 mm` nozzle, `0.2 mm` layers, 4 perimeters;
 
 ## Exact B-Rep Verification (`design.py`)
 
-All **17/17** OpenCASCADE boolean checks passed at **`0.0000 mm³`** ([verification_report.json](verification_report.json)):
-- Closed/open jaw strokes, 6-DOF lock on all 3 tools, tuna & tall tin cans in monolithic dual dock, CDPR insertion clearance, and **spoon dipped to bottom of a `Ø 44 mm` inner-neck Finnish pesto jar** (`+11.0 mm/side` neck clearance, jaws completely clear of jar rim).
-- **Estimated mass:** **`208.0 g`** total suspended (`143 g` PETG + `55 g` STS3215 + `10 g` ESP32-CAM); **`69.0 g`** PETG for the monolithic dual-tier desk dock.
+All **27/27** OpenCASCADE boolean checks passed at **`0.0000 mm³`** ([verification_report.json](verification_report.json)), including **10 multi-angle M2.5 10T rack-and-pinion mesh checks** (`s = 0.2, 13.0, 24.0, 36.6, 46.0 mm`), 6-DOF lock on all 3 tools, tuna & tall tin cans in the monolithic dual dock, CDPR insertion clearance, and **spoon dipped to bottom of a `Ø 44 mm` inner-neck Finnish pesto jar** (`+11.0 mm/side` neck clearance).
+- **Estimated mass:** **`206.3 g`** total suspended (`141 g` PETG + `55 g` STS3215 + `10 g` ESP32-CAM); **`69.0 g`** PETG for the monolithic dual-tier desk dock.
 
 ## Practical Limits (100%-Printed Material Trade-Offs)
 
