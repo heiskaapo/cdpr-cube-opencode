@@ -1374,8 +1374,11 @@ class Rig {
     if (resetPeak) this.resetSgPeaks(motorId);
 
     if (this.sim) {
-      const check = checkPoseFeasible(this.kinCfg, this.pose.pos, this.pose.rot);
-      const tensions = (check && check.wrench && check.wrench.tensionsByPulley) || {};
+      let tensions = {};
+      try {
+        const check = checkPoseFeasible(this.kinCfg, { pos: this.pose.pos, rot: this.pose.rot });
+        tensions = (check && check.wrench && check.wrench.tensionsByPulley) || {};
+      } catch {}
       const now = Date.now();
       for (const m of Object.values(this.motors)) {
         if (motorId != null && Number(m.id) !== Number(motorId)) continue;
