@@ -1,8 +1,6 @@
 'use strict';
 
 // IPC Proxy for the isolated operational worker (rig_worker.js).
-// Keeps GPT-Live-1.2 WebRTC + Sideband alive in server.js even while
-// rig_worker.js is cleanly restarted after Muse CODER edits rig.js / kinematics.
 
 const path = require('node:path');
 const { fork } = require('node:child_process');
@@ -211,14 +209,11 @@ class RigProxy {
     const oldWorkerPid = this.workerPid;
     this.restarting = true;
     this.connected = false;
-    console.log(`[worker] Restarting isolated operational worker (oldPID=${oldWorkerPid}) without dropping voice: ${reason}`);
     await this._killChild();
     await sleep(300);
     await this.connect();
-    console.log(`[worker] Operational worker ready (newPID=${this.workerPid}, mode=${this.sim ? 'SIM' : 'LIVE'})`);
     return {
       restartedWorker: true,
-      voiceConnectionKept: true,
       oldWorkerPid,
       newWorkerPid: this.workerPid,
       mode: this.sim ? 'SIM' : 'LIVE',
@@ -230,8 +225,32 @@ class RigProxy {
     return this._call('moveTo', { pos, rot, speedMmS: opts.speedMmS }, { signal: opts.signal });
   }
 
+  async moveToIk(params = {}, opts = {}) {
+    return this._call('moveToIk', params, { timeoutMs: 180000, signal: opts.signal });
+  }
+
   async tighten(params = {}, opts = {}) {
-    return this._call('tighten', params, { signal: opts.signal });
+    return this._call('tighten', params, { timeoutMs: 180000, signal: opts.signal });
+  }
+
+  async reelCables(params = {}, opts = {}) {
+    return this._call('reelCables', params, { timeoutMs: 180000, signal: opts.signal });
+  }
+
+  async liveLocalizeMove(params = {}, opts = {}) {
+    return this._call('liveLocalizeMove', params, { timeoutMs: 300000, signal: opts.signal });
+  }
+
+  setLiveMotorPause(pauseMap) {
+    try { if (this.child && this.child.connected) this.child.send({ type: 'set_live_pause', pauseMap: pauseMap || {} }); } catch {}
+  }
+
+  setLiveFeedMmS(feedMmS) {
+    try { if (this.child && this.child.connected) this.child.send({ type: 'set_live_speed', feedMmS: Number(feedMmS) }); } catch {}
+  }
+
+  setManualDirs(dirs, feedMmS = null, xyzDir = null, startPose = null) {
+    try { if (this.child && this.child.connected) this.child.send({ type: 'manual_dirs', dirs: dirs || {}, feedMmS, xyzDir, startPose }); } catch {}
   }
 
   async goHome(opts = {}) {
@@ -242,8 +261,31 @@ class RigProxy {
     return this._call('zeroHome');
   }
 
+  async syncPose(pos, rot, opts = {}) {
+    return this._call('syncPose', { pos, rot, markHomed: Boolean(opts.markHomed) });
+  }
+
+  async applyCalibratedLengths(lengthsByPulley, opts = {}) {
+    return this._call('applyCalibratedLengths', { lengthsByPulley, markHomed: opts.markHomed !== false });
+  }
+
   async holdAll(on) {
     return this._call('holdAll', { on: Boolean(on) });
+  }
+
+  async holdMotors(holdByMotorId) {
+    return this._call('holdMotors', { holdByMotorId: holdByMotorId || {} });
+  }
+
+  async readStallGuard(opts = {}) {
+    return this._call('readStallGuard', {
+      motorId: opts.motorId ?? null,
+      resetPeak: Boolean(opts.resetPeak),
+    }, { timeoutMs: 8000 });
+  }
+
+  async resetSgPeaks(motorId = null) {
+    return this._call('resetSgPeaks', { motorId });
   }
 
   async reloadConfig() {
@@ -269,6 +311,12 @@ class RigProxy {
       restarting: this.restarting,
       workerPid: this.workerPid,
     };
+  }
+
+  async freshStatus() {
+    const st = await this._call('status');
+    this.lastStatus = st;
+    return this.status();
   }
 
   async close() {

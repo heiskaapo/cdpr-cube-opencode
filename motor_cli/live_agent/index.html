@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>CDPR Live</title>
+<title>CDPR Gemini Live</title>
 <link rel="icon" href="data:," />
 <style>
   :root { color-scheme: dark; }
@@ -14,12 +14,22 @@
     font: 13px system-ui, -apple-system, sans-serif;
   }
 
-  /* Clean 50 / 50 full-bleed split: Left 3D simulation | Right full camera frame */
+  /* Clean 3-column split or Full-Screen 3D cube */
   .split {
     position: fixed; inset: 0;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr;
     background: #06080b;
+  }
+  .split.full3d {
+    grid-template-columns: 1fr;
+  }
+  .split.full3d .pane-cam,
+  .split.full3d .pane-tablet {
+    display: none;
+  }
+  .split.full3d .pane-sim {
+    border-right: none;
   }
   .pane {
     position: relative; width: 100%; height: 100%; overflow: hidden;
@@ -31,19 +41,24 @@
   }
   .pane-cam {
     background: #050709;
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .pane-tablet {
+    background: #050709;
   }
 
-  #sim3d {
-    width: 100%; height: 100%; display: block;
-    cursor: grab;
-  }
+  #sim3d { width: 100%; height: 100%; display: block; cursor: grab; }
   #sim3d:active { cursor: grabbing; }
+  #robotImg, #ipadImg { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; }
+  #robotImg[hidden], #ipadImg[hidden] { display: none; }
 
-  #robotImg {
-    width: 100%; height: 100%;
-    object-fit: contain;
-    display: block; user-select: none;
+  .pane-empty {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px; padding: 24px; text-align: center; color: #7e8fa2;
   }
+  .pane-empty[hidden] { display: none; }
+  .pane-empty .title { font-size: 13px; font-weight: 700; color: #b7c5d4; letter-spacing: .04em; text-transform: uppercase; }
+  .pane-empty .hint { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #6f849a; word-break: break-all; max-width: 320px; }
 
   /* Minimal floating top HUD */
   .hud {
@@ -68,8 +83,8 @@
   .pill.sim { background: rgba(38, 66, 94, 0.78); }
   .pill.live { background: rgba(126, 38, 38, 0.82); }
   .pill.armed { background: rgba(28, 108, 52, 0.86); }
-  .pill.ops { background: rgba(122, 62, 168, 0.86); }
-  .pill.coder { background: rgba(20, 118, 110, 0.88); }
+  .pill.gemini { background: rgba(37, 99, 235, 0.84); }
+  .pill.tool { background: rgba(180, 92, 24, 0.88); }
   .pose-chip {
     padding: 5px 12px; font-family: ui-monospace, Consolas, monospace;
     font-size: 11.5px; color: #d2dce7; white-space: nowrap;
@@ -89,7 +104,7 @@
   button:disabled { opacity: .4; cursor: default; }
   button.arm { background: rgba(28, 108, 52, 0.84); border-color: rgba(94, 214, 128, 0.45); }
   button.arm.on { background: rgba(122, 82, 26, 0.84); border-color: rgba(242, 184, 78, 0.45); }
-  button.voice.on { background: rgba(32, 98, 158, 0.88); border-color: rgba(114, 192, 255, 0.5); }
+  button.voice.on { background: rgba(37, 99, 235, 0.88); border-color: rgba(147, 197, 253, 0.55); }
   button.stop {
     background: rgba(172, 34, 34, 0.9);
     border-color: rgba(255, 114, 114, 0.55);
@@ -97,7 +112,6 @@
   }
   button.stop:hover { background: rgba(208, 42, 42, 0.96); }
 
-  /* Subtle bottom-left IMU pill on the 3D pane */
   .imu-pill {
     position: absolute; left: 14px; bottom: 14px;
     display: flex; align-items: center; gap: 12px;
@@ -106,14 +120,14 @@
     font-size: 11.5px; color: #d0dce8;
     z-index: 8; user-select: none;
   }
-  .imu-pill .dot {
+  .imu-pill .dot, .cam-pill .dot {
     width: 7px; height: 7px; border-radius: 50%;
-    background: #5c6a78; display: inline-block; margin-right: 6px;
+    background: #5c6a78; display: inline-block;
   }
-  .imu-pill .dot.on { background: #4ade80; box-shadow: 0 0 6px rgba(74, 222, 128, 0.7); }
+  .imu-pill .dot { margin-right: 6px; }
+  .imu-pill .dot.on, .cam-pill .dot.on { background: #4ade80; box-shadow: 0 0 6px rgba(74, 222, 128, 0.7); }
   .imu-pill b { color: #ff9c54; font-weight: 700; }
 
-  /* Subtle bottom-right camera FPS pill */
   .cam-pill {
     position: absolute; right: 14px; bottom: 14px;
     display: flex; align-items: center; gap: 7px;
@@ -122,19 +136,13 @@
     font-size: 11.5px; color: #d0dce8;
     z-index: 8; user-select: none;
   }
-  .cam-pill .dot {
-    width: 7px; height: 7px; border-radius: 50%;
-    background: #5c6a78; display: inline-block;
-  }
-  .cam-pill .dot.on { background: #4ade80; box-shadow: 0 0 6px rgba(74, 222, 128, 0.7); }
   .cam-pill b { color: #58b8ff; font-weight: 700; }
 
-  /* Live caption strip (appears briefly during speech / stop) */
   #caption {
     position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
-    max-width: min(540px, calc(100vw - 40px));
+    max-width: min(580px, calc(100vw - 40px));
     padding: 7px 14px; border-radius: 12px;
-    background: rgba(10, 14, 18, 0.78);
+    background: rgba(10, 14, 18, 0.8);
     backdrop-filter: blur(10px);
     border: 1px solid rgba(255, 255, 255, 0.12);
     font-size: 12.5px; color: #dbe6f0; text-align: center;
@@ -142,9 +150,8 @@
     z-index: 15; display: none;
   }
 
-  /* Collapsible secondary drawer (hidden by default) */
   .drawer {
-    position: fixed; top: 58px; right: 14px; bottom: 14px; width: 296px;
+    position: fixed; top: 58px; right: 14px; bottom: 14px; width: 310px;
     background: rgba(13, 17, 22, 0.88);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
@@ -154,12 +161,10 @@
     overflow: auto; z-index: 20;
     transition: transform .18s ease, opacity .18s ease;
   }
-  .drawer.hidden {
-    transform: translateX(320px); opacity: 0; pointer-events: none;
-  }
+  .drawer.hidden { transform: translateX(330px); opacity: 0; pointer-events: none; }
   .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .drawer button { border-radius: 8px; padding: 6px 10px; }
-  .drawer input {
+  .drawer input, .drawer select {
     flex: 1; min-width: 0; background: rgba(28, 35, 43, 0.9); color: #eef2f6;
     border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 6px 9px;
     font-size: 12px;
@@ -167,66 +172,450 @@
   .sec { border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 8px; }
   .sec h2 { font-size: 10.5px; margin: 0 0 5px; color: #8da0b2; text-transform: uppercase; letter-spacing: .06em; }
   .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.45; white-space: pre-wrap; }
-  #log { max-height: 180px; overflow: auto; word-break: break-word; }
-  .u { color: #8ecbff; } .a { color: #b8e6b0; } .sys { color: #8b98a5; }
+  #log { max-height: 200px; overflow: auto; word-break: break-word; }
+  .u { color: #8ecbff; } .a { color: #b8e6b0; } .t { color: #fbbf24; } .sys { color: #8b98a5; }
   video#selfview { width: 100%; border-radius: 8px; background: #000; display: none; }
+  .pane-tablet .cam-pill b { color: #86efac; }
+
+  button.loc-toggle { background: rgba(18, 42, 66, 0.84); border-color: rgba(56, 189, 248, 0.45); }
+  button.loc-toggle.on { background: rgba(14, 116, 144, 0.88); border-color: rgba(125, 211, 252, 0.7); }
+  button.think-toggle { background: rgba(30, 41, 59, 0.75); border-color: rgba(148, 163, 184, 0.35); color: #94a3b8; }
+  button.think-toggle.on { background: rgba(91, 33, 182, 0.82); border-color: rgba(196, 181, 253, 0.55); color: #f3e8ff; }
+  button.ai-toggle { background: rgba(30, 41, 59, 0.78); border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
+  button.ai-toggle.on { background: rgba(37, 99, 235, 0.88); border-color: rgba(147, 197, 253, 0.65); color: #fff; }
+  .pill.twin { background: rgba(22, 101, 52, 0.88); border-color: rgba(74, 222, 128, 0.5); }
+  .pill.cost {
+    background: rgba(15, 23, 42, 0.78);
+    border-color: rgba(250, 204, 21, 0.35);
+    color: #fde68a;
+    font-family: ui-monospace, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .loc-panel {
+    position: absolute; left: 10px; right: 10px; bottom: 10px;
+    background: rgba(10, 14, 20, 0.78);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px; padding: 7px 9px;
+    display: flex; flex-direction: column; gap: 6px;
+    z-index: 12;
+  }
+  .loc-panel[hidden] { display: none; }
+  .loc-top {
+    display: flex; align-items: center; gap: 6px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #cbd5e1;
+  }
+  .loc-top button { padding: 3px 7px; font-size: 11px; border-radius: 7px; }
+  .loc-top input[type="range"] { width: 72px; accent-color: #38bdf8; cursor: pointer; }
+  .loc-top .pair-lbl { font-weight: 700; color: #fde68a; white-space: nowrap; }
+  .loc-top .spd-val { color: #7dd3fc; font-weight: 700; min-width: 44px; font-size: 10.5px; }
+  .loc-top button.home-btn {
+    background: rgba(37, 99, 235, 0.9); border-color: rgba(147, 197, 253, 0.7); color: #fff; font-weight: 700;
+  }
+  .loc-motors {
+    display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px;
+  }
+  .m-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 4px 2px !important; border-radius: 8px !important;
+    font-family: ui-monospace, Consolas, monospace; font-weight: 700; line-height: 1.15;
+    background: rgba(30, 41, 59, 0.55); border: 1px solid rgba(148, 163, 184, 0.25); color: #94a3b8;
+    cursor: pointer; transition: border-color .12s, background .12s;
+  }
+  .m-btn:hover { border-color: rgba(125, 211, 252, 0.85); color: #fff; }
+  .m-btn .num { font-size: 12px; }
+  .m-btn .sub { font-size: 8.5px; opacity: 0.85; font-weight: 600; }
+  .m-btn.slack { background: rgba(15, 23, 42, 0.5); border-style: dashed; border-color: rgba(100, 116, 139, 0.35); color: #64748b; }
+  .m-btn.active { background: rgba(14, 116, 144, 0.45); border-color: rgba(56, 189, 248, 0.9); color: #e0f2fe; }
+  .m-btn.opp { background: rgba(161, 98, 7, 0.42); border-color: rgba(245, 158, 11, 0.85); color: #fef3c7; }
+  .m-btn.done { background: rgba(21, 128, 61, 0.5); border-color: rgba(74, 222, 128, 0.85); color: #dcfce7; }
+  .m-btn.done-slack { background: rgba(146, 64, 14, 0.42); border-style: dashed; border-color: rgba(251, 191, 36, 0.7); color: #fde68a; }
+  .m-btn.done-skip { background: rgba(153, 27, 27, 0.72); border-color: rgba(248, 113, 113, 0.95); color: #fee2e2; }
+  .m-btn.drive-in { background: rgba(2, 132, 199, 0.95) !important; border-color: #7dd3fc !important; color: #fff !important; }
+  .m-btn.drive-out { background: rgba(217, 119, 6, 0.95) !important; border-color: #fde047 !important; color: #fff !important; }
+
+  /* Floating tooltip when hovering any clickable 3D cable */
+  .cable-tip {
+    position: absolute; pointer-events: none; z-index: 20;
+    background: rgba(10, 14, 20, 0.9); color: #f8fafc;
+    border: 1px solid rgba(56, 189, 248, 0.7); border-radius: 8px;
+    padding: 4px 8px; font-family: ui-monospace, Consolas, monospace;
+    font-size: 11px; font-weight: 700; white-space: nowrap;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  }
+  .cable-tip[hidden] { display: none; }
+
+  /* Compact TMC2209 StallGuard (SG_RESULT) Monitor Panel */
+  .sg-panel {
+    position: absolute; right: 14px; top: 58px; z-index: 12;
+    width: 310px; padding: 10px 12px; border-radius: 14px;
+    background: rgba(10, 14, 20, 0.84); backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .sg-panel[hidden] { display: none; }
+  .sg-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #e2ecf6; }
+  .sg-head button { padding: 3px 8px; font-size: 11px; border-radius: 999px; }
+  .sg-head button.on { background: rgba(37, 99, 235, 0.85); border-color: rgba(147, 197, 253, 0.55); }
+  .sg-note { font-size: 10.5px; color: #8fa3b8; line-height: 1.3; }
+  .sg-rows { display: flex; flex-direction: column; gap: 5px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .sg-row { display: grid; grid-template-columns: 78px 42px 1fr 56px; align-items: center; gap: 6px; }
+  .sg-row .sg-id { color: #cbd5e1; white-space: nowrap; }
+  .sg-row .sg-id small { color: #64748b; font-size: 9.5px; margin-left: 3px; }
+  .sg-row .sg-val { text-align: right; font-weight: 700; color: #f8fafc; }
+  .sg-row .sg-val.na { color: #64748b; font-weight: 500; }
+  .sg-row .sg-rng { text-align: right; font-size: 9.5px; color: #7e92a8; white-space: nowrap; }
+  .sg-bar { height: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+  .sg-fill { height: 100%; border-radius: 999px; transition: width 0.15s ease, background 0.15s ease; }
+
+  /* Phone-Mic Acoustic String Tuner Panel */
+  .tuner-panel {
+    position: absolute; left: 14px; top: 58px; width: 320px;
+    background: rgba(10, 14, 20, 0.86);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(52, 211, 153, 0.3);
+    border-radius: 12px; padding: 10px 11px;
+    display: flex; flex-direction: column; gap: 8px;
+    z-index: 12;
+    font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #e2e8f0;
+  }
+  .tuner-panel[hidden] { display: none; }
+  .tuner-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-size: 10.5px; font-weight: 700; color: #6ee7b7; letter-spacing: .04em; text-transform: uppercase;
+  }
+  .tuner-head button { padding: 2px 7px; font-size: 11px; border-radius: 6px; }
+  .tuner-mic-bar {
+    display: flex; align-items: center; gap: 6px; font-size: 10px; color: #94a3b8;
+  }
+  .tuner-lvl-track {
+    flex: 1; height: 5px; border-radius: 99px; background: rgba(148, 163, 184, 0.2); overflow: hidden;
+  }
+  .tuner-lvl-fill {
+    height: 100%; width: 0%; background: linear-gradient(90deg, #34d399, #38bdf8, #f59e0b);
+    transition: width 60ms linear;
+  }
+  .tuner-motors {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+  }
+  .tm-btn {
+    padding: 5px 4px; border-radius: 7px; font: inherit; font-size: 10px; font-weight: 700;
+    background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(148, 163, 184, 0.22);
+    color: #cbd5e1; cursor: pointer; display: flex; flex-direction: column; align-items: center; line-height: 1.2;
+  }
+  .tm-btn.sel { background: rgba(14, 116, 144, 0.55); border-color: #38bdf8; color: #fff; }
+  .tm-btn.ref { border-color: #facc15; }
+  .tm-btn.ok { background: rgba(21, 128, 61, 0.45); border-color: #4ade80; color: #dcfce7; }
+  .tm-btn small { font-size: 8.5px; opacity: 0.8; font-weight: 500; }
+  .tuner-readout {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+    background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 9px; padding: 7px 9px;
+  }
+  .tuner-num { display: flex; flex-direction: column; gap: 1px; }
+  .tuner-num span { font-size: 9px; color: #94a3b8; text-transform: uppercase; }
+  .tuner-num b { font-size: 17px; font-variant-numeric: tabular-nums; color: #f8fafc; }
+  .tuner-meter {
+    position: relative; height: 14px; border-radius: 999px;
+    background: linear-gradient(90deg, rgba(56,189,248,0.35) 0%, rgba(34,197,94,0.45) 45%, rgba(34,197,94,0.45) 55%, rgba(245,158,11,0.4) 100%);
+    border: 1px solid rgba(255,255,255,0.14);
+  }
+  .tuner-center-mark {
+    position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: rgba(255,255,255,0.65);
+    transform: translateX(-50%);
+  }
+  .tuner-needle {
+    position: absolute; top: -2px; bottom: -2px; width: 6px; border-radius: 4px;
+    background: #ffffff; box-shadow: 0 0 8px #38bdf8; left: 50%; transform: translateX(-50%);
+    transition: left 90ms ease-out;
+  }
+  .tuner-action {
+    text-align: center; padding: 6px 8px; border-radius: 8px; font-weight: 700; font-size: 11px;
+    background: rgba(30, 41, 59, 0.72); color: #cbd5e1;
+  }
+  .tuner-action.flat { background: rgba(14, 116, 144, 0.45); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.5); }
+  .tuner-action.ok { background: rgba(21, 128, 61, 0.5); color: #86efac; border: 1px solid rgba(74, 222, 128, 0.6); }
+  .tuner-action.sharp { background: rgba(161, 98, 7, 0.48); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.55); }
+  .tuner-btns { display: flex; gap: 6px; }
+  .tuner-btns button { flex: 1; padding: 6px 8px; font-size: 11px; font-weight: 700; border-radius: 8px; }
+  .tuner-btns .ref-btn { background: rgba(202, 138, 4, 0.82); border-color: rgba(253, 224, 71, 0.65); color: #fff; }
+  .tuner-btns .ok-btn { background: rgba(21, 128, 61, 0.85); border-color: rgba(134, 239, 172, 0.6); color: #fff; }
+  .tuner-url { font-size: 9.5px; color: #7dd3fc; word-break: break-all; opacity: 0.9; }
+
+  /* Clean bottom keyboard drive dock (Arrows XY + Space/Ctrl Z + 1..8 individual motors) */
+  .drive-dock {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    background: rgba(10, 14, 20, 0.82);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px; padding: 7px 11px;
+    display: flex; align-items: center; gap: 10px; flex-wrap: nowrap;
+    z-index: 12;
+    font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #cbd5e1;
+    user-select: none;
+  }
+  .drive-dock[hidden] { display: none; }
+  .drive-grp { display: flex; align-items: center; gap: 4px; }
+  .drive-sep { width: 1px; height: 22px; background: rgba(255, 255, 255, 0.1); }
+  .kcap {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 26px; height: 24px; padding: 0 7px;
+    border-radius: 6px; font-size: 11px; font-weight: 700;
+    background: rgba(30, 41, 59, 0.82); border: 1px solid rgba(148, 163, 184, 0.3);
+    color: #e2e8f0; cursor: pointer; transition: background .08s, border-color .08s, color .08s;
+  }
+  .kcap:hover { border-color: rgba(125, 211, 252, 0.7); color: #fff; }
+  .kcap.lit { background: rgba(2, 132, 199, 0.95); border-color: #7dd3fc; color: #fff; box-shadow: 0 0 10px rgba(56, 189, 248, 0.45); }
+  .kcap.stop-cap { background: rgba(153, 27, 27, 0.78); border-color: rgba(248, 113, 113, 0.55); color: #fee2e2; }
+  .kcap.stop-cap:hover { background: rgba(185, 28, 28, 0.95); }
+  .drive-lbl { font-size: 9.5px; color: #94a3b8; white-space: nowrap; }
+  .drive-dock input[type="range"] { width: 68px; accent-color: #38bdf8; cursor: pointer; }
+  .drive-spd { min-width: 44px; font-size: 10.5px; font-weight: 700; color: #7dd3fc; text-align: right; }
+
+  /* Guided Semi-Automated Corner-Pair Homing Calibration Bar */
+  .autocal-dock {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    width: min(740px, calc(100% - 28px));
+    background: rgba(10, 14, 20, 0.9);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    border-radius: 14px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 8px;
+    z-index: 14;
+    font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #e2e8f0;
+  }
+  .autocal-dock[hidden] { display: none; }
+  .ac-steps {
+    display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px;
+  }
+  .ac-step {
+    padding: 4px 3px; border-radius: 7px; text-align: center; cursor: pointer;
+    background: rgba(30, 41, 59, 0.65); border: 1px solid rgba(148, 163, 184, 0.2);
+    color: #94a3b8; font-size: 9.5px; font-weight: 700; line-height: 1.2;
+  }
+  .ac-step.act { background: rgba(14, 116, 144, 0.65); border-color: #38bdf8; color: #fff; box-shadow: 0 0 10px rgba(56,189,248,0.4); }
+  .ac-step.done { background: rgba(21, 128, 61, 0.55); border-color: #4ade80; color: #dcfce7; }
+  .ac-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ac-msg { flex: 1; font-size: 11px; color: #7dd3fc; font-weight: 600; min-width: 220px; }
+  .ac-ready {
+    background: rgba(21, 128, 61, 0.92); border-color: #86efac; color: #fff;
+    font-weight: 700; padding: 7px 14px; font-size: 12px; border-radius: 9px;
+  }
+  .ac-ready:hover { background: rgba(22, 163, 74, 0.96); }
+  .ac-cfg {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: #94a3b8;
+  }
+  .ac-cfg input {
+    width: 44px; background: rgba(15,23,42,0.85); color: #f8fafc;
+    border: 1px solid rgba(148,163,184,0.28); border-radius: 6px;
+    padding: 2px 4px; font: inherit; font-weight: 700; text-align: center;
+  }
 </style>
 </head>
 <body>
-<div class="split">
-  <section class="pane pane-sim" id="simPane" title="Drag to orbit · Scroll to zoom · Double-click to reset">
+<div id="splitRoot" class="split full3d">
+  <section class="pane pane-sim" id="simPane" title="Drag to orbit · Scroll to zoom · Double-click to reset · Click motor # to mark ready">
     <canvas id="sim3d"></canvas>
-    <div class="imu-pill glass">
-      <span><i id="imuDot" class="dot"></i><span id="imuHz">IMU</span></span>
-      <span>Roll <b id="imuRoll">—</b></span>
-      <span>Pitch <b id="imuPitch">—</b></span>
+    <div id="driveDock" class="drive-dock">
+      <div class="drive-grp" title="XY Plane IK Movement (hold keyboard Arrow keys or hold buttons)">
+        <span class="drive-lbl">XY</span>
+        <button class="kcap" data-hold-key="ArrowLeft">←</button>
+        <button class="kcap" data-hold-key="ArrowUp">↑</button>
+        <button class="kcap" data-hold-key="ArrowDown">↓</button>
+        <button class="kcap" data-hold-key="ArrowRight">→</button>
+      </div>
+      <div class="drive-sep"></div>
+      <div class="drive-grp" title="Vertical Z IK Movement (Space = Up, Ctrl = Down)">
+        <span class="drive-lbl">Z</span>
+        <button class="kcap" data-hold-key="Space">Space ↑</button>
+        <button class="kcap" data-hold-key="ControlLeft">Ctrl ↓</button>
+      </div>
+      <div class="drive-sep"></div>
+      <div class="drive-grp" title="Move speed (mm/s)">
+        <input id="driveSpeedRange" type="range" min="5" max="45" step="1" value="18" />
+        <span id="driveSpeedVal" class="drive-spd">18</span>
+      </div>
+      <div class="drive-sep"></div>
+      <div class="drive-grp">
+        <button id="quickSnapTautBtn" class="kcap" hidden title="Register the motor you just reeled with 1..8 as physically taut at this exact position (Enter)">✓ Taut</button>
+        <button id="quickCenterBtn" class="kcap" title="IK move smoothly to Center (0, 0, 135 mm, level)">⌂ Center</button>
+        <button id="quickLevelBtn" class="kcap" title="Level roll/pitch/yaw to 0° at current XYZ">↺ Level</button>
+        <button id="quickStopBtn" class="kcap stop-cap" title="Emergency freeze & disarm (Esc)">Esc ■</button>
+      </div>
+      <div class="drive-sep"></div>
+      <span class="drive-lbl" title="Hold 1..8 to reel IN, Shift+1..8 OUT, Enter to register taut · Left-click cable = cm · Right-click cable = snap taut">1–8 IN · ⇧OUT · ↵ Taut</span>
+    </div>
+    <div id="autoCalDock" class="autocal-dock" hidden>
+      <div id="acSteps" class="ac-steps"></div>
+      <div class="ac-row">
+        <span id="acMsg" class="ac-msg">Starting guided corner-pair calibration…</span>
+        <span class="ac-cfg" title="Extra slack given to the other 7 cables during approach (minimum 1.0 cm)">Slack <input id="acSlackCm" type="number" step="0.5" min="1.0" max="4.0" value="1.5" />cm</span>
+        <span class="ac-cfg" title="Gentle touch speed into the hook (mm/s)">Pull <input id="acPullSpd" type="number" step="1" min="3" max="20" value="8" />mm/s</span>
+        <button id="acReadyBtn" class="ac-ready">✓ READY AT HOOK (↵)</button>
+        <button id="acSkipBtn" class="kcap" title="Skip to next corner">⏭</button>
+        <button id="acStopBtn" class="kcap stop-cap" title="Stop auto-calibration (Esc)">✕</button>
+      </div>
+    </div>
+    <div id="tunerPanel" class="tuner-panel" hidden>
+      <div class="tuner-head">
+        <span>🎸 Phone-Mic String Tuner</span>
+        <button id="tunerCloseBtn" title="Close tuner">✕</button>
+      </div>
+      <div class="tuner-mic-bar">
+        <i id="tunerMicDot" class="dot"></i>
+        <span id="tunerMicLbl">Phone mic offline</span>
+        <div class="tuner-lvl-track"><div id="tunerLvlFill" class="tuner-lvl-fill"></div></div>
+      </div>
+      <div id="tunerUrlHint" class="tuner-url" hidden></div>
+      <div id="tunerMotors" class="tuner-motors"></div>
+      <div class="tuner-readout">
+        <div class="tuner-num"><span>Plucked (Phone Mic)</span><b id="tunerMeasHz">— Hz</b></div>
+        <div class="tuner-num"><span id="tunerTgtLbl">Target (Ref)</span><b id="tunerTgtHz">— Hz</b></div>
+      </div>
+      <div class="tuner-meter">
+        <div class="tuner-center-mark"></div>
+        <div id="tunerNeedle" class="tuner-needle"></div>
+      </div>
+      <div id="tunerAction" class="tuner-action">Pluck a cable, then click 📌 Set Ref to lock target tightness.</div>
+      <div class="tuner-btns">
+        <button id="tunerSetRefBtn" class="ref-btn" title="Set current cable + pluck Hz as standard reference tension (f·L = K)">📌 Set Ref</button>
+        <button id="tunerMarkOkBtn" class="ok-btn" title="Record this cable as tuned and log Hz">✓ Mark Tuned</button>
+      </div>
+    </div>
+    <div id="sgPanel" class="sg-panel" hidden>
+      <div class="sg-head">
+        <span>📊 TMC2209 SG</span>
+        <span class="spacer"></span>
+        <button id="sgPollBtn" title="Poll UART boards every 400 ms (hold 1–8 to watch SG drop while pulling)">Poll: OFF</button>
+        <button id="sgReadBtn" title="Single UART read now">Read</button>
+        <button id="sgResetBtn" title="Reset session Min–Max peaks">↺</button>
+        <button id="sgCloseBtn" title="Close">✕</button>
+      </div>
+      <div class="sg-note">SG_RESULT 0–510 (<b>lower = higher load</b>). Live only while stepping in StealthChop; Board 2 is STEP/DIR-only.</div>
+      <div id="sgRows" class="sg-rows"></div>
+    </div>
+    <div id="cableTip" class="cable-tip" hidden></div>
+    <div id="locPanel" class="loc-panel" hidden>
+      <div class="loc-top">
+        <button id="locPrevPair" title="Previous opposing pair">◀</button>
+        <span id="locPairLbl" class="pair-lbl">↑↓4 · ←→5</span>
+        <button id="locNextPair" title="Next opposing pair">▶</button>
+        <span class="spacer"></span>
+        <input id="locSpeedRange" type="range" min="4" max="60" step="2" value="20" title="Reeling speed (mm/s)" />
+        <span id="locSpeedVal" class="spd-val">20</span>
+        <button id="locHomeBtn" class="home-btn" hidden>⌂ Center</button>
+        <button id="locRestoreBtn" title="Restore saved cable lengths from disk">↩</button>
+        <button id="locResetBtn" title="Reset all zero marks (asks confirmation)">↺</button>
+        <button id="locCloseBtn" title="Close">✕</button>
+      </div>
+      <div id="locMotors" class="loc-motors"></div>
+    </div>
+    <div id="imuPill" class="imu-pill glass" title="Purely kinematic 6-DOF orientation solved from cable lengths (no phone IMU)">
+      <span><i id="imuDot" class="dot"></i><span id="imuHz">KINEMATIC</span></span>
+      <span>R <b id="imuRoll">—</b></span>
+      <span>P <b id="imuPitch">—</b></span>
+      <span>Y <b id="imuYaw">—</b></span>
+      <button id="imuFixBtn" hidden style="margin-left:6px;padding:2px 8px;font-size:10px;border-radius:999px;background:rgba(202,138,4,0.75);border-color:rgba(253,224,71,0.65);color:#fff;" title="Click to correct cable-length errors from live IMU vs Kinematic angle mismatch (logs to calibration model)">📐 ΔIMU</button>
     </div>
   </section>
 
-  <section class="pane pane-cam">
+  <section class="pane pane-cam" id="robotPane">
     <img id="robotImg" alt="Robot downward camera" src="/api/camera.mjpg" />
-    <canvas id="robotCanvas" width="640" height="800" hidden></canvas>
-    <div class="cam-pill glass"><i id="camDot" class="dot"></i><span>CAM</span><b id="camFps">— fps</b></div>
+    <div id="robotEmpty" class="pane-empty" hidden>
+      <div class="title">Robot Camera Offline</div>
+      <div class="hint">Waiting for phone camera stream…</div>
+    </div>
+    <canvas id="vidCanvas" width="640" height="480" hidden></canvas>
+    <div class="cam-pill glass">
+      <i id="camDot" class="dot"></i><span>ROBOT CAM</span><b id="camFps">— fps</b>
+    </div>
+  </section>
+
+  <section class="pane pane-tablet" id="tabletPane">
+    <img id="ipadImg" alt="Tablet external camera" hidden />
+    <div id="tabletEmpty" class="pane-empty">
+      <div class="title">Tablet Camera Offline</div>
+      <div id="tabletUrlHint" class="hint">Open /tablet on your Samsung Tab S8+ and tap Start Stream</div>
+    </div>
+    <div class="cam-pill glass">
+      <i id="ipadDot" class="dot"></i><span>TABLET CAM</span><b id="ipadFps">off</b>
+    </div>
   </section>
 </div>
 
 <div class="hud">
   <span id="modePill" class="pill glass">…</span>
+  <span id="geminiPill" class="pill glass gemini" hidden>GPT-RT · 2.1-mini</span>
+  <span id="costPill" class="pill glass cost" hidden title="Estimated live AI session cost">$0.0000</span>
+  <span id="twinPill" class="pill glass twin" hidden>KINEMATIC ✓</span>
   <span id="miniStats" class="pose-chip glass">X 0 · Y 0 · Z 132.5 mm</span>
-  <span id="agentPill" class="pill glass" hidden></span>
+  <span id="toolPill" class="pill glass tool" hidden></span>
   <span class="spacer"></span>
-  <button id="armBtn" class="arm" hidden>ARM LIVE</button>
-  <button id="voiceBtn" class="voice">🎙 Voice</button>
-  <button id="stopBtn" class="stop" title="Freeze all motors (Space)">■ STOP</button>
-  <button id="drawerBtn" title="Controls & telemetry">⋯</button>
+  <button id="viewModeBtn" class="loc-toggle on" title="Toggle Full-Screen 3D vs. 3-Screen Camera View">⊞ CAMS</button>
+  <button id="autoCalBtn" class="loc-toggle" title="Semi-automated corner-pair homing: auto-approaches each hook with >=1cm slack on other cables, then pulls gently until you press Enter">⚡ AUTO-CAL</button>
+  <button id="tunerToggleBtn" class="loc-toggle" title="Phone-mic acoustic string tension tuner (Set Ref + pluck other cables)">🎸 TUNER</button>
+  <button id="sgToggleBtn" class="loc-toggle" title="Live TMC2209 StallGuard (SG_RESULT) load monitor for cable tension testing">📊 SG</button>
+  <button id="locToggleBtn" class="loc-toggle" title="Opposing-corner cable localization & motor zeroing">🎯 LOCALIZE</button>
+  <button id="thinkBtn" class="think-toggle on" hidden title="Toggle AI thinking">🧠 THINK: LOW</button>
+  <button id="aiBtn" class="ai-toggle" hidden title="Turn AI voice assistant ON or OFF">🎙 AI: OFF</button>
+  <button id="armBtn" class="arm" title="Arm or disarm physical motors (Esc to emergency stop)">⚡ ARM</button>
 </div>
 
 <div id="caption"></div>
 
 <aside id="drawer" class="drawer hidden">
   <div class="row">
-    <input id="typedInput" type="text" placeholder="Type command…" />
+    <input id="typedInput" type="text" placeholder="Type command to Gemini…" />
     <button id="typedSend" disabled>Send</button>
   </div>
-  <div class="row" role="group" aria-label="Video shared with Live">
+  <div class="row">
+    <select id="modelSelect" title="Live AI model">
+      <option value="auto">Model: auto</option>
+      <option value="gpt-realtime-2.1-mini">gpt-realtime-2.1-mini</option>
+      <option value="gpt-realtime-2.1">gpt-realtime-2.1</option>
+      <option value="gemini-robotics-er-2-streaming-preview">gemini-robotics-er-2-streaming-preview</option>
+      <option value="gemini-4-live">gemini-4-live</option>
+      <option value="gemini-3.1-flash-live-preview">gemini-3.1-flash-live-preview</option>
+    </select>
+  </div>
+  <div class="row">
+    <select id="thinkingSelect" title="Gemini thinking level">
+      <option value="MINIMAL">Think: MINIMAL</option>
+      <option value="LOW" selected>Think: LOW</option>
+      <option value="MEDIUM">Think: MEDIUM</option>
+      <option value="HIGH">Think: HIGH</option>
+      <option value="OFF">Think: OFF</option>
+    </select>
+    <select id="voiceSelect" title="Gemini voice" style="flex:0 0 100px;">
+      <option value="Puck">Puck</option>
+      <option value="Charon">Charon</option>
+      <option value="Kore">Kore</option>
+      <option value="Fenrir">Fenrir</option>
+      <option value="Aoede">Aoede</option>
+    </select>
+  </div>
+  <div class="row" role="group" aria-label="Video streamed to Gemini Live">
     <button id="vidRobot" disabled>Robot cam</button>
     <button id="vidWebcam" disabled>Webcam</button>
     <button id="vidOff" disabled>Vid off</button>
   </div>
   <video id="selfview" autoplay muted playsinline></video>
   <div class="row">
-    <button data-tool="go_home" data-args="{}">Home</button>
-    <button data-tool="tighten_cable" data-args='{"amountMm":2}'>+2 mm</button>
-    <button data-tool="tighten_cable" data-args='{"amountMm":-2}'>−2 mm</button>
+    <button data-tool="move_robot" data-args='{"preset":"home"}'>Home</button>
+    <button data-tool="reel_cables" data-args='{"allMm":3}'>+3 mm</button>
+    <button data-tool="reel_cables" data-args='{"allMm":-3}'>−3 mm</button>
     <button id="holdBtn">Hold: on</button>
   </div>
   <div class="sec"><h2>Robot</h2><div id="robotState" class="mono">loading…</div></div>
   <div class="sec"><h2>Phone</h2><div id="phoneState" class="mono">loading…</div></div>
   <div class="sec"><h2>Log</h2><div id="log" class="mono"></div></div>
-  <div class="sec"><a href="/architecture" target="_blank" style="color:#8ecbff;text-decoration:none;font-size:12px;">↗ Open Live Architecture Graph</a></div>
 </aside>
-
-<audio id="remoteAudio" autoplay></audio>
 
 <script type="module">
 import * as THREE from '/vendor/three.module.min.js';
@@ -240,7 +629,7 @@ function showCaption(text) {
   capEl.textContent = text;
   capEl.style.display = 'block';
   clearTimeout(capTimer);
-  capTimer = setTimeout(() => { capEl.style.display = 'none'; }, 5000);
+  capTimer = setTimeout(() => { capEl.style.display = 'none'; }, 5500);
 }
 
 function log(text, cls = 'sys') {
@@ -249,11 +638,10 @@ function log(text, cls = 'sys') {
   span.textContent = text;
   logEl.appendChild(span);
   logEl.scrollTop = logEl.scrollHeight;
-  while (logEl.children.length > 120) logEl.firstChild.remove();
+  while (logEl.children.length > 150) logEl.firstChild.remove();
 }
 
 // ------------------------------------------------ full half-screen 3D robot
-// Robot coords (mm, Z-up) -> Three.js (Y-up): (x, y, z) -> (x, z, -y)
 const r2t = (x, y, z) => new THREE.Vector3(x, z, -y);
 
 const simPane = $('simPane');
@@ -282,11 +670,13 @@ function updateCam() {
   );
   camera.lookAt(center);
 }
-
 function resize3D() {
   const w = Math.max(100, simPane.clientWidth);
   const h = Math.max(100, simPane.clientHeight);
-  camera.aspect = w / h;
+  const aspect = w / h;
+  camera.aspect = aspect;
+  // Keep horizontal framing comfortable inside a 1/3-width portrait pane
+  camera.fov = aspect < 0.9 ? Math.min(58, 36 / Math.max(0.62, aspect)) : 36;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
 }
@@ -317,7 +707,13 @@ const frameGroup = new THREE.Group();
 scene.add(frameGroup);
 const cradleGroup = new THREE.Group();
 scene.add(cradleGroup);
+const ghostGroup = new THREE.Group();
+ghostGroup.visible = false;
+scene.add(ghostGroup);
 const cableLines = [];
+const cableByPulley = {};
+let targetHookHalo = null;
+let lastLocState = null;
 
 const fallbackGeom = {
   endEffector: { halfXMm: 46, halfYMm: 95, halfZMm: 8 },
@@ -353,230 +749,1548 @@ function buildMiniRobot(geom) {
   const y0 = Math.min(...ys), y1 = Math.max(...ys);
   const z0 = Math.min(...zs), z1 = Math.max(...zs);
 
-  const railMat = new THREE.MeshStandardMaterial({ color: 0x8997a5, metalness: 0.55, roughness: 0.35, transparent: true, opacity: 0.78 });
-  const plusMat = new THREE.MeshStandardMaterial({ color: 0xff8c42, metalness: 0.3, roughness: 0.4 });
+  const railMat = new THREE.MeshStandardMaterial({ color: 0xb8c4d0, metalness: 0.62, roughness: 0.28, transparent: true, opacity: 0.84 });
+  const innerRailMat = new THREE.MeshStandardMaterial({ color: 0xc8d3de, metalness: 0.58, roughness: 0.3, transparent: true, opacity: 0.92 });
+  const plusMat = new THREE.MeshStandardMaterial({ color: 0xd6dee8, metalness: 0.55, roughness: 0.32 });
   const r = 12;
-  for (const x of [x0, x1]) for (const y of [y0, y1]) addBar([x, y, z0], [x, y, z1], r, railMat);
+  const beamW = 30;
+  // Physical back/front 3030 bottom rails sit outside the ±160 mm inner cable eyelets (centers ±175, outer edges ±190 mm)
+  const yFrontCtr = y0 - 15; // -175 mm (outer edge -190 mm)
+  const yBackCtr = y1 + 15;  // +175 mm (outer edge +190 mm)
+  for (const x of [x0, x1]) for (const y of [yFrontCtr, yBackCtr]) addBar([x, y, z0], [x, y, z1], r, railMat);
   for (const z of [z0, z1]) {
-    addBar([x0, y0, z], [x1, y0, z], r, railMat);
-    addBar([x0, y1, z], [x1, y1, z], r, z === z0 ? plusMat : railMat);
-    addBar([x0, y0, z], [x0, y1, z], r, railMat);
-    addBar([x1, y0, z], [x1, y1, z], r, railMat);
+    addBar([x0, yFrontCtr, z], [x1, yFrontCtr, z], z === z0 ? beamW : r, railMat); // Beam 1 (Front rail)
+    addBar([x0, yBackCtr, z], [x1, yBackCtr, z], z === z0 ? beamW : r, railMat);   // Beam 4 (Back rail)
+    addBar([x0, yFrontCtr, z], [x0, yBackCtr, z], r, railMat);
+    addBar([x1, yFrontCtr, z], [x1, yBackCtr, z], r, railMat);
   }
 
-  // Subtle floor grid & workspace center crosshair
-  const grid = new THREE.GridHelper(380, 10, 0x324150, 0x19212a);
-  grid.position.set(0, z0 - 6, 0);
+  // Two inner bottom 3030 beams (Beam 2 = '-' rail, Beam 3 = '+' rail with blue ⊕ at 12 cm from back outer edge)
+  const hmPos = (geom.homingMarker && Array.isArray(geom.homingMarker.markerPosMm) && geom.homingMarker.markerPosMm.length === 3)
+    ? geom.homingMarker.markerPosMm
+    : [0, 70, 0];
+  addBar([x0, -60, z0], [x1, -60, z0], beamW, innerRailMat);         // Beam 2 ('-' rail)
+  addBar([x0, hmPos[1], z0], [x1, hmPos[1], z0], beamW, plusMat);    // Beam 3 ('+' rail, 3rd from front)
+
+  const grid = new THREE.GridHelper(420, 10, 0x324150, 0x19212a);
+  grid.position.set(0, z0 - 16, 0);
   frameGroup.add(grid);
 
-  const dotGeo = new THREE.SphereGeometry(6, 12, 12);
-  const topDotMat = new THREE.MeshStandardMaterial({ color: 0xff8c42, emissive: 0x552200 });
-  const botDotMat = new THREE.MeshStandardMaterial({ color: 0x58b8ff, emissive: 0x0d2b44 });
-
-  // Phone cradle + camera lens (+Y end = camera end = -Z in Three)
-  const cradleBody = new THREE.Mesh(
-    new THREE.BoxGeometry(ee.halfXMm * 2, ee.halfZMm * 2, ee.halfYMm * 2),
-    new THREE.MeshStandardMaterial({ color: 0x1e2936, metalness: 0.25, roughness: 0.42 })
+  // Physical homing landmark: blue circled cross (⊕) centered on Beam 3 (3rd beam from front, 12 cm from back outer edge)
+  const markerGroup = new THREE.Group();
+  const markerVec = r2t(hmPos[0], hmPos[1], hmPos[2] + beamW / 2 + 1.5);
+  markerGroup.position.copy(markerVec);
+  const markerMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
+  const markerRing = new THREE.Mesh(new THREE.RingGeometry(10, 13.5, 32), markerMat);
+  markerRing.rotation.x = -Math.PI / 2;
+  markerGroup.add(markerRing);
+  const crossX = new THREE.Mesh(new THREE.BoxGeometry(22, 1.8, 2.8), markerMat);
+  const crossY = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.8, 22), markerMat);
+  markerGroup.add(crossX, crossY);
+  const centerDot = new THREE.Mesh(
+    new THREE.SphereGeometry(4.2, 14, 14),
+    new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.9 })
   );
-  cradleGroup.add(cradleBody);
-
-  const edges = new THREE.LineSegments(
-    new THREE.EdgesGeometry(cradleBody.geometry),
-    new THREE.LineBasicMaterial({ color: 0xff9c54 })
+  centerDot.position.y = 1.5;
+  markerGroup.add(centerDot);
+  const markerRay = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 2, 0), new THREE.Vector3(0, 140, 0)]),
+    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.5 })
   );
-  cradleGroup.add(edges);
+  markerGroup.add(markerRay);
+  const lblCanvas = document.createElement('canvas');
+  lblCanvas.width = 256; lblCanvas.height = 64;
+  const lctx = lblCanvas.getContext('2d');
+  lctx.fillStyle = 'rgba(13, 17, 23, 0.85)';
+  lctx.beginPath(); lctx.roundRect(8, 8, 240, 48, 10); lctx.fill();
+  lctx.strokeStyle = '#38bdf8'; lctx.lineWidth = 2; lctx.stroke();
+  lctx.fillStyle = '#7dd3fc'; lctx.font = 'bold 24px ui-monospace, Consolas, monospace';
+  lctx.textAlign = 'center'; lctx.textBaseline = 'middle';
+  lctx.fillText(`⊕ (${hmPos[0]}, ${hmPos[1]}, ${hmPos[2]})`, 128, 33);
+  const lblSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(lblCanvas), transparent: true, depthTest: false,
+  }));
+  lblSprite.scale.set(92, 23, 1);
+  lblSprite.position.set(0, 26, -18);
+  markerGroup.add(lblSprite);
+  frameGroup.add(markerGroup);
 
-  const lens = new THREE.Mesh(
-    new THREE.CylinderGeometry(8, 8, 5, 16),
-    new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x185c30 })
+  // Realistic 3D-printed green corner hook eyelets (torus rings matching the physical rig)
+  const hookGeo = new THREE.TorusGeometry(6.8, 2.1, 10, 20);
+
+  // Realistic 3D-printed GREEN phone cradle with 2 rectangular cutouts + 4 corner lug ears
+  const greenCradleMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, metalness: 0.08, roughness: 0.44 });
+  const greenEdgeMat = new THREE.LineBasicMaterial({ color: 0x86efac, transparent: true, opacity: 0.75 });
+  const cw = ee.halfXMm * 2;
+  const cd = ee.halfYMm * 2;
+  const ch = Math.max(10, ee.halfZMm * 1.4);
+  const railW = 14;
+  const addCradlePart = (w, h, d, px, py, pz) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mesh = new THREE.Mesh(geo, greenCradleMat);
+    mesh.position.set(px, py, pz);
+    cradleGroup.add(mesh);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), greenEdgeMat);
+    edges.position.set(px, py, pz);
+    cradleGroup.add(edges);
+  };
+  // Left & right longitudinal side rails (along Three.js Z = robot -Y)
+  addCradlePart(railW, ch, cd - 8, -ee.halfXMm + railW / 2, 0, 0);
+  addCradlePart(railW, ch, cd - 8,  ee.halfXMm - railW / 2, 0, 0);
+  // Front, center, and back cross-bars creating the two rectangular cutouts
+  const innerW = Math.max(10, cw - railW * 2);
+  addCradlePart(innerW, ch, 16, 0, 0, -ee.halfYMm + 12);
+  addCradlePart(innerW, ch, 18, 0, 0, 0);
+  addCradlePart(innerW, ch, 16, 0, 0,  ee.halfYMm - 12);
+  // 4 corner cable-attachment lug ears right at the physical lug positions (±46, ±95)
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      addCradlePart(13, ch + 2, 13, sx * ee.halfXMm, 0, sz * ee.halfYMm);
+    }
+  }
+
+  // Translucent cyan wireframe ghost cradle for live IK target preview
+  const ghostGeo = new THREE.BoxGeometry(cw, ch, cd);
+  const ghostMesh = new THREE.Mesh(
+    ghostGeo,
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.14, depthWrite: false })
   );
-  lens.position.set(0, -ee.halfZMm - 2, -ee.halfYMm * 0.55);
-  cradleGroup.add(lens);
+  const ghostEdges = new THREE.LineSegments(
+    new THREE.EdgesGeometry(ghostGeo),
+    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 })
+  );
+  ghostGroup.add(ghostMesh, ghostEdges);
 
-  // Subtle downward sightline ray from the lens
-  const rayGeo = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(0, -ee.halfZMm - 4, -ee.halfYMm * 0.55),
-    new THREE.Vector3(0, -ee.halfZMm - 110, -ee.halfYMm * 0.55),
-  ]);
-  cradleGroup.add(new THREE.Line(rayGeo, new THREE.LineBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.38 })));
+  // Motor mount & spool visual palette matching the physical rig in the photo
+  const redMountMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45, metalness: 0.1 });
+  const whiteMountMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.1 });
+  const redSpoolMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.12 });
+  const metalSpoolMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.3, metalness: 0.78 });
+  const feederCableMat = new THREE.LineBasicMaterial({ color: 0xf1f5f9, transparent: true, opacity: 0.65 });
+  const WHITE_MOUNT_CORNERS = new Set(['TOP_BR', 'BOT_BR', 'TOP_FR']);
+  const METAL_SPOOL_CORNERS = new Set(['BOT_FR']);
 
-  // 8 live cables
-  for (const p of Object.values(pulleys)) {
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  const motorSprites = [];
+  const cableHitMeshes = [];
+  const hitCylGeo = new THREE.CylinderGeometry(11, 11, 1, 8, 1, true);
+  const hitCylMat = new THREE.MeshBasicMaterial({ visible: false });
+  const upAxisY = new THREE.Vector3(0, 1, 0);
+  let hoveredPulley = null;
+
+  function drawMotorBadge(canvas, num, style) {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.beginPath();
+    ctx.arc(64, 64, 48, 0, Math.PI * 2);
+    ctx.fillStyle = style.bg;
+    ctx.fill();
+    ctx.lineWidth = style.dashed ? 5 : 7;
+    ctx.setLineDash(style.dashed ? [12, 8] : []);
+    ctx.strokeStyle = style.border;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = style.fg;
+    ctx.font = 'bold 54px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(style.done ? `✓${num}` : String(num), 64, 66);
+  }
+
+  const defaultMotorIds = { TOP_BR: 1, BOT_BR: 2, BOT_BL: 3, TOP_BL: 4, BOT_FR: 5, TOP_FR: 6, BOT_FL: 7, TOP_FL: 8 };
+  const geomMotorMap = {};
+  for (const m of (geom.motors || [])) geomMotorMap[m.pulley] = m.id;
+
+  const CABLE_SEGS = 14;
+  for (const [pulleyName, p] of Object.entries(pulleys)) {
     const isTop = p.layer === 'TOP';
-    const dot = new THREE.Mesh(dotGeo, isTop ? topDotMat : botDotMat);
-    dot.position.copy(r2t(...p.anchor));
-    frameGroup.add(dot);
-
+    const motorNum = geomMotorMap[pulleyName] || defaultMotorIds[pulleyName] || '?';
     const anchorVec = r2t(...p.anchor);
     const lugVec = r2t(...p.lug);
-    const geo = new THREE.BufferGeometry().setFromPoints([anchorVec, lugVec.clone()]);
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
-      color: isTop ? 0xff9c54 : 0x58b8ff,
-      transparent: true, opacity: 0.88,
-    }));
+
+    // Green 3D corner hook ring angled diagonally toward the cube interior
+    const dotMat = new THREE.MeshStandardMaterial({
+      color: 0x4ade80,
+      emissive: 0x166534,
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+    });
+    const dot = new THREE.Mesh(hookGeo, dotMat);
+    dot.position.copy(anchorVec);
+    dot.lookAt(new THREE.Vector3(0, anchorVec.y, 0));
+    frameGroup.add(dot);
+
+    // Physical motor housing + spool on the outer post + white feeder cable through the green hook
+    const sgnX = Math.sign(anchorVec.x || 1);
+    const sgnZ = Math.sign(anchorVec.z || 1);
+    const mountMat = WHITE_MOUNT_CORNERS.has(pulleyName) ? whiteMountMat : redMountMat;
+    const isMetalSpool = METAL_SPOOL_CORNERS.has(pulleyName);
+    const spoolY = isTop ? anchorVec.y - 42 : anchorVec.y + 38;
+    const motorPos = new THREE.Vector3(anchorVec.x + sgnX * 22, spoolY, anchorVec.z + sgnZ * 14);
+    const motorBox = new THREE.Mesh(new THREE.BoxGeometry(22, 24, 24), mountMat);
+    motorBox.position.copy(motorPos);
+    frameGroup.add(motorBox);
+    const spoolPos = new THREE.Vector3(anchorVec.x + sgnX * 6, spoolY, anchorVec.z + sgnZ * 10);
+    const spoolR = isMetalSpool ? 7.5 : 11;
+    const spoolMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(spoolR, spoolR, 14, 16),
+      isMetalSpool ? metalSpoolMat : redSpoolMat
+    );
+    spoolMesh.rotation.z = Math.PI / 2;
+    spoolMesh.position.copy(spoolPos);
+    frameGroup.add(spoolMesh);
+    // White cable segment going from spool drum -> through green corner hook eyelet
+    frameGroup.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([spoolPos, anchorVec]),
+      feederCableMat
+    ));
+
+    const pts = [];
+    for (let i = 0; i <= CABLE_SEGS; i++) pts.push(anchorVec.clone().lerp(lugVec, i / CABLE_SEGS));
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0xf8fafc, transparent: true, opacity: 0.94,
+    });
+    const line = new THREE.Line(geo, lineMat);
     scene.add(line);
-    cableLines.push({ line, anchorVec, lugVec });
+
+    // Invisible wide pick-cylinder aligned along the cable so clicking/hovering any string is effortless
+    const hitMesh = new THREE.Mesh(hitCylGeo, hitCylMat);
+    hitMesh.userData = { pulley: pulleyName, motorNum };
+    scene.add(hitMesh);
+    cableHitMeshes.push(hitMesh);
+
+    // Visual skip-offset gap line (red) + endpoint marker showing where tracked cable falls short of lug
+    const skipGeo = new THREE.BufferGeometry().setFromPoints([anchorVec.clone(), lugVec.clone()]);
+    const skipMat = new THREE.LineBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.95 });
+    const skipLine = new THREE.Line(skipGeo, skipMat);
+    skipLine.visible = false;
+    scene.add(skipLine);
+    const skipDot = new THREE.Mesh(
+      new THREE.SphereGeometry(5, 10, 10),
+      new THREE.MeshBasicMaterial({ color: 0xf87171 })
+    );
+    skipDot.visible = false;
+    scene.add(skipDot);
+
+    const badgeCanvas = document.createElement('canvas');
+    badgeCanvas.width = 128; badgeCanvas.height = 128;
+    drawMotorBadge(badgeCanvas, motorNum, { bg: 'rgba(15,23,42,0.88)', border: isTop ? '#ff9c54' : '#58b8ff', fg: '#f8fafc', done: false, dashed: false });
+    const badgeTex = new THREE.CanvasTexture(badgeCanvas);
+    const badgeSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, transparent: true, depthTest: false }));
+    badgeSprite.scale.set(34, 34, 1);
+    const outX = Math.sign(anchorVec.x || 1) * 26;
+    const outZ = Math.sign(anchorVec.z || 1) * 22;
+    const outY = isTop ? 20 : -14;
+    badgeSprite.position.set(anchorVec.x + outX, anchorVec.y + outY, anchorVec.z + outZ);
+    badgeSprite.userData = { pulley: pulleyName, motorNum };
+    frameGroup.add(badgeSprite);
+    motorSprites.push(badgeSprite);
+
+    const entry = {
+      pulley: pulleyName, motorNum, isTop, line, lineMat, dot, dotMat,
+      skipLine, skipMat, skipDot, hitMesh,
+      anchorVec, lugVec, badgeCanvas, badgeTex, badgeSprite, lastStyleKey: '',
+      drawBadge: (style, key) => {
+        if (entry.lastStyleKey === key) return;
+        entry.lastStyleKey = key;
+        drawMotorBadge(badgeCanvas, entry.motorNum, style);
+        badgeTex.needsUpdate = true;
+      },
+    };
+    cableLines.push(entry);
+    cableByPulley[pulleyName] = entry;
+  }
+
+  function promptCableLengthCm(pulley) {
+    const estLen = (lastLocState && lastLocState.estimatedLengthsMm) || {};
+    const mId = (lastLocState && lastLocState.motorIdByCorner && lastLocState.motorIdByCorner[pulley]) ||
+      (cableByPulley[pulley] && cableByPulley[pulley].motorNum) || '?';
+    const curCm = estLen[pulley] != null ? (Number(estLen[pulley]) / 10).toFixed(1) : '';
+    const raw = window.prompt(
+      `Enter tape-measured length in cm for [${mId}] ${pulley}\n(from green corner hook to cradle corner, in centimeters):`,
+      curCm
+    );
+    if (raw === null) return;
+    const cleaned = raw.trim().toLowerCase().replace(',', '.').replace(/cm$/, '').trim();
+    const cmVal = Number(cleaned);
+    if (!Number.isFinite(cmVal) || cmVal < 0 || cmVal > 60) {
+      showCaption('Enter a valid length in cm (0 .. 60 cm)');
+      return;
+    }
+    locPost('/api/localize/set-length', { corner: pulley, lengthCm: Number(cmVal.toFixed(2)) });
+  }
+
+  // Hover & click any individual 3D cable to enter measured length in cm; click motor badge to mark ready
+  let downPos = null;
+  const cableTipEl = $('cableTip');
+  simCanvas.addEventListener('pointerdown', (e) => { downPos = { x: e.clientX, y: e.clientY }; });
+  simCanvas.addEventListener('pointermove', (e) => {
+    if (drag) {
+      hoveredPulley = null;
+      if (cableTipEl) cableTipEl.hidden = true;
+      return;
+    }
+    const rect = simCanvas.getBoundingClientRect();
+    pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects(cableHitMeshes, false);
+    if (hits.length) {
+      const pulley = hits[0].object.userData && hits[0].object.userData.pulley;
+      hoveredPulley = pulley || null;
+      simCanvas.style.cursor = 'pointer';
+      if (cableTipEl && pulley) {
+        const estLen = (lastLocState && lastLocState.estimatedLengthsMm) || {};
+        const tInfo = (lastLocState && lastLocState.cableTension && lastLocState.cableTension[pulley]) || null;
+        const mId = (lastLocState && lastLocState.motorIdByCorner && lastLocState.motorIdByCorner[pulley]) ||
+          (cableByPulley[pulley] && cableByPulley[pulley].motorNum) || '?';
+        const trCm = estLen[pulley] != null ? `${(Number(estLen[pulley]) / 10).toFixed(1)} cm` : '—';
+        const simCm = tInfo && tInfo.geomMm != null ? ` · 3D ${(Number(tInfo.geomMm) / 10).toFixed(1)} cm` : '';
+        const sgMotor = lastRigMotors.find((x) => Number(x.id) === Number(mId));
+        const sgTag = sgMotor && sgMotor.sgResult != null ? ` · SG ${sgMotor.sgResult}` : '';
+        cableTipEl.textContent = `[${mId}] ${pulley} · ${trCm}${simCm}${sgTag} (click = cm · right-click = taut)`;
+        cableTipEl.style.left = `${Math.min(rect.width - 260, Math.max(10, e.clientX - rect.left + 14))}px`;
+        cableTipEl.style.top = `${Math.max(54, e.clientY - rect.top - 28)}px`;
+        cableTipEl.hidden = false;
+      }
+    } else {
+      hoveredPulley = null;
+      simCanvas.style.cursor = 'grab';
+      if (cableTipEl) cableTipEl.hidden = true;
+    }
+  });
+  simCanvas.addEventListener('pointerleave', () => {
+    hoveredPulley = null;
+    if (cableTipEl) cableTipEl.hidden = true;
+  });
+  simCanvas.addEventListener('contextmenu', (e) => {
+    const rect = simCanvas.getBoundingClientRect();
+    pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects(cableHitMeshes, false);
+    const bHits = hits.length ? [] : raycaster.intersectObjects(motorSprites, false);
+    const hit = hits[0] || bHits[0];
+    if (hit && hit.object.userData && hit.object.userData.pulley) {
+      e.preventDefault();
+      locPost('/api/localize/snap-taut', { corner: hit.object.userData.pulley });
+    }
+  });
+  simCanvas.addEventListener('pointerup', (e) => {
+    if (e.button !== 0) return;
+    if (!downPos || Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+    const rect = simCanvas.getBoundingClientRect();
+    pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    // 1. Check numbered motor badges first (when localizing)
+    const badgeHits = raycaster.intersectObjects(motorSprites, false);
+    if (badgeHits.length) {
+      const pulley = badgeHits[0].object.userData && badgeHits[0].object.userData.pulley;
+      if (pulley) {
+        if (lastLocState && lastLocState.active) locPost('/api/localize/mark', { corner: pulley });
+        else promptCableLengthCm(pulley);
+        return;
+      }
+    }
+    // 2. Check individual 3D cables -> enter length in cm
+    const cableHits = raycaster.intersectObjects(cableHitMeshes, false);
+    if (cableHits.length) {
+      const pulley = cableHits[0].object.userData && cableHits[0].object.userData.pulley;
+      if (pulley) promptCableLengthCm(pulley);
+    }
+  });
+
+  // Expose hover checker for updateLocalization3D highlight
+  window.__getHoveredPulley = () => hoveredPulley;
+
+  // Pulsing 3D halo sphere highlighting the exact target hook corner during localization
+  targetHookHalo = new THREE.Mesh(
+    new THREE.SphereGeometry(14, 18, 18),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15, wireframe: true, transparent: true, opacity: 0.85 })
+  );
+  targetHookHalo.visible = false;
+  frameGroup.add(targetHookHalo);
+}
+
+function updateLocalization3D(loc) {
+  lastLocState = loc || null;
+  if (!Object.keys(cableByPulley).length) return;
+  const mIdMap = (loc && loc.motorIdByCorner) || {};
+  const heldMap = (loc && loc.heldByCorner) || {};
+  const tensionMap = (loc && loc.cableTension) || {};
+  const doneSet = new Set(Object.keys((loc && loc.zeroOdometer) || {}));
+  const showOverlay = Boolean(loc && (loc.active || doneSet.size > 0 || Object.keys(manualKeyDirs).length > 0));
+  const activeCorner = loc && loc.active ? loc.activeCorner : null;
+  const oppCorner = loc && loc.active ? loc.opposingCorner : null;
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.008);
+
+  for (const c of cableLines) {
+    if (mIdMap[c.pulley]) c.motorNum = mIdMap[c.pulley];
+    const dirNow = manualKeyDirs[c.motorNum] || 0;
+    const isFree = heldMap[c.pulley] === false;
+    const isDone = doneSet.has(c.pulley);
+    const tInfo = tensionMap[c.pulley];
+    const isGeomSlack = Boolean(tInfo && tInfo.state === 'slack');
+    const isGeomTaut = Boolean(tInfo && tInfo.state === 'taut');
+    const isGeomSkip = Boolean(tInfo && tInfo.state === 'skip');
+
+    const isHovered = typeof window.__getHoveredPulley === 'function' && window.__getHoveredPulley() === c.pulley;
+
+    if (isHovered && dirNow === 0) {
+      c.lineMat.color.setHex(0x38bdf8); c.lineMat.opacity = 1.0;
+      c.dotMat.color.setHex(0x38bdf8); c.dotMat.emissive.setHex(0x0284c7);
+      c.dot.scale.setScalar(1.3);
+      c.badgeSprite.scale.set(38, 38, 1);
+    } else if (dirNow !== 0) {
+      const hex = dirNow > 0 ? 0x38bdf8 : 0xfacc15;
+      c.lineMat.color.setHex(hex); c.lineMat.opacity = 1.0;
+      c.dotMat.color.setHex(hex); c.dotMat.emissive.setHex(dirNow > 0 ? 0x0284c7 : 0xca8a04);
+      c.dot.scale.setScalar(1.45 + pulse * 0.35);
+      c.drawBadge({ bg: dirNow > 0 ? '#0284c7' : '#d97706', border: '#ffffff', fg: '#ffffff', done: isDone, dashed: false }, `drv:${dirNow}:${isDone}`);
+      c.badgeSprite.scale.set(40, 40, 1);
+    } else if (!showOverlay) {
+      c.lineMat.color.setHex(0xf8fafc); c.lineMat.opacity = 0.92;
+      c.dotMat.color.setHex(0x4ade80); c.dotMat.emissive.setHex(0x166534);
+      c.dot.scale.setScalar(1);
+      c.drawBadge({ bg: 'rgba(15,23,42,0.85)', border: '#4ade80', fg: '#f8fafc', done: false, dashed: isFree }, `idle:${isFree}`);
+      c.badgeSprite.scale.set(32, 32, 1);
+    } else if (c.pulley === activeCorner) {
+      c.lineMat.color.setHex(0x38bdf8); c.lineMat.opacity = 1.0;
+      c.dotMat.color.setHex(0x38bdf8); c.dotMat.emissive.setHex(0x0284c7);
+      c.dot.scale.setScalar(1.25 + pulse * 0.25);
+      c.drawBadge({ bg: 'rgba(14,116,144,0.92)', border: '#7dd3fc', fg: '#ffffff', done: isDone, dashed: isGeomSlack }, `act:${isDone}:${isGeomSlack}`);
+      c.badgeSprite.scale.set(38, 38, 1);
+    } else if (c.pulley === oppCorner) {
+      c.lineMat.color.setHex(0xf59e0b); c.lineMat.opacity = isGeomSlack ? 0.55 : 0.95;
+      c.dotMat.color.setHex(0xf59e0b); c.dotMat.emissive.setHex(0x92400e);
+      c.dot.scale.setScalar(1.15);
+      c.drawBadge({ bg: 'rgba(161,98,7,0.9)', border: '#fde047', fg: '#fef9c3', done: isDone, dashed: isGeomSlack }, `opp:${isDone}:${isGeomSlack}`);
+      c.badgeSprite.scale.set(36, 36, 1);
+    } else if (isDone && isGeomSkip) {
+      // SKIP / OFFSET detected: white tracked cable stops short; red gap segment highlights shortfall
+      c.lineMat.color.setHex(0xf8fafc); c.lineMat.opacity = 0.9;
+      c.dotMat.color.setHex(0xef4444); c.dotMat.emissive.setHex(0x991b1b);
+      c.dot.scale.setScalar(1.15 + pulse * 0.2);
+      c.drawBadge({ bg: 'rgba(153,27,27,0.94)', border: '#f87171', fg: '#ffffff', done: false, dashed: false }, `skip`);
+      c.badgeSprite.scale.set(37, 37, 1);
+    } else if (isDone && isGeomTaut) {
+      // TAUT calibrated cable: crisp white cable through bright green hook
+      c.lineMat.color.setHex(0xf8fafc); c.lineMat.opacity = 0.96;
+      c.dotMat.color.setHex(0x4ade80); c.dotMat.emissive.setHex(0x166534);
+      c.dot.scale.setScalar(1.05);
+      c.drawBadge({ bg: 'rgba(21,128,61,0.92)', border: '#86efac', fg: '#ffffff', done: true, dashed: false }, `taut`);
+      c.badgeSprite.scale.set(35, 35, 1);
+    } else if (isDone && isGeomSlack) {
+      // SLACK calibrated cable: visibly sagging warm amber through green hook
+      c.lineMat.color.setHex(0xfbbf24); c.lineMat.opacity = 0.52;
+      c.dotMat.color.setHex(0x4ade80); c.dotMat.emissive.setHex(0x166534);
+      c.dot.scale.setScalar(0.98);
+      c.drawBadge({ bg: 'rgba(120,53,15,0.82)', border: '#fbbf24', fg: '#fde68a', done: true, dashed: true }, `done_slack`);
+      c.badgeSprite.scale.set(32, 32, 1);
+    } else if (isDone) {
+      c.lineMat.color.setHex(0xf8fafc); c.lineMat.opacity = 0.92;
+      c.dotMat.color.setHex(0x4ade80); c.dotMat.emissive.setHex(0x166534);
+      c.dot.scale.setScalar(1.0);
+      c.drawBadge({ bg: 'rgba(21,128,61,0.9)', border: '#86efac', fg: '#ffffff', done: true, dashed: false }, `done`);
+      c.badgeSprite.scale.set(34, 34, 1);
+    } else if (isFree) {
+      c.lineMat.color.setHex(0x94a3b8); c.lineMat.opacity = 0.25;
+      c.dotMat.color.setHex(0x4ade80); c.dotMat.emissive.setHex(0x14532d);
+      c.dot.scale.setScalar(0.9);
+      c.drawBadge({ bg: 'rgba(15,23,42,0.55)', border: '#64748b', fg: '#94a3b8', done: false, dashed: true }, `slack`);
+      c.badgeSprite.scale.set(28, 28, 1);
+    } else {
+      c.lineMat.color.setHex(0xe2e8f0); c.lineMat.opacity = 0.55;
+      c.dotMat.color.setHex(0x4ade80); c.dotMat.emissive.setHex(0x166534);
+      c.dot.scale.setScalar(0.95);
+      c.drawBadge({ bg: 'rgba(30,41,59,0.85)', border: '#94a3b8', fg: '#e2e8f0', done: false, dashed: false }, `hold`);
+      c.badgeSprite.scale.set(30, 30, 1);
+    }
+  }
+
+  if (targetHookHalo) {
+    const activeEntry = activeCorner && cableByPulley[activeCorner];
+    if (activeEntry) {
+      targetHookHalo.visible = true;
+      targetHookHalo.position.copy(activeEntry.anchorVec);
+      targetHookHalo.scale.setScalar(0.95 + pulse * 0.35);
+      targetHookHalo.rotation.y += 0.03;
+      targetHookHalo.material.color.setHex(0x38bdf8);
+    } else {
+      targetHookHalo.visible = false;
+    }
   }
 }
 
 const targetPose = { pos: [0, 0, 132.5], rot: [0, 0, 0] };
 const smoothPose = { pos: [0, 0, 132.5], rot: [0, 0, 0] };
-
 function syncCradleAndCables() {
   for (let i = 0; i < 3; i++) {
-    smoothPose.pos[i] += (targetPose.pos[i] - smoothPose.pos[i]) * 0.22;
-    smoothPose.rot[i] += (targetPose.rot[i] - smoothPose.rot[i]) * 0.22;
+    smoothPose.pos[i] += (targetPose.pos[i] - smoothPose.pos[i]) * 0.25;
+    smoothPose.rot[i] += (targetPose.rot[i] - smoothPose.rot[i]) * 0.25;
   }
   const [x, y, z] = smoothPose.pos;
   const [rollDeg, pitchDeg, yawDeg] = smoothPose.rot;
   const deg = Math.PI / 180;
   cradleGroup.position.copy(r2t(x, y, z));
-  cradleGroup.rotation.set(pitchDeg * deg, yawDeg * deg, -rollDeg * deg, 'YXZ');
+  cradleGroup.rotation.set(pitchDeg * deg, yawDeg * deg, rollDeg * deg, 'YXZ');
   cradleGroup.updateMatrixWorld(true);
-
+  const tensionMap = (lastLocState && lastLocState.cableTension) || {};
+  const pulseSkip = 0.55 + 0.45 * Math.sin(performance.now() * 0.01);
   for (const c of cableLines) {
     const worldLug = c.lugVec.clone().applyMatrix4(cradleGroup.matrixWorld);
+    if (c.hitMesh) {
+      const seg = worldLug.clone().sub(c.anchorVec);
+      const segLen = Math.max(1, seg.length());
+      c.hitMesh.position.copy(c.anchorVec).add(worldLug).multiplyScalar(0.5);
+      c.hitMesh.scale.set(1, segLen, 1);
+      c.hitMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), seg.normalize());
+    }
     const posAttr = c.line.geometry.attributes.position;
-    posAttr.setXYZ(0, c.anchorVec.x, c.anchorVec.y, c.anchorVec.z);
-    posAttr.setXYZ(1, worldLug.x, worldLug.y, worldLug.z);
+    const count = posAttr.count;
+    const tInfo = tensionMap[c.pulley];
+    const isSkip = Boolean(tInfo && tInfo.state === 'skip' && tInfo.trackedMm != null && tInfo.geomMm > 1);
+    if (isSkip) {
+      // Draw tracked cable from anchor up to its tracked length, then a pulsing RED gap line to the lug!
+      const frac = Math.max(0.05, Math.min(0.96, tInfo.trackedMm / tInfo.geomMm));
+      const endPt = c.anchorVec.clone().lerp(worldLug, frac);
+      for (let i = 0; i < count; i++) {
+        const t = count > 1 ? i / (count - 1) : 0;
+        posAttr.setXYZ(
+          i,
+          c.anchorVec.x + (endPt.x - c.anchorVec.x) * t,
+          c.anchorVec.y + (endPt.y - c.anchorVec.y) * t,
+          c.anchorVec.z + (endPt.z - c.anchorVec.z) * t
+        );
+      }
+      posAttr.needsUpdate = true;
+      if (c.skipLine && c.skipDot) {
+        c.skipLine.visible = true;
+        c.skipDot.visible = true;
+        c.skipMat.opacity = pulseSkip;
+        const sAttr = c.skipLine.geometry.attributes.position;
+        sAttr.setXYZ(0, endPt.x, endPt.y, endPt.z);
+        sAttr.setXYZ(1, worldLug.x, worldLug.y, worldLug.z);
+        sAttr.needsUpdate = true;
+        c.skipDot.position.copy(endPt);
+      }
+      continue;
+    }
+    if (c.skipLine) c.skipLine.visible = false;
+    if (c.skipDot) c.skipDot.visible = false;
+
+    const slackMm = (tInfo && tInfo.state === 'slack' && tInfo.slackMm > 8) ? tInfo.slackMm : 0;
+    // Physical catenary droop proportional to sqrt(3/8 * span * excessSlack), downward in Three.js -Y
+    const sagMm = slackMm > 0
+      ? Math.min(85, Math.sqrt(Math.max(0, 0.375 * (tInfo.geomMm || 150) * slackMm)))
+      : 0;
+    for (let i = 0; i < count; i++) {
+      const t = count > 1 ? i / (count - 1) : 0;
+      const px = c.anchorVec.x + (worldLug.x - c.anchorVec.x) * t;
+      const py = c.anchorVec.y + (worldLug.y - c.anchorVec.y) * t - 4 * t * (1 - t) * sagMm;
+      const pz = c.anchorVec.z + (worldLug.z - c.anchorVec.z) * t;
+      posAttr.setXYZ(i, px, py, pz);
+    }
     posAttr.needsUpdate = true;
   }
 }
 
 fetch('/api/geometry').then((r) => r.json()).then(buildMiniRobot).catch(() => buildMiniRobot(fallbackGeom));
-
 (function animate() {
   requestAnimationFrame(animate);
   syncCradleAndCables();
+  if (lastLocState) updateLocalization3D(lastLocState);
   renderer.render(scene, camera);
 })();
 
 // ------------------------------------------------------------ status polling
 let health = null;
 let heldState = true;
-let lastShownProgress = '';
-let knownUiVersion = 0;
+let armBusy = false;
+let aiBusy = false;
 
-$('drawerBtn').addEventListener('click', () => {
-  $('drawer').classList.toggle('hidden');
-  $('drawerBtn').blur();
-});
+function syncArmButton() {
+  const armBtn = $('armBtn');
+  const aiBtn = $('aiBtn');
+  const isLive = health && health.mode === 'LIVE';
+  const motorsArmed = !isLive || Boolean(health && health.armed);
+  if (armBtn) {
+    armBtn.disabled = armBusy;
+    armBtn.textContent = isLive ? (motorsArmed ? '■ DISARM' : '⚡ ARM') : 'SIM · READY';
+    armBtn.classList.toggle('on', isLive && motorsArmed);
+  }
+  if (aiBtn) {
+    aiBtn.disabled = aiBusy;
+    aiBtn.textContent = aiBusy ? 'Connecting…' : (callActive ? '🎙 AI: ON' : '🎙 AI: OFF');
+    aiBtn.classList.toggle('on', callActive);
+  }
+}
 
+function syncThinkButton(level) {
+  const btn = $('thinkBtn');
+  if (!btn) return;
+  const lv = String(level || $('thinkingSelect').value || 'LOW').toUpperCase();
+  btn.textContent = `🧠 THINK: ${lv}`;
+  btn.classList.toggle('on', lv !== 'OFF');
+}
+
+async function refreshModels() {
+  try {
+    const res = await fetch('/api/models', { cache: 'no-store' });
+    const data = await res.json();
+    if (Array.isArray(data.liveModels) && data.liveModels.length) {
+      const sel = $('modelSelect');
+      const cur = sel.value;
+      sel.innerHTML = `<option value="auto">auto (${data.resolved || data.liveModels[0]})</option>` +
+        data.liveModels.map((m) => `<option value="${m}">${m}</option>`).join('');
+      if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
+    }
+  } catch {}
+}
+
+function renderCostPill(cost) {
+  const el = $('costPill');
+  if (!el || !cost) return;
+  const usd = Number(cost.totalUsd) || 0;
+  const formatted = usd < 0.1 ? `$${usd.toFixed(4)}` : (usd < 1 ? `$${usd.toFixed(3)}` : `$${usd.toFixed(2)}`);
+  el.textContent = formatted;
+  const t = cost.tokens || {};
+  el.title =
+    `Session AI Cost (${cost.model || '—'})\n` +
+    `Total: $${usd.toFixed(5)} across ${cost.turns || 0} responses (${(t.total || 0).toLocaleString()} tok)\n` +
+    `Input: text ${t.inputText || 0} (+${t.inputTextCached || 0} cached), audio ${t.inputAudio || 0} (+${t.inputAudioCached || 0} cached), image ${t.inputImage || 0} (+${t.inputImageCached || 0} cached)\n` +
+    `Output: text ${t.outputText || 0}, audio ${t.outputAudio || 0}`;
+}
+
+let statusPollInflight = false;
 async function pollStatus() {
+  if (statusPollInflight) return;
+  statusPollInflight = true;
   try {
     const s = await (await fetch('/api/status', { cache: 'no-store' })).json();
     health = s;
-    if (s.uiVersion) {
-      if (knownUiVersion && s.uiVersion !== knownUiVersion && !callActive) {
-        location.reload();
-        return;
-      }
-      knownUiVersion = s.uiVersion;
-    }
     const pill = $('modePill');
-    pill.textContent = s.rig && s.rig.restarting
-      ? 'RELOADING RIG…'
-      : (s.mode === 'SIM' ? 'SIM' : (s.armed ? 'LIVE · ARMED' : 'LIVE'));
+    pill.textContent = s.mode === 'SIM' ? 'SIM' : (s.armed ? 'LIVE · ARMED' : 'LIVE');
     pill.className = 'pill glass ' + (s.mode === 'SIM' ? 'sim' : (s.armed ? 'armed' : 'live'));
-    const armBtn = $('armBtn');
-    armBtn.hidden = s.mode !== 'LIVE';
-    armBtn.textContent = s.armed ? 'DISARM' : 'ARM LIVE';
-    armBtn.classList.toggle('on', Boolean(s.armed));
+
+    syncArmButton();
 
     const r = s.rig;
     const p = s.phone;
-    $('robotImg').style.transform = '';
-    $('miniStats').textContent = `X ${r.poseMm[0]} · Y ${r.poseMm[1]} · Z ${r.poseMm[2]} mm${r.chassisYawDeg ? ' · 180°' : ''}`;
+    // Purely kinematic 6-DOF localization (phone IMU is never used for pose or orientation)
+    const rob = s.localization && s.localization.robustPose;
+    const kinPos = (rob && Array.isArray(rob.pos)) ? rob.pos : r.poseMm;
+    const kinRot = (rob && Array.isArray(rob.rot)) ? rob.rot : r.rotDeg;
 
-    const ag = s.agents;
-    const ap = $('agentPill');
-    if (ag && ag.active && ag.active !== 'idle') {
-      ap.hidden = false;
-      if (ag.active === 'coder') {
-        ap.textContent = 'MUSE CODER';
+    $('miniStats').textContent = `X ${kinPos[0]} · Y ${kinPos[1]} · Z ${kinPos[2]} mm${r.chassisYawDeg ? ' · 180°' : ''}`;
+    const twinPill = $('twinPill');
+    if (r.calibratedTwin && r.calibratedTwin.active) {
+      twinPill.hidden = false;
+      const rmsVal = (rob && rob.inlierRmsMm != null) ? rob.inlierRmsMm : (r.calibratedTwin.rmsErrorMm ?? '?');
+      twinPill.textContent = `KINEMATIC ✓ (${rmsVal} mm)`;
+    } else {
+      twinPill.hidden = true;
+    }
+    if (s.localization) renderLocalizationUi(s.localization, s);
+    if (s.tuner) renderTunerUi(s.tuner, s.localization);
+    if (r && Array.isArray(r.motors)) renderSgUi(r.motors);
+    if (s.autoCal) renderAutoCalUi(s.autoCal);
+    const imuFixBtn = $('imuFixBtn');
+    if (imuFixBtn) {
+      const mm = s.imuMismatch;
+      if (mm && mm.online && mm.mismatchDeg) {
+        const dR = mm.mismatchDeg.rollDeg;
+        const dP = mm.mismatchDeg.pitchDeg;
+        imuFixBtn.hidden = false;
+        imuFixBtn.textContent = `📐 ΔIMU R${dR >= 0 ? '+' : ''}${dR.toFixed(1)}° P${dP >= 0 ? '+' : ''}${dP.toFixed(1)}° · Fix`;
+        imuFixBtn.title = `IMU (${mm.imuRotDeg[0]}°, ${mm.imuRotDeg[1]}°) vs Kinematic (${mm.kinematicRotDeg[0]}°, ${mm.kinematicRotDeg[1]}°) · Max cable err ${mm.maxAbsCableErrMm}mm (${mm.worstCorner || '—'}). Click to correct & log!`;
       } else {
-        const stTxt = ag.ops && ag.ops.step ? ` · ${ag.ops.step}/${ag.ops.maxSteps || 28}` : '';
-        ap.textContent = 'MUSE OPS' + stTxt;
+        imuFixBtn.hidden = true;
       }
-      ap.className = 'pill glass ' + ag.active;
-      if (ag.active === 'ops' && ag.ops && ag.ops.progress && ag.ops.progress !== lastShownProgress) {
-        lastShownProgress = ag.ops.progress;
-        showCaption(`OPS (${ag.ops.step}/${ag.ops.maxSteps || 28}): ${ag.ops.progress}`);
-        log(`OPS progress: ${ag.ops.progress}`, 'a');
-      }
-    } else {
-      ap.hidden = true;
-      lastShownProgress = '';
     }
 
-    targetPose.pos = r.poseMm.slice();
-    if (p.online && p.imu && p.imu.rollDeg != null && p.imu.pitchDeg != null) {
-      targetPose.rot = [p.imu.rollDeg, p.imu.pitchDeg, r.rotDeg[2] || 0];
+    const tp = $('toolPill');
+    if (s.live && s.live.activeTool) {
+      tp.hidden = false;
+      tp.textContent = `TOOL · ${s.live.activeTool}`;
     } else {
-      targetPose.rot = r.rotDeg.slice();
+      tp.hidden = true;
+    }
+    if (s.live) {
+      const mName = s.live.model || '';
+      if (s.live.provider === 'openai-realtime' || /^gpt-realtime/i.test(mName)) {
+        $('geminiPill').textContent = `OPENAI · ${mName || 'gpt-realtime-2.1-mini'}`;
+      } else if (s.live.thinkingLevel) {
+        $('geminiPill').textContent = `GEMINI · ${s.live.thinkingLevel}`;
+      }
+      if (s.live.thinkingLevel) {
+        if (document.activeElement !== $('thinkingSelect')) {
+          $('thinkingSelect').value = s.live.thinkingLevel;
+        }
+        syncThinkButton(s.live.thinkingLevel);
+      }
+      if (s.live.cost) renderCostPill(s.live.cost);
     }
 
-    $('imuDot').classList.toggle('on', Boolean(p.online));
-    $('imuHz').textContent = p.online ? `IMU ${p.sampleRateHz}Hz` : 'IMU off';
-    $('imuRoll').textContent = p.imu && p.imu.rollDeg != null ? `${p.imu.rollDeg.toFixed(1)}°` : '—';
-    $('imuPitch').textContent = p.imu && p.imu.pitchDeg != null ? `${p.imu.pitchDeg.toFixed(1)}°` : '—';
-    $('camDot').classList.toggle('on', Boolean(p.camOnline));
-    $('camFps').textContent = p.camOnline ? `${p.camFps} fps` : 'off';
+    targetPose.pos = kinPos.slice();
+    targetPose.rot = kinRot.slice();
+
+    const kinCal = Boolean(r.calibratedTwin && r.calibratedTwin.active);
+    $('imuDot').classList.toggle('on', kinCal);
+    $('imuHz').textContent = rob && rob.inlierCount != null ? `KINEMATIC ${rob.inlierCount}/8` : 'KINEMATIC';
+    $('imuRoll').textContent = kinRot[0] != null ? `${Number(kinRot[0]).toFixed(1)}°` : '—';
+    $('imuPitch').textContent = kinRot[1] != null ? `${Number(kinRot[1]).toFixed(1)}°` : '—';
+    if ($('imuYaw')) $('imuYaw').textContent = kinRot[2] != null ? `${Number(kinRot[2]).toFixed(1)}°` : '—';
+    const camOn = Boolean(p.camOnline);
+    $('camDot').classList.toggle('on', camOn);
+    $('camFps').textContent = camOn ? `${p.camFps} fps` : 'off';
+    const robotImg = $('robotImg');
+    const robotEmpty = $('robotEmpty');
+    if (camOn) {
+      if (robotImg.hidden || !robotImg.getAttribute('src')) {
+        robotImg.src = '/api/camera.mjpg?t=' + Date.now();
+        robotImg.hidden = false;
+      }
+      robotEmpty.hidden = true;
+    } else {
+      if (!robotImg.hidden) {
+        robotImg.hidden = true;
+        robotImg.removeAttribute('src');
+      }
+      robotEmpty.hidden = false;
+    }
+
+    const ipadOn = Boolean(p.cam2Online);
+    $('ipadDot').classList.toggle('on', ipadOn);
+    $('ipadFps').textContent = ipadOn ? `${p.cam2Fps || 1} fps` : 'off';
+    const ipadImg = $('ipadImg');
+    const tabletEmpty = $('tabletEmpty');
+    if (ipadOn) {
+      if (ipadImg.hidden) {
+        ipadImg.src = '/api/ipad.mjpg?t=' + Date.now();
+        ipadImg.hidden = false;
+      }
+      tabletEmpty.hidden = true;
+    } else {
+      if (!ipadImg.hidden) {
+        ipadImg.hidden = true;
+        ipadImg.removeAttribute('src');
+      }
+      tabletEmpty.hidden = false;
+      const hintUrl = (p.ipadLocalUrl || p.ipadTunnelUrl || '').replace(/\/ipad$/, '/tablet');
+      if (hintUrl) {
+        $('tabletUrlHint').textContent = `Open ${hintUrl} on your tablet and tap Start Stream`;
+      }
+    }
 
     const held = r.motors.filter((m) => m.held).length;
     $('robotState').textContent =
-      `pose  X ${r.poseMm[0]}  Y ${r.poseMm[1]}  Z ${r.poseMm[2]} mm\n` +
-      `rot   R ${r.rotDeg[0]}  P ${r.rotDeg[1]}  Y ${r.rotDeg[2]}°\n` +
-      `homed ${r.homed}  feasible ${r.feasible}${r.feasibleReason ? ' (' + r.feasibleReason + ')' : ''}\n` +
+      `pose  X ${kinPos[0]}  Y ${kinPos[1]}  Z ${kinPos[2]} mm\n` +
+      `rot   R ${kinRot[0]}  P ${kinRot[1]}  Y ${kinRot[2]}°\n` +
+      `homed ${r.homed}  inliers ${rob ? rob.inlierCount + '/8 (' + rob.inlierRmsMm + 'mm)' : '—'}\n` +
       `held  ${held}/8  ${r.boards.map((b) => 'B' + b.board + ':' + b.port).join(' ')}\n` +
       r.motors.map((m) => `M${m.id} ${m.pulley} ${m.uart} 1/${m.mres} ${m.held ? 'LOCK' : 'FREE'}`).join('\n');
 
-    $('phoneState').textContent = p.online || p.camOnline
-      ? `${p.online ? p.sampleRateHz + 'Hz IMU' : 'IMU off'} · ${p.camOnline ? p.camFps + 'fps' : 'cam off'}\n` +
-        `roll ${p.imu.rollDeg}°  pitch ${p.imu.pitchDeg}°\n` +
-        `vision ok=${p.vision ? p.vision.ok : '?'} w=${p.vision ? p.vision.widthPx : '?'}px`
-      : 'phone offline';
-  } catch {}
+    $('phoneState').textContent =
+      `guidance cams (not used for localization):\n` +
+      `phone cam: ${p.camOnline ? p.camFps + ' fps' : 'offline'}\n` +
+      `tablet cam: ${p.cam2Online ? (p.cam2Fps || 1) + ' fps' : 'offline'}`;
+  } catch {} finally {
+    statusPollInflight = false;
+  }
 }
 setInterval(pollStatus, 120);
 
+// -------------------------------------- Opposing-Corner Localization Controls
+let locUiBusy = false;
+
+async function locPost(endpoint, payload = {}) {
+  locUiBusy = true;
+  try {
+    const r = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error) {
+      showCaption(d.error || `HTTP ${r.status}`);
+      log(`localize ${endpoint} error: ${d.error || r.status}`, 'sys');
+    } else {
+      const loc = d.localization || d;
+      if (loc && loc.lastAction) showCaption(loc.lastAction);
+      if (loc && loc.pairs) renderLocalizationUi(loc, health);
+    }
+    pollStatus();
+    return d;
+  } finally {
+    locUiBusy = false;
+  }
+}
+
+function renderLocalizationUi(loc, snap) {
+  updateLocalization3D(loc);
+  const panel = $('locPanel');
+  const toggleBtn = $('locToggleBtn');
+  const imuPill = $('imuPill');
+  const driveDock = $('driveDock');
+  if (!panel || !toggleBtn) return;
+  panel.hidden = !loc.active;
+  if (driveDock) driveDock.hidden = Boolean(loc.active) || Boolean(lastAutoCalState && lastAutoCalState.active);
+  if (imuPill) imuPill.hidden = Boolean(loc.active);
+  toggleBtn.classList.toggle('on', Boolean(loc.active));
+  toggleBtn.textContent = loc.allDone ? '🎯 TWIN ✓' : (loc.active ? `🎯 ${loc.doneCornersCount}/8` : '🎯 LOCALIZE');
+
+  if (!loc.active) return;
+
+  const spd = Number(loc.feedMmS) || 20;
+  const spdRange = $('locSpeedRange');
+  if (spdRange && document.activeElement !== spdRange) spdRange.value = String(spd);
+  $('locSpeedVal').textContent = `${spd}`;
+  $('locHomeBtn').hidden = !loc.allDone;
+
+  const heldMap = loc.heldByCorner || {};
+  const mIdMap = loc.motorIdByCorner || {};
+  const estLen = loc.estimatedLengthsMm || {};
+  const tensionMap = loc.cableTension || {};
+  const doneSet = new Set(Object.keys(loc.zeroOdometer || {}));
+
+  const mA = mIdMap[loc.activeCorner] || '?';
+  const mB = mIdMap[loc.opposingCorner] || '?';
+  $('locPairLbl').textContent = `↑↓${mA} · ←→${mB}`;
+
+  // Single ultra-clean row of 8 numbered motors (1..8) — click any motor to mark ready at hook
+  const cornerByNum = {};
+  for (const [corner, id] of Object.entries(mIdMap)) cornerByNum[id] = corner;
+  const motorsEl = $('locMotors');
+  let html = '';
+  for (let n = 1; n <= 8; n++) {
+    const corner = cornerByNum[n];
+    if (!corner) continue;
+    const isDone = doneSet.has(corner);
+    const isFree = heldMap[corner] === false;
+    const isActive = corner === loc.activeCorner;
+    const isOpp = corner === loc.opposingCorner;
+    const dirNow = manualKeyDirs[n] || 0;
+    const tInfo = tensionMap[corner];
+    const isGeomSlack = Boolean(tInfo && tInfo.state === 'slack');
+    const isGeomSkip = Boolean(tInfo && tInfo.state === 'skip');
+    const cls = [
+      'm-btn',
+      dirNow > 0 ? 'drive-in' : (dirNow < 0 ? 'drive-out' : ''),
+      isDone ? (isGeomSkip ? 'done-skip' : (isGeomSlack ? 'done-slack' : 'done')) : (isActive ? 'active' : (isOpp ? 'opp' : (isFree ? 'slack' : ''))),
+    ].filter(Boolean).join(' ');
+    const sub = isDone && tInfo && tInfo.offsetMm != null
+      ? (isGeomSkip ? `${Math.round(tInfo.offsetMm)}` : (isGeomSlack ? `+${Math.round(tInfo.offsetMm)}` : 'taut'))
+      : (isFree ? 'free' : (isActive ? '↑↓' : (isOpp ? '←→' : 'hold')));
+    const tip = tInfo && tInfo.trackedMm != null
+      ? `M${n} (${corner}) · L=${tInfo.trackedMm}mm vs consensus=${tInfo.geomMm}mm (${tInfo.state.toUpperCase()} ${tInfo.offsetMm >= 0 ? '+' : ''}${tInfo.offsetMm}mm)`
+      : `M${n} (${corner}) — Click to mark ready at hook · Hold ${n}=IN, Shift+${n}=OUT`;
+    html += `<button class="${cls}" data-mark-corner="${corner}" title="${tip}"><span class="num">${isGeomSkip ? '!' : (isDone ? '✓' : '')}${n}</span><span class="sub">${sub}</span></button>`;
+  }
+  motorsEl.innerHTML = html;
+  motorsEl.querySelectorAll('[data-mark-corner]').forEach((btn) => {
+    btn.addEventListener('click', () => locPost('/api/localize/mark', { corner: btn.dataset.markCorner }));
+  });
+}
+
+$('viewModeBtn').addEventListener('click', () => {
+  $('viewModeBtn').blur();
+  const root = $('splitRoot');
+  const isFull = root.classList.toggle('full3d');
+  $('viewModeBtn').classList.toggle('on', isFull);
+  $('viewModeBtn').textContent = isFull ? '⊞ CAMS' : '⛶ 3D';
+  setTimeout(resize3D, 30);
+});
+$('locToggleBtn').addEventListener('click', () => {
+  if (lastLocState && lastLocState.active) locPost('/api/localize/close');
+  else locPost('/api/localize/start', { reset: false });
+});
+$('locCloseBtn').addEventListener('click', () => locPost('/api/localize/close'));
+$('locRestoreBtn').addEventListener('click', () => locPost('/api/localize/restore'));
+$('locResetBtn').addEventListener('click', () => {
+  if (window.confirm('Reset all 8 cable zero marks? (Saved lengths on disk can still be restored with ↩)')) {
+    locPost('/api/localize/start', { reset: true });
+  }
+});
+$('locHomeBtn').addEventListener('click', () => locPost('/api/localize/home'));
+$('locPrevPair').addEventListener('click', () => {
+  const cur = (lastLocState && lastLocState.pairIndex) || 0;
+  locPost('/api/localize/select', { pairIndex: (cur + 3) % 4 });
+});
+$('locNextPair').addEventListener('click', () => {
+  const cur = (lastLocState && lastLocState.pairIndex) || 0;
+  locPost('/api/localize/select', { pairIndex: (cur + 1) % 4 });
+});
+
+function setLocSpeed(v) {
+  const spd = Math.max(4, Math.min(60, Number(v) || 20));
+  $('locSpeedRange').value = String(spd);
+  $('locSpeedVal').textContent = `${spd}`;
+  fetch('/api/localize/speed', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ feedMmS: spd }),
+  }).catch(() => {});
+}
+$('locSpeedRange').addEventListener('input', (e) => setLocSpeed(e.target.value));
+
+// -------------------------------------- Simple IK Keyboard Drive (Arrows XY, Space/Ctrl Z, 1..8 motors)
+function syncDriveSpeedUi(v) {
+  const spd = Math.max(5, Math.min(45, Number(v) || 18));
+  if ($('driveSpeedRange')) $('driveSpeedRange').value = String(spd);
+  if ($('driveSpeedVal')) $('driveSpeedVal').textContent = `${spd}`;
+  if ($('locSpeedRange')) $('locSpeedRange').value = String(spd);
+  if ($('locSpeedVal')) $('locSpeedVal').textContent = `${spd}`;
+  return spd;
+}
+if ($('driveSpeedRange')) {
+  $('driveSpeedRange').addEventListener('input', (e) => {
+    const spd = syncDriveSpeedUi(e.target.value);
+    fetch('/api/localize/speed', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ feedMmS: spd }),
+    }).catch(() => {});
+  });
+}
+
+let quickIkBusy = false;
+async function runQuickIkMove(payload, label) {
+  if (quickIkBusy) return;
+  if (health && health.mode === 'LIVE' && !health.armed) {
+    showCaption('Click ⚡ ARM first before moving physical motors.');
+    return;
+  }
+  quickIkBusy = true;
+  try {
+    showCaption(`Moving (${label})…`);
+    const spd = Number($('driveSpeedRange') && $('driveSpeedRange').value) || 18;
+    const res = await fetch('/api/ik/move', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, speedMmS: spd }),
+    });
+    const d = await res.json();
+    if (!res.ok || d.error) showCaption(d.error || 'IK move failed');
+    else showCaption(`${label} done (${d.moved.durationMs} ms) · saved`);
+    pollStatus();
+  } catch (e) {
+    showCaption('Move error: ' + e.message);
+  } finally {
+    quickIkBusy = false;
+  }
+}
+if ($('quickCenterBtn')) {
+  $('quickCenterBtn').addEventListener('click', () => {
+    $('quickCenterBtn').blur();
+    runQuickIkMove({ xMm: 0, yMm: 0, zMm: 135, rollDeg: 0, pitchDeg: 0, yawDeg: 0 }, 'Center');
+  });
+}
+if ($('quickLevelBtn')) {
+  $('quickLevelBtn').addEventListener('click', () => {
+    $('quickLevelBtn').blur();
+    runQuickIkMove({ rollDeg: 0, pitchDeg: 0, yawDeg: 0 }, 'Level');
+  });
+}
+if ($('quickStopBtn')) {
+  $('quickStopBtn').addEventListener('click', () => {
+    $('quickStopBtn').blur();
+    disarmAndStop('stop button');
+  });
+}
+
+// -------------------------------------- Guided Semi-Automated Corner-Pair Homing UI
+let lastAutoCalState = null;
+let autoCalBusy = false;
+
+function renderAutoCalUi(ac) {
+  lastAutoCalState = ac || null;
+  const dock = $('autoCalDock');
+  const btn = $('autoCalBtn');
+  const driveDock = $('driveDock');
+  if (!dock || !btn) return;
+  const active = Boolean(ac && ac.active);
+  dock.hidden = !active;
+  btn.classList.toggle('on', active);
+  btn.textContent = active ? `⚡ CAL ${ac.stepIndex + 1}/${ac.totalSteps}` : '⚡ AUTO-CAL';
+  if (driveDock) driveDock.hidden = active || Boolean(lastLocState && lastLocState.active);
+  if (!active) return;
+
+  $('acMsg').textContent = ac.message || '';
+  const stepsEl = $('acSteps');
+  stepsEl.innerHTML = (ac.sequence || []).map((st) => {
+    const cls = ['ac-step', st.active ? 'act' : '', st.done ? 'done' : ''].filter(Boolean).join(' ');
+    return `<div class="${cls}" data-ac-jump="${st.idx}" title="${st.pairLabel}: [M${st.motorId}] ${st.corner} (click to jump)">${st.done ? '✓' : ''}M${st.motorId}<br/>${st.corner.replace('_', ' ')}</div>`;
+  }).join('');
+  stepsEl.querySelectorAll('[data-ac-jump]').forEach((el) => {
+    el.addEventListener('click', () => {
+      fetch('/api/autocal/skip', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stepIndex: Number(el.dataset.acJump) }),
+      }).then(() => pollStatus()).catch(() => {});
+    });
+  });
+
+  // Highlight active auto-cal corner halo in 3D cube!
+  if (targetHookHalo && ac.currentCorner && cableByPulley[ac.currentCorner]) {
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.01);
+    targetHookHalo.visible = true;
+    targetHookHalo.position.copy(cableByPulley[ac.currentCorner].anchorVec);
+    targetHookHalo.scale.setScalar(1.0 + pulse * 0.4);
+    targetHookHalo.material.color.setHex(ac.phase === 'touching' ? 0x4ade80 : 0x38bdf8);
+  }
+}
+
+async function startAutoCal() {
+  if (autoCalBusy) return;
+  autoCalBusy = true;
+  try {
+    const slackCm = Math.max(1.0, Math.min(4.0, Number($('acSlackCm') && $('acSlackCm').value) || 1.5));
+    const touchSpd = Math.max(3, Math.min(20, Number($('acPullSpd') && $('acPullSpd').value) || 8));
+    const res = await fetch('/api/autocal/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        extraSlackMm: Math.round(slackCm * 10),
+        touchSpeedMmS: touchSpd,
+        approachSpeedMmS: 30,
+        standoffMm: 28,
+        hookContactMm: 0,
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || d.error) showCaption(d.error || 'Could not start auto-cal');
+    else if (d.autoCal) renderAutoCalUi(d.autoCal);
+  } finally {
+    autoCalBusy = false;
+  }
+}
+
+async function markAutoCalReady() {
+  if (autoCalBusy || !lastAutoCalState || !lastAutoCalState.active) return;
+  autoCalBusy = true;
+  try {
+    const res = await fetch('/api/autocal/ready', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || d.error) showCaption(d.error || 'Ready failed');
+    else {
+      showCaption(`✓ ${d.markedCorner} zeroed at hook (err ${d.errMm >= 0 ? '+' : ''}${(d.errMm / 10).toFixed(1)} cm)`);
+      if (d.autoCal) renderAutoCalUi(d.autoCal);
+      pollStatus();
+    }
+  } finally {
+    autoCalBusy = false;
+  }
+}
+
+if ($('autoCalBtn')) {
+  $('autoCalBtn').addEventListener('click', () => {
+    $('autoCalBtn').blur();
+    if (lastAutoCalState && lastAutoCalState.active) {
+      fetch('/api/autocal/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(() => pollStatus());
+    } else {
+      startAutoCal();
+    }
+  });
+}
+if ($('acReadyBtn')) $('acReadyBtn').addEventListener('click', () => { $('acReadyBtn').blur(); markAutoCalReady(); });
+if ($('acSkipBtn')) $('acSkipBtn').addEventListener('click', () => {
+  $('acSkipBtn').blur();
+  fetch('/api/autocal/skip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(() => pollStatus());
+});
+if ($('acStopBtn')) $('acStopBtn').addEventListener('click', () => {
+  $('acStopBtn').blur();
+  fetch('/api/autocal/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(() => pollStatus());
+});
+
+// -------------------------------------- TMC2209 StallGuard (SG_RESULT) Monitor
+let sgPanelOpen = false;
+let sgPollTimer = null;
+let sgPollBusy = false;
+let lastRigMotors = [];
+
+function renderSgUi(motors) {
+  if (Array.isArray(motors)) lastRigMotors = motors;
+  if (!sgPanelOpen) return;
+  const rowsEl = $('sgRows');
+  if (!rowsEl) return;
+  const list = lastRigMotors.slice().sort((a, b) => a.id - b.id);
+  let html = '';
+  for (const m of list) {
+    const isUart = m.uart === 'UART_OK';
+    const running = Math.abs(m.lastHz || 0) > 5;
+    const sg = m.sgResult;
+    const loadPct = (isUart && sg != null) ? Math.max(0, Math.min(100, Math.round(((510 - sg) / 510) * 100))) : 0;
+    const barColor = sg == null ? '#334155' : (sg <= 80 ? '#ef4444' : (sg <= 180 ? '#f59e0b' : '#22c55e'));
+    const valTxt = !isUart ? 'S/D' : (sg != null ? String(sg) : '—');
+    const rngTxt = (!isUart || m.sgMin == null) ? (isUart ? (running ? 'RUN' : 'IDLE') : 'no UART') : `${m.sgMin}–${m.sgMax}`;
+    html += `<div class="sg-row">` +
+      `<span class="sg-id">M${m.id}<small>${(m.pulley || '').replace('_', ' ')}</small></span>` +
+      `<span class="sg-val${!isUart || sg == null ? ' na' : ''}">${valTxt}</span>` +
+      `<div class="sg-bar"><div class="sg-fill" style="width:${loadPct}%;background:${barColor};"></div></div>` +
+      `<span class="sg-rng" title="${running ? 'Stepping' : 'Idle'}">${rngTxt}</span>` +
+      `</div>`;
+  }
+  rowsEl.innerHTML = html || '<div class="sg-note">Waiting for rig status…</div>';
+}
+
+async function triggerSgRead(resetPeak = false) {
+  if (sgPollBusy) return;
+  sgPollBusy = true;
+  try {
+    const res = await fetch('/api/tmc/sg/read', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resetPeak }),
+    });
+    const d = await res.json();
+    if (d && Array.isArray(d.motors)) renderSgUi(d.motors);
+  } catch {}
+  sgPollBusy = false;
+}
+
+function setSgPoll(on) {
+  if (sgPollTimer) { clearInterval(sgPollTimer); sgPollTimer = null; }
+  const btn = $('sgPollBtn');
+  if (on) {
+    triggerSgRead(false);
+    sgPollTimer = setInterval(() => { if (sgPanelOpen) triggerSgRead(false); }, 420);
+  }
+  if (btn) {
+    btn.classList.toggle('on', Boolean(on));
+    btn.textContent = on ? 'Poll: ON' : 'Poll: OFF';
+  }
+}
+
+function setSgPanelOpen(open) {
+  sgPanelOpen = Boolean(open);
+  if ($('sgPanel')) $('sgPanel').hidden = !sgPanelOpen;
+  if ($('sgToggleBtn')) $('sgToggleBtn').classList.toggle('on', sgPanelOpen);
+  if (sgPanelOpen) { renderSgUi(lastRigMotors); triggerSgRead(false); }
+  else setSgPoll(false);
+}
+
+if ($('sgToggleBtn')) $('sgToggleBtn').addEventListener('click', () => { $('sgToggleBtn').blur(); setSgPanelOpen(!sgPanelOpen); });
+if ($('sgCloseBtn')) $('sgCloseBtn').addEventListener('click', () => setSgPanelOpen(false));
+if ($('sgReadBtn')) $('sgReadBtn').addEventListener('click', () => { $('sgReadBtn').blur(); triggerSgRead(false); });
+if ($('sgPollBtn')) $('sgPollBtn').addEventListener('click', () => { $('sgPollBtn').blur(); setSgPoll(!sgPollTimer); });
+if ($('sgResetBtn')) $('sgResetBtn').addEventListener('click', async () => {
+  $('sgResetBtn').blur();
+  try {
+    const r = await fetch('/api/tmc/sg/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const d = await r.json();
+    if (d && Array.isArray(d.motors)) renderSgUi(d.motors);
+  } catch {}
+});
+
+// -------------------------------------- Phone-Mic Acoustic String Tuner UI
+let tunerPanelOpen = false;
+let tunerSelectedCorner = 'TOP_FL';
+let lastSeenPluckSeq = 0;
+let lastTunerState = null;
+
+function setTunerPanelOpen(open) {
+  tunerPanelOpen = Boolean(open);
+  if ($('tunerPanel')) $('tunerPanel').hidden = !tunerPanelOpen;
+  if ($('tunerToggleBtn')) $('tunerToggleBtn').classList.toggle('on', tunerPanelOpen);
+  if (tunerPanelOpen && lastTunerState) renderTunerUi(lastTunerState, lastLocState);
+}
+
+if ($('tunerToggleBtn')) $('tunerToggleBtn').addEventListener('click', () => { $('tunerToggleBtn').blur(); setTunerPanelOpen(!tunerPanelOpen); });
+if ($('tunerCloseBtn')) $('tunerCloseBtn').addEventListener('click', () => setTunerPanelOpen(false));
+
+function renderTunerUi(tuner, loc) {
+  lastTunerState = tuner || null;
+  if (!tunerPanelOpen || !tuner) return;
+  const audio = tuner.audio || {};
+  const mIdMap = (loc && loc.motorIdByCorner) || { TOP_BR: 1, BOT_BR: 2, BOT_BL: 3, TOP_BL: 4, BOT_FR: 5, TOP_FR: 6, BOT_FL: 7, TOP_FL: 8 };
+  const cornerById = {};
+  for (const [c, id] of Object.entries(mIdMap)) cornerById[id] = c;
+
+  $('tunerMicDot').classList.toggle('on', Boolean(audio.online));
+  $('tunerMicLbl').textContent = audio.online ? `Phone mic LIVE` : 'Phone mic offline';
+  $('tunerLvlFill').style.width = `${Math.min(100, Math.round((Number(audio.rms) || 0) * 900))}%`;
+  const urlEl = $('tunerUrlHint');
+  if (!audio.online) {
+    const u = tuner.phoneTunnelUrl || tuner.phoneLocalUrl || 'http://192.168.0.162:8789/phone';
+    urlEl.textContent = `Open on phone → tap 🎸 Start Mic Tuner: ${u}`;
+    urlEl.hidden = false;
+  } else {
+    urlEl.hidden = true;
+  }
+
+  // Render M1..M8 pills
+  const motorsEl = $('tunerMotors');
+  let mHtml = '';
+  for (let id = 1; id <= 8; id++) {
+    const c = cornerById[id];
+    if (!c) continue;
+    const isSel = c === tunerSelectedCorner;
+    const isRef = Boolean(tuner.ref && tuner.ref.corner === c);
+    const tuned = tuner.tunedByCorner && tuner.tunedByCorner[c];
+    const tgt = tuner.targetHzByCorner && tuner.targetHzByCorner[c];
+    const cls = ['tm-btn', isSel ? 'sel' : '', isRef ? 'ref' : '', tuned ? 'ok' : ''].filter(Boolean).join(' ');
+    const sub = isRef ? 'REF' : (tgt ? `${Math.round(tgt)}Hz` : c.replace('_', ' '));
+    mHtml += `<button class="${cls}" data-tuner-corner="${c}"><span>${tuned ? '✓' : ''}M${id}</span><small>${sub}</small></button>`;
+  }
+  motorsEl.innerHTML = mHtml;
+  motorsEl.querySelectorAll('[data-tuner-corner]').forEach((b) => {
+    b.addEventListener('click', () => {
+      b.blur();
+      tunerSelectedCorner = b.dataset.tunerCorner;
+      renderTunerUi(lastTunerState, lastLocState);
+    });
+  });
+
+  const selId = mIdMap[tunerSelectedCorner] || '?';
+  const selLenMm = tuner.lengthMmByCorner && tuner.lengthMmByCorner[tunerSelectedCorner];
+  const tgtHz = tuner.targetHzByCorner && tuner.targetHzByCorner[tunerSelectedCorner];
+  const measHz = audio.pluckHz != null ? Number(audio.pluckHz) : (audio.liveHz != null ? Number(audio.liveHz) : null);
+
+  $('tunerMeasHz').textContent = measHz != null ? `${measHz.toFixed(1)} Hz` : '— Hz';
+  $('tunerTgtLbl').textContent = selLenMm != null ? `Target [M${selId} · ${(selLenMm / 10).toFixed(1)}cm]` : `Target [M${selId}]`;
+  $('tunerTgtHz').textContent = tgtHz != null ? `${tgtHz.toFixed(1)} Hz` : 'No Ref';
+
+  const actEl = $('tunerAction');
+  const needleEl = $('tunerNeedle');
+  if (!tuner.ref) {
+    needleEl.style.left = '50%';
+    actEl.className = 'tuner-action';
+    actEl.textContent = measHz != null
+      ? `Heard ${measHz.toFixed(1)} Hz on [M${selId}] ${tunerSelectedCorner} — click 📌 Set Ref to lock.`
+      : `Select a taut cable, pluck it, and click 📌 Set Ref.`;
+  } else if (measHz == null || tgtHz == null) {
+    needleEl.style.left = '50%';
+    actEl.className = 'tuner-action';
+    actEl.textContent = `Ref K=${tuner.ref.kHzM.toFixed(1)} Hz·m (from M${tuner.ref.motorId}). Pluck [M${selId}] ${tunerSelectedCorner}…`;
+  } else {
+    const pct = ((measHz - tgtHz) / tgtHz) * 100;
+    const clampedPct = Math.max(-40, Math.min(40, pct));
+    needleEl.style.left = `${50 + (clampedPct / 40) * 46}%`;
+    if (Math.abs(pct) <= 4.5) {
+      actEl.className = 'tuner-action ok';
+      actEl.textContent = `✓ IN TUNE (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%) — matches Ref tension!`;
+    } else if (pct < 0) {
+      actEl.className = 'tuner-action flat';
+      actEl.textContent = `⬆ TIGHTEN MORE (${pct.toFixed(1)}% flat · hold key ${selId})`;
+    } else {
+      actEl.className = 'tuner-action sharp';
+      actEl.textContent = `⬇ TOO TIGHT (+${pct.toFixed(1)}% sharp · hold Shift+${selId})`;
+    }
+  }
+  if (audio.pluckSeq && audio.pluckSeq !== lastSeenPluckSeq) {
+    lastSeenPluckSeq = audio.pluckSeq;
+  }
+}
+
+if ($('tunerSetRefBtn')) {
+  $('tunerSetRefBtn').addEventListener('click', async () => {
+    $('tunerSetRefBtn').blur();
+    const res = await fetch('/api/tuner/set-ref', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ corner: tunerSelectedCorner }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || d.error) showCaption(d.error || 'Could not set Ref');
+    else {
+      showCaption(`📌 Ref locked: ${d.tuner.ref.corner} @ ${d.tuner.ref.refHz} Hz (K=${d.tuner.ref.kHzM} Hz·m)`);
+      renderTunerUi(d.tuner, lastLocState);
+    }
+  });
+}
+if ($('tunerMarkOkBtn')) {
+  $('tunerMarkOkBtn').addEventListener('click', async () => {
+    $('tunerMarkOkBtn').blur();
+    const res = await fetch('/api/tuner/record', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ corner: tunerSelectedCorner }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || d.error) showCaption(d.error || 'Could not record');
+    else {
+      showCaption(`✓ Logged ${d.corner}: ${d.measuredHz} Hz (target ${d.targetHz || '—'} Hz, ${d.diffPct >= 0 ? '+' : ''}${d.diffPct}%)`);
+      renderTunerUi(d.tuner, lastLocState);
+    }
+  });
+}
+if ($('imuFixBtn')) {
+  $('imuFixBtn').addEventListener('click', async () => {
+    $('imuFixBtn').blur();
+    const res = await fetch('/api/calibration/imu-correct', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apply: true, moveToOriginalAngle: false, minCableErrMm: 1.0 }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || d.error) showCaption(d.error || 'IMU angle correction failed');
+    else {
+      const bm = d.beforeMismatch && d.beforeMismatch.mismatchDeg;
+      const n = (d.adjustedCorners || []).length;
+      showCaption(`✓ IMU angle corrected (ΔR ${bm ? bm.rollDeg : 0}°, ΔP ${bm ? bm.pitchDeg : 0}° → ${n} cable(s) logged & saved)`);
+      pollStatus();
+    }
+  });
+}
+
+let lastTrimmedMotorId = null;
+function updateSnapTautButton() {
+  const btn = $('quickSnapTautBtn');
+  if (!btn) return;
+  if (lastTrimmedMotorId) {
+    const mIdMap = (lastLocState && lastLocState.motorIdByCorner) || {};
+    const corner = Object.keys(mIdMap).find((k) => Number(mIdMap[k]) === Number(lastTrimmedMotorId)) || '';
+    btn.hidden = false;
+    btn.textContent = `✓ M${lastTrimmedMotorId} Taut (↵)`;
+    btn.title = `Register [${lastTrimmedMotorId}] ${corner} as physically taut at this exact position (Enter)`;
+  } else {
+    btn.hidden = true;
+  }
+}
+if ($('quickSnapTautBtn')) {
+  $('quickSnapTautBtn').addEventListener('click', () => {
+    $('quickSnapTautBtn').blur();
+    if (lastTrimmedMotorId) locPost('/api/localize/snap-taut', { motorId: lastTrimmedMotorId });
+  });
+}
+
+// -------------------------------------- Live Keyboard Drive (Arrows XY + Space/Ctrl Z + 1..8 / Shift+1..8)
+const heldKeyCodes = new Set();
+let shiftHeld = false;
+let manualKeyDirs = {};
+let manualXyzDir = [0, 0, 0];
+let manualHeartbeat = null;
+let lastManualSig = '';
+
+function codeToMotorNum(code) {
+  if (/^Digit[1-8]$/.test(code)) return Number(code.slice(5));
+  if (/^Numpad[1-8]$/.test(code)) return Number(code.slice(6));
+  return null;
+}
+
+function updateDriveKeycapLights() {
+  document.querySelectorAll('[data-hold-key]').forEach((el) => {
+    const k = el.dataset.holdKey;
+    const lit = k === 'ControlLeft'
+      ? (heldKeyCodes.has('ControlLeft') || heldKeyCodes.has('ControlRight'))
+      : heldKeyCodes.has(k);
+    el.classList.toggle('lit', lit);
+  });
+}
+
+function computeManualControlFromKeys() {
+  const dirs = {};
+  let vx = 0, vy = 0, vz = 0;
+
+  // Arrow keys = XY plane IK; Space = +Z Up; Control = -Z Down
+  if (heldKeyCodes.has('ArrowRight')) vx += 1;
+  if (heldKeyCodes.has('ArrowLeft')) vx -= 1;
+  if (heldKeyCodes.has('ArrowUp')) vy += 1;
+  if (heldKeyCodes.has('ArrowDown')) vy -= 1;
+  if (heldKeyCodes.has('Space')) vz += 1;
+  if (heldKeyCodes.has('ControlLeft') || heldKeyCodes.has('ControlRight')) vz -= 1;
+
+  // Number keys 1..8 ALWAYS control individual motors (plain = reel IN, Shift = reel OUT)
+  for (const code of heldKeyCodes) {
+    const mNum = codeToMotorNum(code);
+    if (mNum) {
+      dirs[mNum] = shiftHeld ? -1 : 1;
+      lastTrimmedMotorId = mNum;
+      const mIdMap = (lastLocState && lastLocState.motorIdByCorner) || {};
+      const cMatch = Object.keys(mIdMap).find((k) => Number(mIdMap[k]) === mNum);
+      if (cMatch) tunerSelectedCorner = cMatch;
+    }
+  }
+  updateSnapTautButton();
+  return { dirs, xyzDir: [vx, vy, vz] };
+}
+
+function pushManualDirs(force = false) {
+  const { dirs, xyzDir } = computeManualControlFromKeys();
+  const sig = JSON.stringify({ dirs, xyzDir });
+  const anyMotor = Object.keys(dirs).length > 0;
+  const anyXyz = xyzDir[0] !== 0 || xyzDir[1] !== 0 || xyzDir[2] !== 0;
+  const anyActive = anyMotor || anyXyz;
+  manualKeyDirs = dirs;
+  manualXyzDir = xyzDir;
+  updateDriveKeycapLights();
+
+  if (!force && sig === lastManualSig && !anyActive) return;
+  lastManualSig = sig;
+  const spd = Number(($('driveSpeedRange') && $('driveSpeedRange').value) || ($('locSpeedRange') && $('locSpeedRange').value)) || 18;
+  fetch('/api/localize/manual', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dirs, xyzDir, feedMmS: spd }),
+  }).then(async (r) => {
+    if (!r.ok && anyActive) {
+      const d = await r.json().catch(() => ({}));
+      if (d.error) showCaption(d.error);
+    }
+  }).catch(() => {});
+
+  if (anyActive && !manualHeartbeat) {
+    manualHeartbeat = setInterval(() => {
+      const stillActive = Object.keys(manualKeyDirs).length > 0 ||
+        manualXyzDir[0] !== 0 || manualXyzDir[1] !== 0 || manualXyzDir[2] !== 0;
+      if (stillActive) pushManualDirs(true);
+      else { clearInterval(manualHeartbeat); manualHeartbeat = null; }
+    }, 180);
+  } else if (!anyActive && manualHeartbeat) {
+    clearInterval(manualHeartbeat);
+    manualHeartbeat = null;
+  }
+  if (lastLocState && lastLocState.active) renderLocalizationUi(lastLocState, health);
+}
+
+function clearManualKeys() {
+  const wasActive = heldKeyCodes.size > 0 || Object.keys(manualKeyDirs).length > 0 ||
+    manualXyzDir[0] !== 0 || manualXyzDir[1] !== 0 || manualXyzDir[2] !== 0;
+  if (!wasActive) return;
+  heldKeyCodes.clear();
+  shiftHeld = false;
+  manualKeyDirs = {};
+  manualXyzDir = [0, 0, 0];
+  updateDriveKeycapLights();
+  if (manualHeartbeat) { clearInterval(manualHeartbeat); manualHeartbeat = null; }
+  lastManualSig = '';
+  fetch('/api/localize/manual', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dirs: {}, xyzDir: [0, 0, 0] }),
+  }).catch(() => {});
+}
+
+// Mouse hold support on the visual XY / Space / Ctrl keycap buttons
+document.querySelectorAll('[data-hold-key]').forEach((el) => {
+  const key = el.dataset.holdKey;
+  const startHold = (e) => {
+    e.preventDefault();
+    el.blur();
+    if (!heldKeyCodes.has(key)) {
+      heldKeyCodes.add(key);
+      pushManualDirs(true);
+    }
+  };
+  const endHold = () => {
+    if (heldKeyCodes.has(key)) {
+      heldKeyCodes.delete(key);
+      pushManualDirs(true);
+    }
+  };
+  el.addEventListener('pointerdown', startHold);
+  el.addEventListener('pointerup', endHold);
+  el.addEventListener('pointerleave', endHold);
+  el.addEventListener('pointercancel', endHold);
+});
+
+window.addEventListener('blur', clearManualKeys);
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearManualKeys(); });
+
 // ------------------------------------------------------------ emergency stop
-async function triggerStop(source) {
+async function disarmAndStop(source) {
+  clearManualKeys();
+  flushPlayback();
+  if (lastAutoCalState && lastAutoCalState.active) {
+    fetch('/api/autocal/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+  }
   await fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
-  log(`STOP (${source}) — motors frozen, holding torque kept`, 'sys');
-  showCaption('■ STOPPED — all motors frozen');
+  if (health && health.mode === 'LIVE') {
+    await fetch('/api/arm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ armed: false }),
+    }).catch(() => {});
+  }
+  if (ws && ws.readyState === 1) {
+    try { ws.send(JSON.stringify({ type: 'stop_session' })); } catch {}
+  }
+  cleanupCall();
+  log(`DISARMED & STOPPED (${source}) — motors frozen, holding torque kept`, 'sys');
+  showCaption('■ DISARMED — motors frozen, voice ended');
   pollStatus();
 }
 
-$('stopBtn').addEventListener('click', () => { $('stopBtn').blur(); triggerStop('button'); });
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && document.activeElement && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+  const tag = document.activeElement && document.activeElement.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (e.code === 'Escape') {
     e.preventDefault();
-    triggerStop('spacebar');
+    disarmAndStop('escape');
+    return;
+  }
+  if (e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+    if (!shiftHeld) {
+      shiftHeld = true;
+      if (heldKeyCodes.size > 0) pushManualDirs(true);
+    }
+    return;
+  }
+  const isArrow = e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight';
+  const isZKey = e.code === 'Space' || e.code === 'ControlLeft' || e.code === 'ControlRight';
+  const isDigit = codeToMotorNum(e.code) != null;
+  if (isArrow || isZKey || isDigit) {
+    e.preventDefault();
+    if (document.activeElement && document.activeElement.tagName === 'BUTTON') {
+      document.activeElement.blur();
+    }
+    shiftHeld = Boolean(e.shiftKey);
+    const added = !heldKeyCodes.has(e.code);
+    heldKeyCodes.add(e.code);
+    if (added) pushManualDirs(true);
+    return;
+  }
+  if (lastAutoCalState && lastAutoCalState.active) {
+    if (e.code === 'Enter') {
+      e.preventDefault();
+      markAutoCalReady();
+      return;
+    }
+  }
+  if (lastLocState && lastLocState.active) {
+    if (e.code === 'Enter' || e.code === 'KeyH') {
+      e.preventDefault();
+      if (!locUiBusy) locPost('/api/localize/mark');
+    } else if (e.code === 'KeyP') {
+      e.preventDefault();
+      if (!locUiBusy) {
+        if (lastLocState.pulling) locPost('/api/localize/stop');
+        else locPost('/api/localize/pull');
+      }
+    } else if (e.code === 'KeyR' && lastLocState.pulling) {
+      e.preventDefault();
+      if (!locUiBusy) locPost('/api/localize/pause-motor', { role: 'reel' });
+    } else if (e.code === 'KeyL' && lastLocState.pulling) {
+      e.preventDefault();
+      if (!locUiBusy) locPost('/api/localize/pause-motor', { role: 'loose' });
+    }
+  } else if ((e.code === 'Enter' || e.code === 'KeyT') && lastTrimmedMotorId) {
+    e.preventDefault();
+    if (!locUiBusy) locPost('/api/localize/snap-taut', { motorId: lastTrimmedMotorId });
   }
 });
 
-// ------------------------------------------------------------------- buttons
-$('armBtn').addEventListener('click', async () => {
-  $('armBtn').blur();
-  const armed = !(health && health.armed);
-  const r = await (await fetch('/api/arm', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ armed }),
-  })).json();
-  log(`LIVE ${r.armed ? 'ARMED' : 'disarmed'}`, 'sys');
-  showCaption(r.armed ? 'LIVE ARMED' : 'LIVE disarmed');
-  pollStatus();
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+    if (shiftHeld) {
+      shiftHeld = false;
+      if (heldKeyCodes.size > 0) pushManualDirs(true);
+    }
+    return;
+  }
+  if (heldKeyCodes.has(e.code)) {
+    heldKeyCodes.delete(e.code);
+    shiftHeld = Boolean(e.shiftKey);
+    pushManualDirs(true);
+  }
 });
 
 $('holdBtn').addEventListener('click', async () => {
   heldState = !heldState;
   const r = await (await fetch('/api/tools/call', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'set_all_hold', arguments: { on: heldState } }),
+    body: JSON.stringify({ name: 'stop_all', arguments: { hold: heldState } }),
   })).json();
   $('holdBtn').textContent = 'Hold: ' + (heldState ? 'on' : 'off');
-  log('set_all_hold -> ' + JSON.stringify(r), 'sys');
+  log('stop_all -> ' + JSON.stringify(r), 'sys');
 });
 
 async function runToolButton(name, args) {
@@ -584,185 +2298,425 @@ async function runToolButton(name, args) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, arguments: args }),
   })).json();
-  log(`${name} -> ${JSON.stringify(out).slice(0, 200)}`, 'sys');
+  log(`${name} -> ${JSON.stringify(out).slice(0, 220)}`, 't');
   if (out.error) showCaption(out.error);
-  if (out.operationId) {
-    const timer = setInterval(async () => {
-      const op = await (await fetch('/api/ops/' + out.operationId)).json().catch(() => null);
-      if (!op || op.status !== 'running') {
-        clearInterval(timer);
-        log(`op ${out.operationId}: ${op ? op.status + (op.error ? ' ' + op.error : '') : '?'}`, 'sys');
-        pollStatus();
-      }
-    }, 400);
-  }
+  pollStatus();
 }
 document.querySelectorAll('[data-tool]').forEach((b) => {
   b.addEventListener('click', () => runToolButton(b.dataset.tool, JSON.parse(b.dataset.args || '{}')));
 });
 
-// --------------------------------------------------- robot cam -> Live video
-const robotImg = $('robotImg');
-const canvas = $('robotCanvas');
-const ctx = canvas.getContext('2d');
-setInterval(() => {
-  if (robotImg.complete && robotImg.naturalWidth > 0) {
-    canvas.width = robotImg.naturalWidth;
-    canvas.height = robotImg.naturalHeight;
-    try { ctx.drawImage(robotImg, 0, 0); } catch {}
-  }
-}, 200);
-const robotStream = canvas.captureStream(5);
-const robotTrack = robotStream.getVideoTracks()[0];
+// -------------------------------------------------- 24 kHz PCM audio playback
+let playCtx = null;
+let nextPlayTime = 0;
+const playingSources = new Set();
 
-// ------------------------------------------------------------------- WebRTC
-let pc = null, dc = null, micStream = null, videoSender = null, webcamStream = null;
+function ensurePlayCtx() {
+  if (!playCtx) playCtx = new AudioContext({ sampleRate: 24000 });
+  if (playCtx.state === 'suspended') playCtx.resume().catch(() => {});
+  return playCtx;
+}
+
+function flushPlayback() {
+  for (const src of playingSources) {
+    try { src.stop(); } catch {}
+  }
+  playingSources.clear();
+  nextPlayTime = 0;
+}
+
+function enqueuePcm24k(arrayBuffer) {
+  const ctx = ensurePlayCtx();
+  const int16 = new Int16Array(arrayBuffer);
+  if (!int16.length) return;
+  const audioBuf = ctx.createBuffer(1, int16.length, 24000);
+  const chan = audioBuf.getChannelData(0);
+  for (let i = 0; i < int16.length; i++) chan[i] = int16[i] / 32768;
+
+  const src = ctx.createBufferSource();
+  src.buffer = audioBuf;
+  src.connect(ctx.destination);
+  const now = ctx.currentTime;
+  const startAt = Math.max(now + 0.015, nextPlayTime);
+  nextPlayTime = startAt + audioBuf.duration;
+  playingSources.add(src);
+  src.onended = () => playingSources.delete(src);
+  src.start(startAt);
+}
+
+// -------------------------------------------------- PCM mic capture (24 kHz OpenAI / 16 kHz Gemini)
+let ws = null;
 let callActive = false;
-const voiceBtn = $('voiceBtn');
+let micStream = null;
+let micCtx = null;
+let micNode = null;
+let micTargetRate = 24000;
+let webcamStream = null;
+let videoMode = 'off'; // 'off' | 'robot' | 'webcam'
+let videoTimer = null;
+
+const armBtn = $('armBtn');
 const vidBtns = [$('vidRobot'), $('vidWebcam'), $('vidOff')];
 
-function dcSend(obj) {
-  if (dc && dc.readyState === 'open') dc.send(JSON.stringify(obj));
-}
-function announce(text) {
-  dcSend({ type: 'session.thinking.append', event_id: crypto.randomUUID(), delegation_id: null, content: text });
+function downsampleToInt16(float32, inputRate, targetRate = 16000) {
+  if (inputRate === targetRate) {
+    const out = new Int16Array(float32.length);
+    for (let i = 0; i < float32.length; i++) {
+      const s = Math.max(-1, Math.min(1, float32[i]));
+      out[i] = s < 0 ? s * 32768 : s * 32767;
+    }
+    return out;
+  }
+  const ratio = inputRate / targetRate;
+  const newLen = Math.max(1, Math.floor(float32.length / ratio));
+  const out = new Int16Array(newLen);
+  for (let i = 0; i < newLen; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(float32.length, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    let count = 0;
+    for (let j = start; j < end; j++) { sum += float32[j]; count++; }
+    const avg = count ? sum / count : float32[start] || 0;
+    const s = Math.max(-1, Math.min(1, avg));
+    out[i] = s < 0 ? s * 32768 : s * 32767;
+  }
+  return out;
 }
 
-let transcriptBuf = '';
-let transcriptAt = 0;
-function noteUserText(text) {
-  const now = Date.now();
-  if (now - transcriptAt > 4000) transcriptBuf = '';
-  transcriptAt = now;
-  transcriptBuf = (transcriptBuf + ' ' + text).slice(-300);
-  if (/\b(stop|halt|freeze|seis|pysäyt|lopeta)\b/i.test(transcriptBuf)) {
-    triggerStop('voice');
-    transcriptBuf = '';
+async function startMicStreaming() {
+  micStream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+  micCtx = new AudioContext();
+  if (micCtx.state === 'suspended') await micCtx.resume();
+  const src = micCtx.createMediaStreamSource(micStream);
+  const inputRate = micCtx.sampleRate;
+
+  // Prefer AudioWorklet; fall back cleanly to ScriptProcessorNode if needed.
+  if (micCtx.audioWorklet) {
+    const workletSrc = `
+      class PcmCapture extends AudioWorkletProcessor {
+        constructor() { super(); this._buf = []; this._len = 0; }
+        process(inputs) {
+          const ch = inputs[0] && inputs[0][0];
+          if (ch && ch.length) {
+            this._buf.push(new Float32Array(ch));
+            this._len += ch.length;
+            if (this._len >= 2400) {
+              const out = new Float32Array(this._len);
+              let off = 0;
+              for (const b of this._buf) { out.set(b, off); off += b.length; }
+              this._buf = []; this._len = 0;
+              this.port.postMessage(out, [out.buffer]);
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('pcm-capture', PcmCapture);
+    `;
+    const blobUrl = URL.createObjectURL(new Blob([workletSrc], { type: 'application/javascript' }));
+    try {
+      await micCtx.audioWorklet.addModule(blobUrl);
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+    const worklet = new AudioWorkletNode(micCtx, 'pcm-capture');
+    worklet.port.onmessage = (e) => {
+      if (!ws || ws.readyState !== 1) return;
+      const pcm = downsampleToInt16(e.data, inputRate, micTargetRate);
+      ws.send(pcm.buffer);
+    };
+    const muteGain = micCtx.createGain();
+    muteGain.gain.value = 0;
+    src.connect(worklet);
+    worklet.connect(muteGain);
+    muteGain.connect(micCtx.destination);
+    micNode = worklet;
+  } else {
+    const proc = micCtx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = (e) => {
+      if (!ws || ws.readyState !== 1) return;
+      const pcm = downsampleToInt16(e.inputBuffer.getChannelData(0), inputRate, micTargetRate);
+      ws.send(pcm.buffer);
+    };
+    const muteGain = micCtx.createGain();
+    muteGain.gain.value = 0;
+    src.connect(proc);
+    proc.connect(muteGain);
+    muteGain.connect(micCtx.destination);
+    micNode = proc;
   }
 }
+
+function stopVideoStream() {
+  if (videoTimer) { clearInterval(videoTimer); videoTimer = null; }
+  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; }
+  $('selfview').style.display = 'none';
+  videoMode = 'off';
+}
+
+function sendCanvasFrame(sourceEl, w, h) {
+  if (!ws || ws.readyState !== 1 || !w || !h) return;
+  const maxDim = 640;
+  const scale = Math.min(1, maxDim / Math.max(w, h));
+  const cw = Math.max(64, Math.round(w * scale));
+  const ch = Math.max(64, Math.round(h * scale));
+  const canvas = $('vidCanvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  try {
+    ctx.drawImage(sourceEl, 0, 0, cw, ch);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    const b64 = dataUrl.split(',')[1];
+    if (b64) ws.send(JSON.stringify({ type: 'video_frame', data: b64 }));
+  } catch {}
+}
+
+function setVideoMode(mode) {
+  stopVideoStream();
+  videoMode = mode;
+  if (mode === 'robot') {
+    const img = $('robotImg');
+    log('Gemini video: robot downward camera (1 fps)', 'sys');
+    videoTimer = setInterval(() => {
+      if (img.complete && img.naturalWidth > 0) sendCanvasFrame(img, img.naturalWidth, img.naturalHeight);
+    }, 1000);
+  } else if (mode === 'webcam') {
+    navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } }).then((stream) => {
+      webcamStream = stream;
+      const vid = $('selfview');
+      vid.srcObject = stream;
+      vid.style.display = 'block';
+      log('Gemini video: operator webcam (1 fps)', 'sys');
+      videoTimer = setInterval(() => {
+        if (vid.videoWidth > 0) sendCanvasFrame(vid, vid.videoWidth, vid.videoHeight);
+      }, 1000);
+    }).catch((e) => log('webcam failed: ' + e.message, 'sys'));
+  } else {
+    log('Gemini video: off', 'sys');
+  }
+}
+
+$('vidRobot').addEventListener('click', () => setVideoMode('robot'));
+$('vidWebcam').addEventListener('click', () => setVideoMode('webcam'));
+$('vidOff').addEventListener('click', () => setVideoMode('off'));
 
 function setCallUi(on) {
   callActive = on;
-  voiceBtn.textContent = on ? '🎙 End voice' : '🎙 Voice';
-  voiceBtn.classList.toggle('on', on);
-  voiceBtn.disabled = false;
+  aiBusy = false;
+  syncArmButton();
   vidBtns.forEach((b) => (b.disabled = !on));
   $('typedSend').disabled = !on;
 }
 
-async function setVideoTrack(track, label) {
-  if (!videoSender) return;
-  try {
-    await videoSender.replaceTrack(track || null);
-    log('Live video: ' + label, 'sys');
-    announce(track ? `The caller is now sharing ${label}.` : 'The caller stopped sharing video.');
-  } catch (e) {
-    log('video replace failed: ' + e.message, 'sys');
-  }
+function cleanupCall() {
+  stopVideoStream();
+  flushPlayback();
+  if (micNode) { try { micNode.disconnect(); } catch {} micNode = null; }
+  if (micCtx) { try { micCtx.close(); } catch {} micCtx = null; }
+  if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  if (ws) { try { ws.close(); } catch {} ws = null; }
+  setCallUi(false);
 }
 
-$('typedSend').addEventListener('click', async () => {
+$('typedSend').addEventListener('click', () => {
   const text = $('typedInput').value.trim();
-  if (!text) return;
+  if (!text || !ws || ws.readyState !== 1) return;
   $('typedInput').value = '';
-  fetch('/api/typed-context', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }).catch(() => {});
-  dcSend({ type: 'session.thinking.append', event_id: crypto.randomUUID(), delegation_id: null, content: `The caller typed: "${text}". Reply aloud now, briefly.` });
+  ws.send(JSON.stringify({ type: 'text', text }));
   log('You (typed): ' + text, 'u');
   showCaption('You: ' + text);
 });
 $('typedInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('typedSend').click(); });
 
-$('vidRobot').addEventListener('click', async () => {
-  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; $('selfview').style.display = 'none'; }
-  await setVideoTrack(robotTrack, 'the robot downward camera view');
+async function applyLiveConfig() {
+  const payload = {
+    model: $('modelSelect').value,
+    voice: $('voiceSelect').value,
+    thinkingLevel: $('thinkingSelect').value,
+  };
+  syncThinkButton(payload.thinkingLevel);
+  await fetch('/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+  if (callActive && ws && ws.readyState === 1) {
+    flushPlayback();
+    ws.send(JSON.stringify({ type: 'reconfigure', ...payload }));
+    log(`Reconnecting AI session (thinking=${payload.thinkingLevel}, model=${payload.model}, voice=${payload.voice})…`, 'sys');
+    showCaption(`Applying thinking: ${payload.thinkingLevel}…`);
+  } else {
+    log(`Thinking set to ${payload.thinkingLevel}`, 'sys');
+    showCaption(`🧠 Thinking: ${payload.thinkingLevel}`);
+  }
+}
+$('thinkingSelect').addEventListener('change', applyLiveConfig);
+$('modelSelect').addEventListener('change', applyLiveConfig);
+$('voiceSelect').addEventListener('change', applyLiveConfig);
+
+const THINK_CYCLE = ['OFF', 'LOW', 'MEDIUM', 'HIGH'];
+$('thinkBtn').addEventListener('click', () => {
+  $('thinkBtn').blur();
+  const cur = String($('thinkingSelect').value || 'LOW').toUpperCase();
+  const idx = THINK_CYCLE.indexOf(cur);
+  const next = THINK_CYCLE[(idx + 1) % THINK_CYCLE.length];
+  $('thinkingSelect').value = next;
+  applyLiveConfig();
 });
 
-$('vidWebcam').addEventListener('click', async () => {
-  try {
-    webcamStream = await navigator.mediaDevices.getUserMedia({ video: true });
-    $('selfview').srcObject = webcamStream;
-    $('selfview').style.display = 'block';
-    await setVideoTrack(webcamStream.getVideoTracks()[0], 'the operator webcam');
-  } catch (e) { log('webcam failed: ' + e.message, 'sys'); }
-});
-
-$('vidOff').addEventListener('click', async () => {
-  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; $('selfview').style.display = 'none'; }
-  await setVideoTrack(null, 'off');
-});
-
-function cleanupCall() {
-  try { dc && dc.close(); } catch {}
-  try { pc && pc.close(); } catch {}
-  if (micStream) micStream.getTracks().forEach((t) => t.stop());
-  if (webcamStream) { webcamStream.getTracks().forEach((t) => t.stop()); webcamStream = null; }
-  $('selfview').style.display = 'none';
-  $('remoteAudio').srcObject = null;
-  dc = null; pc = null; videoSender = null;
-  setCallUi(false);
+function stopAiOnly(reason = 'user') {
+  if (ws && ws.readyState === 1) {
+    try { ws.send(JSON.stringify({ type: 'stop_session' })); } catch {}
+  }
+  cleanupCall();
+  log(`AI voice assistant turned OFF (${reason}) — motors remain in current arm state`, 'sys');
+  showCaption('🎙 AI Voice Assistant OFF (manual/localization mode)');
+  pollStatus();
 }
 
-voiceBtn.addEventListener('click', async () => {
-  voiceBtn.blur();
-  if (callActive) {
-    try { await fetch('/api/live/close', { method: 'POST' }); } catch {}
-    cleanupCall();
-    log('call ended', 'sys');
-    showCaption('Voice ended');
+async function startAiAssistant() {
+  if (callActive || aiBusy) return;
+  aiBusy = true;
+  syncArmButton();
+  try {
+    ensurePlayCtx();
+    await startMicStreaming();
+
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${location.host}/ws/live`);
+    ws.binaryType = 'arraybuffer';
+
+    ws.addEventListener('open', () => {
+      ws.send(JSON.stringify({
+        type: 'start',
+        model: $('modelSelect').value,
+        voice: $('voiceSelect').value,
+        thinkingLevel: $('thinkingSelect').value,
+      }));
+    });
+
+    ws.addEventListener('message', (ev) => {
+      if (ev.data instanceof ArrayBuffer) {
+        enqueuePcm24k(ev.data);
+        return;
+      }
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === 'setup_complete') {
+        setCallUi(true);
+        micTargetRate = Number(msg.inputSampleRate) || (/^gpt-realtime/i.test(msg.model || '') ? 24000 : 16000);
+        const tl = msg.thinkingLevel || $('thinkingSelect').value;
+        syncThinkButton(tl);
+        $('geminiPill').textContent = msg.provider === 'openai-realtime'
+          ? `OPENAI · ${msg.model}`
+          : `GEMINI · ${tl}`;
+        log(`AI Live ready (${msg.model}, think=${tl}, voice=${msg.voice}, ${micTargetRate}Hz, ${msg.tools} direct tools)`, 'sys');
+        showCaption(`🎙 AI ON (${msg.model} · think=${tl})`);
+        pollStatus();
+      } else if (msg.type === 'reconnecting') {
+        log(`↻ ${msg.reason || 'Rotating live session…'}`, 'sys');
+        showCaption('↻ Seamlessly resuming live session…');
+      } else if (msg.type === 'resumed') {
+        setCallUi(true);
+        if (msg.inputSampleRate) micTargetRate = Number(msg.inputSampleRate);
+        log(`✓ Live session resumed continuously (#${msg.resumptions || 1})`, 'sys');
+        showCaption('✓ Live session resumed — continuing autonomously');
+        pollStatus();
+      } else if (msg.type === 'interrupted') {
+        flushPlayback();
+      } else if (msg.type === 'transcript') {
+        if (msg.role === 'user') {
+          log('You: ' + msg.text, 'u');
+          showCaption('You: ' + msg.text);
+        } else {
+          log('AI: ' + msg.text, 'a');
+          showCaption(msg.text);
+        }
+      } else if (msg.type === 'cost_update' && msg.cost) {
+        renderCostPill(msg.cost);
+      } else if (msg.type === 'model_text') {
+        log('AI (text): ' + msg.text, 'a');
+        showCaption(msg.text);
+      } else if (msg.type === 'tool_start') {
+        log(`→ ${msg.name}(${JSON.stringify(msg.args || {})})`, 't');
+        showCaption(`Running ${msg.name}…`);
+      } else if (msg.type === 'tool_done') {
+        const err = msg.output && msg.output.error ? ` ERR: ${msg.output.error}` : '';
+        log(`✓ ${msg.name} (${msg.ms} ms)${err}`, 't');
+        pollStatus();
+      } else if (msg.type === 'guardrail_stop') {
+        flushPlayback();
+        log('■ Voice STOP guardrail cancelled active motion', 'sys');
+        showCaption('■ STOPPED (voice guardrail)');
+      } else if (msg.type === 'error') {
+        log('AI error: ' + msg.message, 'sys');
+        showCaption(msg.message);
+        stopAiOnly('error');
+      } else if (msg.type === 'closed') {
+        log(`AI closed (${msg.code}): ${msg.reason}`, 'sys');
+        showCaption(`AI closed: ${msg.reason}`);
+        stopAiOnly('closed');
+      }
+    });
+
+    ws.addEventListener('close', () => {
+      if (callActive) stopAiOnly('ws_close');
+    });
+    ws.addEventListener('error', () => {
+      log('Local WebSocket error', 'sys');
+      stopAiOnly('ws_error');
+    });
+  } catch (e) {
+    log('AI start failed: ' + e.message, 'sys');
+    showCaption('AI start failed: ' + e.message);
+    stopAiOnly('start_failed');
+  }
+}
+
+$('aiBtn').addEventListener('click', () => {
+  $('aiBtn').blur();
+  if (callActive) stopAiOnly('button');
+  else startAiAssistant();
+});
+
+armBtn.addEventListener('click', async () => {
+  armBtn.blur();
+  const isLive = health && health.mode === 'LIVE';
+  if (!isLive) {
+    showCaption('SIM mode is always armed');
     return;
   }
-  voiceBtn.disabled = true;
+  if (health && health.armed) {
+    await disarmAndStop('button');
+    return;
+  }
+  armBusy = true;
+  syncArmButton();
   try {
-    pc = new RTCPeerConnection();
-    pc.addEventListener('track', (e) => {
-      const a = $('remoteAudio');
-      a.srcObject = new MediaStream([e.track]);
-      a.play().catch(() => {});
-    });
-
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    micStream.getTracks().forEach((t) => pc.addTrack(t));
-
-    const transceiver = pc.addTransceiver('video', { direction: 'sendonly' });
-    videoSender = transceiver.sender;
-
-    dc = pc.createDataChannel('oai-events');
-    dc.addEventListener('message', (e) => {
-      let msg;
-      try { msg = JSON.parse(e.data); } catch { return; }
-      if (msg.type === 'session.started') { log('voice session started', 'sys'); showCaption('🎙 Voice live — speak or press Space to stop'); }
-      else if (msg.type === 'session.input_transcript.delta' && msg.delta) { log('You: ' + msg.delta, 'u'); noteUserText(msg.delta); }
-      else if (msg.type === 'session.output_transcript.delta' && msg.delta) { log('Live: ' + msg.delta, 'a'); showCaption(msg.delta); }
-      else if (msg.type === 'error') { log('Live error: ' + JSON.stringify(msg.error).slice(0, 220), 'sys'); showCaption('Live error'); }
-    });
-
-    await pc.setLocalDescription(await pc.createOffer());
-    await new Promise((resolve) => {
-      if (pc.iceGatheringState === 'complete') return resolve();
-      const to = setTimeout(resolve, 2500);
-      pc.addEventListener('icegatheringstatechange', () => {
-        if (pc.iceGatheringState === 'complete') { clearTimeout(to); resolve(); }
-      });
-    });
-
-    const res = await fetch('/api/session', {
+    const r = await (await fetch('/api/arm', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sdp: pc.localDescription.sdp }),
-    });
-    const result = await res.json();
-    if (!res.ok) throw new Error(result.error || ('session HTTP ' + res.status));
-    const answerSdp = result.transport && result.transport.sdp;
-    if (!answerSdp) throw new Error('no SDP answer from server');
-    await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
-    setCallUi(true);
-    log('connected — press Space anytime to freeze motors', 'sys');
+      body: JSON.stringify({ armed: true }),
+    })).json();
+    if (!r.armed) throw new Error('Could not arm LIVE');
+    log('LIVE MOTORS ARMED (manual/localization ready — toggle AI: ON whenever you want voice)', 'sys');
+    showCaption('⚡ Motors ARMED — ready for localization or manual control (click AI: OFF to enable voice)');
   } catch (e) {
-    log('start failed: ' + e.message, 'sys');
-    showCaption('Voice failed: ' + e.message);
-    cleanupCall();
+    log('Arm failed: ' + e.message, 'sys');
+    showCaption('Arm failed: ' + e.message);
+  } finally {
+    armBusy = false;
+    pollStatus();
   }
 });
 
+refreshModels();
 pollStatus();
 </script>
 </body>
