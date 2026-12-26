@@ -5,41 +5,34 @@
     "closed_jl_vs_deck_mm3": 0.0,
     "open_jr_vs_deck_mm3": 0.0,
     "open_jl_vs_deck_mm3": 0.0,
-    "tool_lock_jr_vs_coupler_mm3": 0.0,
-    "tool_lock_jl_vs_coupler_mm3": 0.0,
-    "tuna_can_vs_dock_mm3": 0.0,
-    "cdpr_insert_jr_vs_dock_mm3": 0.0,
-    "cdpr_insert_jl_vs_dock_mm3": 0.0,
-    "cdpr_insert_deck_vs_dock_mm3": 0.0,
-    "cdpr_insert_jr_vs_can_mm3": 0.0,
-    "tin_riser_vs_dock_mm3": 0.0
+    "tool_lock_jr_vs_spoon_mm3": 0.0,
+    "tool_lock_jl_vs_spoon_mm3": 0.0,
+    "tool_lock_jr_vs_knife_mm3": 0.0,
+    "tool_lock_jr_vs_whisk_mm3": 0.0,
+    "tuna_can_vs_dual_dock_mm3": 0.0,
+    "tall_tin_vs_dual_dock_mm3": 0.0,
+    "cdpr_tuna_jr_vs_dock_mm3": 0.0,
+    "cdpr_tuna_jl_vs_dock_mm3": 0.0,
+    "cdpr_tuna_jr_vs_can_mm3": 0.0,
+    "cdpr_tin_jr_vs_dock_mm3": 0.0,
+    "spoon_inside_pesto_jar_mm3": 0.0,
+    "jaws_clear_pesto_mouth_mm3": 0.0
   },
   "specs": {
+    "core_printed_part_count": 5,
+    "total_printed_part_count_with_3_tools": 8,
+    "non_printed_parts": "STS3215 + horn + ESP32-CAM only (zero extra metal/fasteners)",
     "cdpr_8cable_lugs_mm": [
       46.0,
       62.0,
       5.0
     ],
-    "cdpr_deck_bbox_mm": [
-      104.0,
-      136.0,
-      49.0
-    ],
-    "desk_dock_bbox_mm": [
-      96.0,
-      118.0,
-      52.3
-    ],
-    "tool_coupler_bbox_mm": [
-      42.3,
-      28.0,
-      40.0
-    ],
-    "max_jaw_opening_mm": 92.0,
-    "dock_side_jaw_clearance_mm": 18.6,
-    "est_cdpr_printed_petg_g": 142.7,
-    "est_total_suspended_mass_g": 207.7,
-    "est_desk_dock_petg_g": 47.4
+    "est_suspended_mass_g": 208.0,
+    "est_dual_dock_petg_g": 69.0,
+    "spoon_bowl_width_mm": 22.0,
+    "spoon_reach_below_jaws_mm": 118.0,
+    "pesto_jar_neck_id_mm": 44.0,
+    "pesto_neck_side_clearance_mm": 11.0
   },
   "failed": []
 }

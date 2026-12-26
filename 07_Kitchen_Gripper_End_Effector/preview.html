@@ -85,8 +85,8 @@
 
   <div class="hud-top">
     <div class="title-card">
-      <h1>CDPR 05 · Compact 8-Cable Kitchen Gripper</h1>
-      <p>104×136 mm Deck (±46, ±62, ±5) · STS3215 + ESP32-CAM · ~208 g Suspended · Open-Side Dock</p>
+      <h1>CDPR 05 · Minimal 100%-Printed Kitchen Gripper</h1>
+      <p>5 Core Printed Parts · 104×136 mm (±46, ±62, ±5) · Dual-Can Dock · Ø44 mm Pesto-Jar Spoon</p>
     </div>
 
     <div class="pill-stack">
@@ -101,7 +101,7 @@
         <button class="pill mode-btn active" data-mode="tuna">Tuna Can</button>
         <button class="pill mode-btn" data-mode="tin">Tall Tin Can</button>
         <button class="pill mode-btn" data-mode="knife">Knife</button>
-        <button class="pill mode-btn" data-mode="spoon">Spoon</button>
+        <button class="pill mode-btn" data-mode="spoon">Jar Spoon</button>
         <button class="pill mode-btn" data-mode="whisk">Whisk</button>
       </div>
     </div>
@@ -128,9 +128,9 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      renderer.outputEncoding = THREE.sRGBEncoding;
+      if (THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.05;
+      renderer.toneMappingExposure = 1.15;
       container.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
@@ -139,8 +139,8 @@
       const orthoCam = new THREE.OrthographicCamera(-frustumHalf * aspect0, frustumHalf * aspect0, frustumHalf, -frustumHalf, -1200, 2400);
       const espCam = new THREE.PerspectiveCamera(52, aspect0, 2, 1600);
 
-      scene.add(new THREE.HemisphereLight(0xffffff, 0xd8e1e6, 0.84));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 0.90);
+      scene.add(new THREE.HemisphereLight(0xffffff, 0xd8e1e6, 1.85));
+      const keyLight = new THREE.DirectionalLight(0xffffff, 2.25);
       keyLight.position.set(220, 340, 220);
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(2048, 2048);
@@ -148,7 +148,7 @@
       keyLight.shadow.camera.top = 260; keyLight.shadow.camera.bottom = -260;
       keyLight.shadow.bias = -0.0005;
       scene.add(keyLight);
-      const fill = new THREE.DirectionalLight(0xe4f0ff, 0.36); fill.position.set(-240, 140, -180); scene.add(fill);
+      const fill = new THREE.DirectionalLight(0xe8f3ff, 1.05); fill.position.set(-240, 160, -180); scene.add(fill);
 
       const cad = window.CompactCdprCAD.buildSystemScene();
       scene.add(cad.root);
@@ -220,11 +220,13 @@
         if (instant) explodeVal = explodeGoal;
 
         if (view === 'assembly') {
-          if (isTool) { camGoal.target.set(0, 128, 12); camGoal.theta = 0.72; camGoal.phi = 1.10; camGoal.zoom = 1.02; }
+          if (currentMode === 'spoon') { camGoal.target.set(0, 128, 0); camGoal.theta = 0.72; camGoal.phi = 1.12; camGoal.zoom = 0.74; }
+          else if (isTool) { camGoal.target.set(0, 128, 12); camGoal.theta = 0.72; camGoal.phi = 1.10; camGoal.zoom = 1.02; }
           else if (isTall) { camGoal.target.set(0, 92, 0); camGoal.theta = 0.72; camGoal.phi = 1.08; camGoal.zoom = 0.90; }
-          else { camGoal.target.set(0, 60, 0); camGoal.theta = 0.70; camGoal.phi = 1.08; camGoal.zoom = 1.14; }
+          else { camGoal.target.set(0, 62, 0); camGoal.theta = 0.70; camGoal.phi = 1.08; camGoal.zoom = 1.12; }
         } else if (view === 'action') {
-          if (isTool) { camGoal.target.set(0, 134, 4); camGoal.theta = 0.66; camGoal.phi = 1.14; camGoal.zoom = 1.65; }
+          if (currentMode === 'spoon') { camGoal.target.set(0, 82, 0); camGoal.theta = 0.76; camGoal.phi = 1.16; camGoal.zoom = 1.25; }
+          else if (isTool) { camGoal.target.set(0, 134, 4); camGoal.theta = 0.66; camGoal.phi = 1.14; camGoal.zoom = 1.65; }
           else { camGoal.target.set(0, 68, 0); camGoal.theta = 0.78; camGoal.phi = 1.12; camGoal.zoom = 1.52; }
         } else if (view === 'top') {
           camGoal.target.set(0, 60, 0); camGoal.theta = 0.0; camGoal.phi = 0.05; camGoal.zoom = 1.12;
@@ -238,7 +240,7 @@
         currentMode = mode;
         document.querySelectorAll('#modePills .pill').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
         if (!keepU) {
-          scrubU = (mode === 'tuna' || mode === 'tin') ? 0.30 : 0.42;
+          scrubU = (mode === 'tuna' || mode === 'tin') ? 0.30 : (mode === 'spoon' ? 0.65 : 0.42);
           slider.value = Math.round(scrubU * 1000);
         }
         applyView(currentView, instant);

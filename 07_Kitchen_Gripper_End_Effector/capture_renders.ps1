@@ -11,9 +11,9 @@ $shots = @(
   @{ name = "assembly.png";        q = "?mode=tuna&view=assembly&u=0.30" },
   @{ name = "action_peel.png";     q = "?mode=tuna&view=action&u=0.84" },
   @{ name = "espcam_pulltab.png";  q = "?mode=tuna&view=espcam&u=0.58" },
-  @{ name = "top_plan.png";        q = "?mode=tuna&view=top&u=0.30" },
+  @{ name = "spoon_pesto_jar.png"; q = "?mode=spoon&view=assembly&u=0.65" },
+  @{ name = "espcam_spoon.png";    q = "?mode=spoon&view=espcam&u=0.65" },
   @{ name = "tool_knife_lock.png"; q = "?mode=knife&view=action&u=0.42" },
-  @{ name = "espcam_knife.png";    q = "?mode=knife&view=espcam&u=0.42" },
   @{ name = "tall_tin.png";        q = "?mode=tin&view=assembly&u=0.30" },
   @{ name = "explode.png";         q = "?mode=tuna&view=explode&u=0.30" }
 )

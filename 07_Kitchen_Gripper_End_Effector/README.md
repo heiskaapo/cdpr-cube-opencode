@@ -1,73 +1,57 @@
-# CDPR 05 · Compact 8-Cable Universal Kitchen Gripper & Desk Dock
+# CDPR 05 · Minimal 100%-Printed 8-Cable Kitchen Gripper System
 
-Replaces the `202 mm` OnePlus 8 phone cradle on `cdpr-robot` with a compact, lightweight 8-cable universal parallel-jaw gripper (**~208 g total suspended mass**, down from ~468 g) that handles cans, opens pull-tab tuna/tin cans via a compact open-side desk dock, and locks rigidly in 6-DOF onto custom-handled kitchen tools (**Knife, Spoon, Whisk**).
+Minimum-part, **100% 3D-printed** end-effector, monolithic dual-can desk dock, and narrow-jar kitchen tools for `cdpr-robot`. Uses **zero non-printed hardware** beyond your existing **Feetech STS3215** (+ kit horn) and **AI-Thinker ESP32-CAM**, while keeping the exact `(±46, ±62, ±5) mm` 8-cable deck and `22°`-tilted ESP32-CAM sight-line unchanged.
 
-[Open offline 3D studio viewer](preview.html) (`Assembly`, translucent `Drive / Action`, `Top Plan`, live **`ESP32-CAM POV`**, `Explode`, mode switcher, and kinematic scrub bar).
+[Open offline 3D viewer](preview.html) (`Assembly`, translucent `Drive / Action`, `Top Plan`, live **`ESP32-CAM POV`**, `Explode`, and mode switcher: `Tuna Can`, `Tall Tin Can`, `Knife`, `Jar Spoon`, `Whisk`).
 
 ---
 
 ## Visual Verification Renders
 
-### 8-Cable Assembly & Open-Side Desk Can-Opening Dock
+### 1-Piece Dual-Can Dock & 8-Cable Assembly
 ![CDPR Assembly View](renders/assembly.png)
 
-### Drive Internals & 8-Cable Vertical Pull-Tab Peel
+### Vertical 8-Cable Pull-Tab Peel & ESP32-CAM Pull-Tab POV
 ![Action Peel View](renders/action_peel.png)
-
-### Live ESP32-CAM OV2640 Sight-Lines (Pull-Tab & Knife Blade)
 ![ESP32-CAM Pull-Tab POV](renders/espcam_pulltab.png)
-![ESP32-CAM Knife POV](renders/espcam_knife.png)
 
-### Top Plan, 6-DOF Tool Lock, Tall Tin Riser & Exploded View
-![Top Plan View](renders/top_plan.png)
-![Knife 6-DOF Lock](renders/tool_knife_lock.png)
-![Tall Tin Can Adapter](renders/tall_tin.png)
+### Narrow Finnish Pesto / Santa Maria Jar Spoon (`22 mm` wide, `118 mm` reach)
+![Jar Spoon Inside Ø44 mm Pesto Jar](renders/spoon_pesto_jar.png)
+![ESP32-CAM Jar Spoon POV](renders/espcam_spoon.png)
+
+### 1-Piece Printed Serrated Knife, Tall Tin Can Mode & Exploded Stack
+![Serrated Knife Lock](renders/tool_knife_lock.png)
+![Tall Tin Can In Dual Dock](renders/tall_tin.png)
 ![Exploded Assembly](renders/explode.png)
 
 ---
 
-## Hardware & CDPR Integration Specs
+## Minimal 3D-Printable Part Set (`print/`, 5 Core + 3 Tools = 8 STLs)
 
-- **8-Cable Lug Coordinates:** `(±46.0, ±62.0, ±5.0) mm` (`104 × 136 mm` deck — identical to `09_ESP32CAM_Tuna_Can_Opener`; update `halfXMm: 46, halfYMm: 62` in `motor_cli/robot_kinematics.json`).
-- **Actuator:** `1×` Feetech **STS3215** mounted vertically across `Z = 0` for balanced CoM, using only the supplied Ø 20 mm horn + 4× M3×6 screws to drive a printed `M2.0 12T` pinion and opposing dovetail racks (`0.4–92.0 mm` jaw opening, zero metal linear rails).
-- **Camera:** `1×` **AI-Thinker ESP32-CAM** (`40.5 × 27.0 mm`) in the open front bay pitched `22°` toward the jaws — unobstructed view of fingertips, pull-tab, can rim, and tool tips.
-- **Mass Estimate:** `142.7 g` PETG + `55 g` STS3215 + `10 g` ESP32-CAM ≈ **`207.7 g` suspended** (desk dock: `47.4 g` PETG, `96 × 118 × 52.3 mm`).
-- **Open-Side Desk Dock:** Front compliant over-rim snap-latch (`X ∈ [-13, +13]`) + rear over-rim hold-down hook (`X ∈ [-23, +23]`) leave Left/Right sides 100% open (`18.6 mm/side` clearance for downward CDPR jaws).
+All parts are oriented for PETG (`0.4 mm` nozzle, `0.2 mm` layers, 4 perimeters; fits `180 × 180 mm` Prusa MINI bed). **No supports ever touch sliding dovetails or 6-DOF locking faces.**
+
+| STL File | Group | Function | Orientation & Support Note |
+|---|---|---|---|
+| [`print/01_cdpr_deck.stl`](print/01_cdpr_deck.stl) | Core (1/5) | 1-piece `104×136 mm` 8-cable deck (`±46, ±62, ±5`) + ESP32-CAM snap bay + twin 45° dovetail tracks | Upside-down on `Z = 0`; **0 supports on dovetail tracks** (light bed support on exterior camera underside only) |
+| [`print/02_drive_pinion.stl`](print/02_drive_pinion.stl) | Core (2/5) | Printed M2.0 12T pinion (bolts onto STS3215 Ø 20 horn) | Flat on `Z = 0`, 100% infill, **0 supports** |
+| [`print/03_jaw_right.stl`](print/03_jaw_right.stl) | Core (3/5) | 1-piece front dovetail slider + concave cradle + 6-DOF keyway + printed pry tip | Outer wall flat on `Z = 0`, 40% infill, **0 supports on sliding/locking faces** |
+| [`print/04_jaw_left.stl`](print/04_jaw_left.stl) | Core (4/5) | 1-piece rear dovetail slider + tie beam + concave cradle + 6-DOF keyway + printed pry tip | Outer wall flat on `Z = 0`, 40% infill, **0 supports on sliding/locking faces** |
+| [`print/05_desk_can_dock_dual.stl`](print/05_desk_can_dock_dual.stl) | Core (5/5) | **Monolithic 1-piece dual-tier dock:** holds `Ø 83–85.5 × 40 mm` tuna cans, `Ø 73 × 110 mm` tall tin cans, and centers `Ø 66 mm` pesto/salsa jars (no separate risers or rings) | Flat on `Z = 0`, 25% infill; tree support under static upper/lower rim hooks only |
+| [`print/06_tool_jar_spoon.stl`](print/06_tool_jar_spoon.stl) | Tool (1/3) | 1-piece narrow spoon (`22 × 34 mm` bowl, `118 mm` reach below jaws, T-ribbed stem) — clears `Ø 44 mm` pesto jars (`+11 mm/side`) and `Ø 54 mm` Santa Maria salsa jars (`+16 mm/side`) | Side flat on `Z = 0`, 40% infill; tree support under exterior bowl only (**0 supports on 6-DOF wings**) |
+| [`print/07_tool_serrated_knife.stl`](print/07_tool_serrated_knife.stl) | Tool (2/3) | 1-piece printed serrated PETG knife (stiffened spine + 7 scalloped teeth) | Side flat on `Z = 0`, 40% infill, **0 supports on 6-DOF wings** |
+| [`print/08_tool_printed_whisk.stl`](print/08_tool_printed_whisk.stl) | Tool (3/3) | 1-piece printed 4-tine PETG cage whisk (`3.2 mm` oval hoops, zero steel wire) | Coupler flat on `Z = 0`, 40% infill; exterior tree supports on upper hoop tips |
+| [`assembly.step`](assembly.step) | CAD | Complete multi-part assembly (STEP) | Reference / editing |
 
 ---
 
 ## Exact B-Rep Verification (`design.py`)
 
-All **13/13** OpenCASCADE boolean interference checks passed at **`0.0000 mm³`** ([verification_report.json](verification_report.json)):
-- Closed/open jaw strokes vs deck and opposing jaw: `0.0000 mm³`
-- Rigid 6-DOF tool lock (`s = 13.0 mm`): `0.0000 mm³`
-- Tuna can seated in dock & downward CDPR jaw insertion (`s = 41.6 mm`): `0.0000 mm³`
-- Tall tin-can riser vs desk dock: `0.0000 mm³`
+All **17/17** OpenCASCADE boolean checks passed at **`0.0000 mm³`** ([verification_report.json](verification_report.json)):
+- Closed/open jaw strokes, 6-DOF lock on all 3 tools, tuna & tall tin cans in monolithic dual dock, CDPR insertion clearance, and **spoon dipped to bottom of a `Ø 44 mm` inner-neck Finnish pesto jar** (`+11.0 mm/side` neck clearance, jaws completely clear of jar rim).
+- **Estimated mass:** **`208.0 g`** total suspended (`143 g` PETG + `55 g` STS3215 + `10 g` ESP32-CAM); **`69.0 g`** PETG for the monolithic dual-tier desk dock.
 
----
+## Practical Limits (100%-Printed Material Trade-Offs)
 
-## 3D-Printable Files (`print/`, Flat on Z = 0)
-
-All parts are oriented flat on `Z = 0` for support-free PETG printing (`0.4 mm` nozzle, `0.2 mm` layers, 4 perimeters; fits `180 × 180 mm` Prusa MINI bed):
-
-| File | Qty | Part | Suggested Infill |
-|---|---:|---|---:|
-| [`print/01_cdpr_deck.stl`](print/01_cdpr_deck.stl) | 1 | 8-cable deck + dovetail slide tracks + ESP32-CAM bay | 25% |
-| [`print/02_drive_pinion.stl`](print/02_drive_pinion.stl) | 1 | M2.0 12T spur pinion (bolts to STS3215 Ø 20 horn) | 100% |
-| [`print/03_jaw_right.stl`](print/03_jaw_right.stl) | 1 | Right multi-zone finger + front dovetail slider | 40% |
-| [`print/04_jaw_left.stl`](print/04_jaw_left.stl) | 1 | Left multi-zone finger + rear dovetail slider | 40% |
-| [`print/05_tool_coupler.stl`](print/05_tool_coupler.stl) | 3 | Universal 6-DOF tool handle adapter (Knife / Spoon / Whisk) | 40% |
-| [`print/06_desk_can_dock.stl`](print/06_desk_can_dock.stl) | 1 | Open-side desk can-opening dock (Ø 83–85.5 mm tuna can) | 25% |
-| [`print/07_desk_tin_riser.stl`](print/07_desk_tin_riser.stl) | 1 | Optional tall tin-can riser hook (Ø 73 × 110 mm) | 25% |
-| [`print/08_desk_tin_base_ring.stl`](print/08_desk_tin_base_ring.stl) | 1 | Optional tall tin-can Ø 73 mm base centering ring | 25% |
-| [`print/09_tool_spoon_printable.stl`](print/09_tool_spoon_printable.stl) | 1 | 1-piece test mixing spoon with integrated coupler | 40% |
-| [`assembly.step`](assembly.step) | — | Complete multi-part CAD assembly (STEP) | — |
-
----
-
-## Engineering Caveats
-
-- **Pull-tab cans only:** Seam-sealed non-pull-tab cans still require a cutting opener.
-- **Pry-tip reinforcement:** Bolt a `0.8 mm` beveled stainless-steel strip onto the distal pry tips so aluminum pull-tabs do not wear plastic edges.
-- **Desk anchoring:** Bolt or clamp `06_desk_can_dock.stl` via its four M4 base holes to react `25–45 N` vertical peel forces.
-- **Cable/servo clearance:** Rack teeth are modeled as simplified functional envelopes on the pinion; verify mesh backlash in a quick print of `02_drive_pinion.stl` + `03_jaw_right.stl` before powered STS3215 operation.
+- **Printed serrated knife:** Slices soft produce/cheese (banana, cucumber, tomato, avocado, feta); will not slice dense raw root vegetables or meat like steel.
+- **Printed pry tips:** PETG pry wedges open pull-tab cans cleanly for bench demos (~10–30 cans) before tip rounding; reprint `03_jaw_right.stl`/`04_jaw_left.stl` when worn.
+- **Dock anchoring:** Secure `05_desk_can_dock_dual.stl` to the table via its 4× M4 holes or double-sided mounting tape to react `25–45 N` pull-tab peel forces.
