@@ -1,0 +1,45 @@
+{
+  "checks": {
+    "closed_jaw_vs_jaw_mm3": 0.0,
+    "closed_jr_vs_deck_mm3": 0.0,
+    "closed_jl_vs_deck_mm3": 0.0,
+    "open_jr_vs_deck_mm3": 0.0,
+    "open_jl_vs_deck_mm3": 0.0,
+    "tool_lock_jr_vs_coupler_mm3": 0.0,
+    "tool_lock_jl_vs_coupler_mm3": 0.0,
+    "tuna_can_vs_dock_mm3": 0.0,
+    "cdpr_insert_jr_vs_dock_mm3": 0.0,
+    "cdpr_insert_jl_vs_dock_mm3": 0.0,
+    "cdpr_insert_deck_vs_dock_mm3": 0.0,
+    "cdpr_insert_jr_vs_can_mm3": 0.0,
+    "tin_riser_vs_dock_mm3": 0.0
+  },
+  "specs": {
+    "cdpr_8cable_lugs_mm": [
+      46.0,
+      62.0,
+      5.0
+    ],
+    "cdpr_deck_bbox_mm": [
+      104.0,
+      136.0,
+      49.0
+    ],
+    "desk_dock_bbox_mm": [
+      96.0,
+      118.0,
+      52.3
+    ],
+    "tool_coupler_bbox_mm": [
+      42.3,
+      28.0,
+      40.0
+    ],
+    "max_jaw_opening_mm": 92.0,
+    "dock_side_jaw_clearance_mm": 18.6,
+    "est_cdpr_printed_petg_g": 142.7,
+    "est_total_suspended_mass_g": 207.7,
+    "est_desk_dock_petg_g": 47.4
+  },
+  "failed": []
+}

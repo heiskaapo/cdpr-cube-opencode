@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CDPR 05 · Compact 8-Cable Kitchen Gripper &amp; Desk Dock</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at 50% 42%, #ffffff 0%, #f4f7f8 52%, #e7edef 100%);
+      color: #1f2b33; user-select: none;
+    }
+    #viewport { position: fixed; inset: 0; cursor: grab; }
+    #viewport:active { cursor: grabbing; }
+
+    .hud-top {
+      position: fixed; top: 16px; left: 18px; right: 18px;
+      display: flex; align-items: flex-start; justify-content: space-between;
+      pointer-events: none; gap: 12px; z-index: 10;
+    }
+    .title-card {
+      pointer-events: auto;
+      background: rgba(255, 255, 255, 0.84); backdrop-filter: blur(10px);
+      border: 1px solid rgba(31, 43, 51, 0.10); border-radius: 12px;
+      padding: 10px 14px; box-shadow: 0 4px 16px rgba(20, 35, 45, 0.06);
+    }
+    .title-card h1 { font-size: 13.5px; font-weight: 700; color: #19242b; }
+    .title-card p { font-size: 11px; color: #546571; margin-top: 2px; }
+
+    .pill-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+    .pill-group {
+      pointer-events: auto; display: inline-flex; align-items: center; gap: 4px;
+      background: rgba(255, 255, 255, 0.86); backdrop-filter: blur(10px);
+      border: 1px solid rgba(31, 43, 51, 0.10); border-radius: 999px; padding: 4px;
+      box-shadow: 0 4px 16px rgba(20, 35, 45, 0.06);
+    }
+    .pill {
+      border: none; background: transparent; color: #41525e;
+      font-size: 11.5px; font-weight: 600; padding: 6px 12px; border-radius: 999px; cursor: pointer;
+    }
+    .pill:hover { background: rgba(38, 106, 148, 0.10); color: #1b384a; }
+    .pill.active { background: #1f2d36; color: #ffffff; }
+    .pill.mode-btn.active { background: #266a94; color: #ffffff; }
+    .pill.pov-btn.active { background: #0e86b6; color: #ffffff; }
+
+    .cam-reticle { position: fixed; inset: 0; pointer-events: none; display: none; z-index: 6; }
+    .cam-reticle.visible { display: block; }
+    .cam-reticle::before {
+      content: ""; position: fixed; inset: 28px;
+      border: 1.5px dashed rgba(14, 134, 182, 0.45); border-radius: 14px;
+    }
+    .cam-badge {
+      position: fixed; bottom: 78px; left: 50%; transform: translateX(-50%);
+      background: rgba(14, 134, 182, 0.92); color: #ffffff;
+      font-size: 11px; font-weight: 600; padding: 5px 12px; border-radius: 999px;
+    }
+
+    .scrub-bar {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px;
+      min-width: min(640px, calc(100vw - 36px));
+      background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(12px);
+      border: 1px solid rgba(31, 43, 51, 0.11); border-radius: 999px;
+      padding: 8px 16px 8px 10px; box-shadow: 0 8px 24px rgba(20, 35, 45, 0.09); z-index: 10;
+    }
+    .play-btn {
+      width: 30px; height: 30px; border-radius: 50%; border: none;
+      background: #1f2d36; color: #ffffff; cursor: pointer; display: grid; place-items: center; font-size: 11px;
+    }
+    .play-btn:hover { background: #266a94; }
+    .scrub-meta { display: flex; flex-direction: column; min-width: 220px; }
+    .scrub-phase { font-size: 11.5px; font-weight: 700; color: #1f2b33; white-space: nowrap; }
+    .scrub-readout { font-size: 10.5px; color: #546571; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    input[type="range"] { flex: 1; accent-color: #266a94; height: 4px; cursor: pointer; }
+    .pct-badge { font-size: 11px; font-weight: 700; color: #266a94; font-variant-numeric: tabular-nums; width: 34px; text-align: right; }
+  </style>
+</head>
+<body>
+  <div id="viewport"></div>
+  <div class="cam-reticle" id="camReticle">
+    <div class="cam-badge">LIVE ESP32-CAM OV2640 POV · 64° H × 48° V · 22° TILT</div>
+  </div>
+
+  <div class="hud-top">
+    <div class="title-card">
+      <h1>CDPR 05 · Compact 8-Cable Kitchen Gripper</h1>
+      <p>104×136 mm Deck (±46, ±62, ±5) · STS3215 + ESP32-CAM · ~208 g Suspended · Open-Side Dock</p>
+    </div>
+
+    <div class="pill-stack">
+      <div class="pill-group" id="viewPills">
+        <button class="pill active" data-view="assembly">Assembly</button>
+        <button class="pill" data-view="action">Drive / Action</button>
+        <button class="pill" data-view="top">Top Plan</button>
+        <button class="pill pov-btn" data-view="espcam">ESP32-CAM POV</button>
+        <button class="pill" data-view="explode">Explode</button>
+      </div>
+      <div class="pill-group" id="modePills">
+        <button class="pill mode-btn active" data-mode="tuna">Tuna Can</button>
+        <button class="pill mode-btn" data-mode="tin">Tall Tin Can</button>
+        <button class="pill mode-btn" data-mode="knife">Knife</button>
+        <button class="pill mode-btn" data-mode="spoon">Spoon</button>
+        <button class="pill mode-btn" data-mode="whisk">Whisk</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="scrub-bar">
+    <button class="play-btn" id="playBtn" title="Play / Pause">&#9654;</button>
+    <div class="scrub-meta">
+      <span class="scrub-phase" id="phaseText">Phase 1 · Drop Can Vertically Into Over-Rim Dock</span>
+      <span class="scrub-readout" id="metricText">Gap 83.2 mm · Z 5 mm</span>
+    </div>
+    <input type="range" id="scrubSlider" min="0" max="1000" value="300" />
+    <span class="pct-badge" id="pctText">30%</span>
+  </div>
+
+  <script src="../05_PCB_3D_Soldering_Viewer/vendor/three-bundle.js"></script>
+  <script src="geometry.js"></script>
+  <script>
+    (function () {
+      'use strict';
+      const container = document.getElementById('viewport');
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      container.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      let frustumHalf = 148;
+      const aspect0 = window.innerWidth / window.innerHeight;
+      const orthoCam = new THREE.OrthographicCamera(-frustumHalf * aspect0, frustumHalf * aspect0, frustumHalf, -frustumHalf, -1200, 2400);
+      const espCam = new THREE.PerspectiveCamera(52, aspect0, 2, 1600);
+
+      scene.add(new THREE.HemisphereLight(0xffffff, 0xd8e1e6, 0.84));
+      const keyLight = new THREE.DirectionalLight(0xffffff, 0.90);
+      keyLight.position.set(220, 340, 220);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(2048, 2048);
+      keyLight.shadow.camera.left = -260; keyLight.shadow.camera.right = 260;
+      keyLight.shadow.camera.top = 260; keyLight.shadow.camera.bottom = -260;
+      keyLight.shadow.bias = -0.0005;
+      scene.add(keyLight);
+      const fill = new THREE.DirectionalLight(0xe4f0ff, 0.36); fill.position.set(-240, 140, -180); scene.add(fill);
+
+      const cad = window.CompactCdprCAD.buildSystemScene();
+      scene.add(cad.root);
+
+      const camState = { target: new THREE.Vector3(0, 62, 0), theta: 0.68, phi: 1.08, radius: 420, zoom: 1.15 };
+      const camGoal = { target: camState.target.clone(), theta: camState.theta, phi: camState.phi, zoom: camState.zoom };
+
+      function updateOrtho(instant) {
+        const k = instant ? 1.0 : 0.14;
+        camState.target.lerp(camGoal.target, k);
+        camState.theta += (camGoal.theta - camState.theta) * k;
+        camState.phi += (camGoal.phi - camState.phi) * k;
+        camState.zoom += (camGoal.zoom - camState.zoom) * k;
+        const sp = Math.sin(camState.phi);
+        orthoCam.position.set(
+          camState.target.x + camState.radius * sp * Math.sin(camState.theta),
+          camState.target.y + camState.radius * Math.cos(camState.phi),
+          camState.target.z + camState.radius * sp * Math.cos(camState.theta)
+        );
+        orthoCam.lookAt(camState.target);
+        orthoCam.zoom = camState.zoom;
+        orthoCam.updateProjectionMatrix();
+      }
+
+      let dragging = false, pan = false, lx = 0, ly = 0;
+      container.addEventListener('pointerdown', (e) => {
+        if (currentView === 'espcam') return;
+        dragging = true; pan = (e.button === 2 || e.shiftKey); lx = e.clientX; ly = e.clientY;
+        container.setPointerCapture(e.pointerId);
+      });
+      container.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
+        if (pan) {
+          const s = (frustumHalf * 2) / (window.innerHeight * camState.zoom);
+          camGoal.target.addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(orthoCam.quaternion), -dx * s);
+          camGoal.target.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(orthoCam.quaternion), dy * s);
+        } else {
+          camGoal.theta -= dx * 0.0065;
+          camGoal.phi = Math.max(0.05, Math.min(Math.PI - 0.12, camGoal.phi - dy * 0.0065));
+        }
+      });
+      container.addEventListener('pointerup', () => { dragging = false; });
+      container.addEventListener('contextmenu', (e) => e.preventDefault());
+      container.addEventListener('wheel', (e) => {
+        if (currentView === 'espcam') return;
+        e.preventDefault();
+        camGoal.zoom = Math.max(0.35, Math.min(4.2, camGoal.zoom * (e.deltaY > 0 ? 0.9 : 1.11)));
+      }, { passive: false });
+
+      let currentView = 'assembly', currentMode = 'tuna', scrubU = 0.30, explodeVal = 0, explodeGoal = 0, playing = false;
+      const phaseText = document.getElementById('phaseText');
+      const metricText = document.getElementById('metricText');
+      const pctText = document.getElementById('pctText');
+      const slider = document.getElementById('scrubSlider');
+      const playBtn = document.getElementById('playBtn');
+      const camReticle = document.getElementById('camReticle');
+
+      function applyView(view, instant) {
+        currentView = view;
+        document.querySelectorAll('#viewPills .pill').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+        const isTool = (currentMode === 'knife' || currentMode === 'spoon' || currentMode === 'whisk');
+        const isTall = (currentMode === 'tin');
+        cad.setTranslucent(view === 'action');
+        cad.setShowFov(view === 'assembly' || view === 'action');
+        cad.setShowCables(view === 'assembly' || view === 'top');
+        camReticle.classList.toggle('visible', view === 'espcam');
+        explodeGoal = (view === 'explode') ? 1.0 : 0.0;
+        if (instant) explodeVal = explodeGoal;
+
+        if (view === 'assembly') {
+          if (isTool) { camGoal.target.set(0, 128, 12); camGoal.theta = 0.72; camGoal.phi = 1.10; camGoal.zoom = 1.02; }
+          else if (isTall) { camGoal.target.set(0, 92, 0); camGoal.theta = 0.72; camGoal.phi = 1.08; camGoal.zoom = 0.90; }
+          else { camGoal.target.set(0, 60, 0); camGoal.theta = 0.70; camGoal.phi = 1.08; camGoal.zoom = 1.14; }
+        } else if (view === 'action') {
+          if (isTool) { camGoal.target.set(0, 134, 4); camGoal.theta = 0.66; camGoal.phi = 1.14; camGoal.zoom = 1.65; }
+          else { camGoal.target.set(0, 68, 0); camGoal.theta = 0.78; camGoal.phi = 1.12; camGoal.zoom = 1.52; }
+        } else if (view === 'top') {
+          camGoal.target.set(0, 60, 0); camGoal.theta = 0.0; camGoal.phi = 0.05; camGoal.zoom = 1.12;
+        } else if (view === 'explode') {
+          camGoal.target.set(0, 88, 0); camGoal.theta = 0.74; camGoal.phi = 1.04; camGoal.zoom = 0.80;
+        }
+        if (instant && view !== 'espcam') updateOrtho(true);
+      }
+
+      function applyMode(mode, keepU, instant) {
+        currentMode = mode;
+        document.querySelectorAll('#modePills .pill').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+        if (!keepU) {
+          scrubU = (mode === 'tuna' || mode === 'tin') ? 0.30 : 0.42;
+          slider.value = Math.round(scrubU * 1000);
+        }
+        applyView(currentView, instant);
+      }
+
+      document.getElementById('viewPills').addEventListener('click', (e) => { const b = e.target.closest('.pill'); if (b) applyView(b.dataset.view, false); });
+      document.getElementById('modePills').addEventListener('click', (e) => { const b = e.target.closest('.pill'); if (b) applyMode(b.dataset.mode, false, false); });
+      slider.addEventListener('input', () => { scrubU = parseInt(slider.value, 10) / 1000; playing = false; playBtn.innerHTML = '&#9654;'; });
+      playBtn.addEventListener('click', () => { playing = !playing; playBtn.innerHTML = playing ? '&#10074;&#10074;' : '&#9654;'; });
+
+      window.addEventListener('resize', () => {
+        const a = window.innerWidth / window.innerHeight;
+        orthoCam.left = -frustumHalf * a; orthoCam.right = frustumHalf * a;
+        orthoCam.top = frustumHalf; orthoCam.bottom = -frustumHalf;
+        orthoCam.updateProjectionMatrix();
+        espCam.aspect = a; espCam.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      const qp = new URLSearchParams(window.location.search);
+      const initMode = qp.get('mode') || 'tuna';
+      const initView = qp.get('view') || 'assembly';
+      const initU = qp.has('u') ? parseFloat(qp.get('u')) : null;
+      if (initU !== null && !isNaN(initU)) { scrubU = Math.max(0, Math.min(1, initU)); slider.value = Math.round(scrubU * 1000); }
+      currentView = initView;
+      applyMode(initMode, initU !== null, true);
+
+      function renderFrame(instantCam) {
+        const info = cad.updatePose(currentMode, scrubU, explodeVal);
+        phaseText.textContent = info.statusLabel;
+        metricText.textContent = info.phaseMetric;
+        pctText.textContent = `${Math.round(scrubU * 100)}%`;
+        if (currentView === 'espcam') {
+          const p = cad.getEspCamPose();
+          espCam.position.copy(p.pos);
+          espCam.quaternion.copy(p.quat);
+          renderer.render(scene, espCam);
+        } else {
+          updateOrtho(instantCam);
+          renderer.render(scene, orthoCam);
+        }
+      }
+      renderFrame(true);
+
+      let lastT = performance.now();
+      function loop(now) {
+        requestAnimationFrame(loop);
+        const dt = Math.min(0.05, (now - lastT) / 1000);
+        lastT = now;
+        if (playing) { scrubU = (scrubU + dt * 0.14) % 1.0; slider.value = Math.round(scrubU * 1000); }
+        explodeVal += (explodeGoal - explodeVal) * 0.15;
+        renderFrame(false);
+      }
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
