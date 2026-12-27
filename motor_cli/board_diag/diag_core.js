@@ -466,12 +466,13 @@ class DiagnosticManager {
           this.emit('log', { level: 'warn', msg: `Could not soft-reset ${dev.port}: ${err.message}` });
         } finally {
           try { await client.close(); } catch {}
-          await sleep(150);
+          // Stagger re-enumeration so Single-TT hubs do not enumerate all 4 boards at once
+          await sleep(1500);
         }
       }
 
-      this.emit('log', { level: 'info', msg: `Waiting 2.5 s for ${resetCount} board(s) to re-enumerate on USB...` });
-      await sleep(2500);
+      this.emit('log', { level: 'info', msg: `Waiting 3 s for ${resetCount} board(s) to settle on USB...` });
+      await sleep(3000);
     } finally {
       this.busy = false;
       this.state.busy = false;

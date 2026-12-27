@@ -591,12 +591,25 @@ static void printTmcJson(int idx) {
   Serial.print(",\"rate\":"); Serial.print(ch[idx].mode != MODE_IDLE ? ch[idx].currentRate : 0);
   Serial.print('}');
 }
-static void softUsbResetAndReboot() {
+static constexpr uint32_t USB_RETRY_MAGIC = 0x55534200UL;
+static constexpr uint32_t USB_RETRY_MAX   = 2;
+
+static uint32_t getUsbRetryCount() {
+  const uint32_t v = watchdog_hw->scratch[3];
+  return ((v & 0xFFFFFF00UL) == USB_RETRY_MAGIC) ? (v & 0xFFUL) : 0;
+}
+
+static void setUsbRetryCount(uint32_t count) {
+  watchdog_hw->scratch[3] = USB_RETRY_MAGIC | (count & 0xFFUL);
+}
+
+static void softUsbResetAndReboot(uint32_t nextRetryCount = 0) {
   tensionGuard.active = false;
   tmcCfg[0].holdEn = false;
   tmcCfg[1].holdEn = false;
   stopAll();
   watchdog_update();
+  setUsbRetryCount(nextRetryCount);
   // Electrically detach USB (drop D+ 1.5k pull-up + hold USBCTRL in reset for 350 ms)
   // so the USB hub & Windows detect a clean physical unplug/replug before rebooting.
   tud_disconnect();
@@ -1206,20 +1219,31 @@ void loop() {
   watchdog_update();
 
   // Automatic USB disconnect / Code 43 self-heal:
-  // If USB fails to mount (or drops off the hub after a PSU-off EMI transient while not
-  // suspended) for >4 s continuously, electrically detach D+ for 350 ms and reboot so
-  // Windows re-enumerates the board without physically unplugging the USB cable.
+  // - Once mounted, if a PSU-off EMI transient drops USB (!tud_mounted && !tud_suspended)
+  //   for >6 s continuously, electrically detach D+ for 350 ms and reboot cleanly.
+  // - On cold boot (never mounted yet), wait a generous 15 s so slow Windows descriptor
+  //   enumeration finishes undisturbed, and cap automatic retries at USB_RETRY_MAX (2)
+  //   so a board can never enter an infinite reboot loop.
+  static bool wasMounted = false;
   static bool unmountedArmed = false;
   static uint32_t unmountedSinceMs = 0;
-  if (tud_mounted() || tud_suspended()) {
+  if (tud_mounted()) {
+    wasMounted = true;
+    unmountedArmed = false;
+    if (getUsbRetryCount() != 0) setUsbRetryCount(0);
+  } else if (tud_suspended()) {
     unmountedArmed = false;
   } else if (!anyActive()) {
-    const uint32_t nowMs = millis();
-    if (!unmountedArmed) {
-      unmountedArmed = true;
-      unmountedSinceMs = nowMs;
-    } else if ((nowMs - unmountedSinceMs) >= 4000UL) {
-      softUsbResetAndReboot();
+    const uint32_t retries = getUsbRetryCount();
+    const uint32_t waitMs = wasMounted ? 6000UL : 15000UL;
+    if (wasMounted || retries < USB_RETRY_MAX) {
+      const uint32_t nowMs = millis();
+      if (!unmountedArmed) {
+        unmountedArmed = true;
+        unmountedSinceMs = nowMs;
+      } else if ((nowMs - unmountedSinceMs) >= waitMs) {
+        softUsbResetAndReboot(wasMounted ? 1 : (retries + 1));
+      }
     }
   }
 #endif
