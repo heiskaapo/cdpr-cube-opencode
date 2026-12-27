@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CDPR Board &amp; TMC2209 Diagnostics</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="summary-dot"></span>
+        <h1>CDPR Board Diagnostics</h1>
+        <span class="pill" id="summary-pill">Scanning…</span>
+      </div>
+      <div class="actions">
+        <button class="btn" id="btn-rescan">Rescan USB</button>
+        <button class="btn primary" id="btn-coil-all" title="Tiny 0.9° pulse and return on each UART-online motor">Test All Coils</button>
+        <button class="btn danger" id="btn-stop" title="Emergency Stop (Space)">STOP ALL</button>
+      </div>
+    </header>
+
+    <div class="alert hidden" id="usb-alert"></div>
+
+    <main class="board-grid" id="board-grid"></main>
+
+    <section class="sg-panel" id="sg-panel">
+      <div class="sg-head">
+        <div>
+          <span class="sg-title" id="sg-title">StallGuard4 Tension Monitor</span>
+          <span class="sg-sub" id="sg-sub">Click Tension on any UART-online motor to test load sensing</span>
+        </div>
+        <div class="sg-controls">
+          <label>Speed <strong id="lbl-rate">700 Hz</strong><input type="range" id="in-rate" min="300" max="1800" step="100" value="700" /></label>
+          <label>Trip Thresh <strong id="lbl-thresh">0 (obs)</strong><input type="range" id="in-thresh" min="0" max="260" step="10" value="0" /></label>
+          <button class="btn small" id="btn-dir" title="Toggle test spin direction">Dir: +</button>
+        </div>
+      </div>
+      <div class="sg-chart-wrap">
+        <canvas id="sg-canvas" width="960" height="150"></canvas>
+        <div class="sg-readout">
+          <span>SG_RESULT</span>
+          <strong id="sg-live">—</strong>
+          <em id="sg-stats">min — · max —</em>
+        </div>
+      </div>
+      <div class="sg-verdict" id="sg-verdict">Idle — threshold 0 observes baseline and pinch drop; set &gt;0 to verify auto-stop trip.</div>
+    </section>
+
+    <footer class="log-bar" id="log-bar">Ready.</footer>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>
