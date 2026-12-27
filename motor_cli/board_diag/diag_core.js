@@ -367,6 +367,53 @@ class DiagnosticManager {
     for (const c of list) {
       try { await c.close(); } catch {}
     }
+    if (list.length) await sleep(120);
+  }
+
+  attachSgHandler(client, boardNum) {
+    client.onLine = (line) => {
+      if (line.startsWith('SG ')) {
+        const parts = line.split(/\s+/);
+        const chNum = Number(parts[1]);
+        const sgVal = Number(parts[2]);
+        const thresh = Number(parts[3] || 0);
+        if ((chNum === 1 || chNum === 2) && Number.isFinite(sgVal)) {
+          if (this.activeTension && this.activeTension.board === boardNum && this.activeTension.ch === chNum) {
+            this.activeTension.samples.push({ t: Date.now() - this.activeTension.startMs, sg: sgVal, thresh });
+          }
+          this.emit('sg', {
+            board: boardNum,
+            ch: chNum,
+            motorId: motorIdFor(boardNum, chNum),
+            sg: sgVal,
+            thresh,
+            ts: Date.now(),
+          });
+        }
+      }
+    };
+  }
+
+  // Open a single board's serial port on demand and close it immediately when done.
+  // Keeping at most 1 port open at a time avoids the 2-port simultaneous limit on
+  // Single-TT USB hubs (e.g. Genesys GL3510 / Fuj:tech slim 4-port hub) and leaves
+  // COM ports free for other motor_cli apps when board_diag is idle.
+  async withBoardClient(board, fn) {
+    await this.closeAllClients();
+    const client = new XiaoClient(board.port);
+    this.attachSgHandler(client, board.board);
+    try {
+      await client.connect(10000);
+      await sleep(160);
+      this.clients.set(board.board, client);
+      return await fn(client);
+    } finally {
+      if (this.clients.get(board.board) === client) {
+        this.clients.delete(board.board);
+      }
+      try { await client.close(); } catch {}
+      await sleep(120);
+    }
   }
 
   async stopAll() {
@@ -452,31 +499,11 @@ class DiagnosticManager {
         slot.serial = dev.serial;
 
         const client = new XiaoClient(dev.port);
-        client.onLine = (line) => {
-          if (line.startsWith('SG ')) {
-            const parts = line.split(/\s+/);
-            const chNum = Number(parts[1]);
-            const sgVal = Number(parts[2]);
-            const thresh = Number(parts[3] || 0);
-            if ((chNum === 1 || chNum === 2) && Number.isFinite(sgVal)) {
-              if (this.activeTension && this.activeTension.board === slot.board && this.activeTension.ch === chNum) {
-                this.activeTension.samples.push({ t: Date.now() - this.activeTension.startMs, sg: sgVal, thresh });
-              }
-              this.emit('sg', {
-                board: slot.board,
-                ch: chNum,
-                motorId: motorIdFor(slot.board, chNum),
-                sg: sgVal,
-                thresh,
-                ts: Date.now(),
-              });
-            }
-          }
-        };
+        this.attachSgHandler(client, slot.board);
 
         try {
           await client.connect(10000);
-          await sleep(220);
+          await sleep(180);
           slot.connected = true;
           this.clients.set(slot.board, client);
 
@@ -531,14 +558,17 @@ class DiagnosticManager {
             slot.uartStatus = 'FAULT';
             slot.uartSummary = slot.tmcDebug?.diagnosis?.summary || 'Neither TMC2209 responded on UART';
           }
-
-          await sleep(120);
         } catch (err) {
           slot.connected = false;
           slot.openError = err.message;
           slot.uartStatus = 'ERROR';
           slot.uartSummary = `Serial open/probe failed: ${err.message}`;
+        } finally {
+          if (this.clients.get(slot.board) === client) {
+            this.clients.delete(slot.board);
+          }
           try { await client.close(); } catch {}
+          await sleep(120);
         }
       }
 
@@ -583,8 +613,8 @@ class DiagnosticManager {
   // then steps -4 microsteps back and releases EN.
   async testMotorCoil(boardNum, ch) {
     if (this.busy) throw new Error('Another test is already running');
-    const { board, motor, client } = this.getMotor(boardNum, ch);
-    if (!board.connected || !client) {
+    const { board, motor } = this.getMotor(boardNum, ch);
+    if (!board.connected || !board.port) {
       const res = { status: 'UNAVAILABLE', label: 'BOARD OFFLINE', detail: 'Board is not connected on USB.' };
       motor.coilTest = res;
       this.emit('state', this.state);
@@ -607,45 +637,46 @@ class DiagnosticManager {
     this.emit('log', { level: 'info', msg: `Testing coils on M${motor.id} (Board ${board.board} ch${ch})...` });
 
     const samples = [];
-    const readOnce = async () => {
-      const line = await client.command(`TMC_READ ${ch}`, (l) => l.startsWith('TMC_READ '), 2500);
-      const data = JSON.parse(line.slice(9));
-      samples.push(data);
-      motor.tmc = data;
-      return data;
-    };
-
     try {
-      await client.command('STOP', (l) => l === 'IDLE', 2000);
-      await client.command(`TMC_MODE ${ch} stealth`, (l) => l.startsWith('TMC_OK '), 2500);
-      await client.command(`TMC_CURRENT ${ch} 12 12 20`, (l) => l.startsWith('TMC_OK '), 2500);
-      await client.command(`TMC_HOLD ${ch} on`, (l) => l.startsWith('TMC_OK '), 2500);
-      await sleep(180);
-      await readOnce();
+      await this.withBoardClient(board, async (client) => {
+        const readOnce = async () => {
+          const line = await client.command(`TMC_READ ${ch}`, (l) => l.startsWith('TMC_READ '), 2500);
+          const data = JSON.parse(line.slice(9));
+          samples.push(data);
+          motor.tmc = data;
+          return data;
+        };
 
-      // Nudge +4 microsteps (at 1/8 = 45 deg electrical = 0.9 deg shaft) so BOTH A & B coils carry ~70.7% current
-      await client.command(`MOVE ${ch} 4 120`, (l) => l === 'RUN' || l.startsWith('ERR '), 2000);
-      await client.waitFor((l) => l === 'IDLE', 2500).catch(() => {});
-      await sleep(180);
-      await readOnce();
+        await client.command('STOP', (l) => l === 'IDLE', 2000);
+        await client.command(`TMC_MODE ${ch} stealth`, (l) => l.startsWith('TMC_OK '), 2500);
+        await client.command(`TMC_CURRENT ${ch} 12 12 20`, (l) => l.startsWith('TMC_OK '), 2500);
+        await client.command(`TMC_HOLD ${ch} on`, (l) => l.startsWith('TMC_OK '), 2500);
+        await sleep(180);
+        await readOnce();
 
-      // Nudge +4 more microsteps (90 deg electrical) to guarantee full current in the other phase
-      await client.command(`MOVE ${ch} 4 120`, (l) => l === 'RUN' || l.startsWith('ERR '), 2000);
-      await client.waitFor((l) => l === 'IDLE', 2500).catch(() => {});
-      await sleep(180);
-      await readOnce();
+        // Nudge +4 microsteps (at 1/8 = 45 deg electrical = 0.9 deg shaft) so BOTH A & B coils carry ~70.7% current
+        await client.command(`MOVE ${ch} 4 120`, (l) => l === 'RUN' || l.startsWith('ERR '), 2000);
+        await client.waitFor((l) => l === 'IDLE', 2500).catch(() => {});
+        await sleep(180);
+        await readOnce();
 
-      // Return -8 microsteps back to exact starting position
-      await client.command(`MOVE ${ch} -8 120`, (l) => l === 'RUN' || l.startsWith('ERR '), 2000);
-      await client.waitFor((l) => l === 'IDLE', 2500).catch(() => {});
-      await client.command('STOP', (l) => l === 'IDLE', 2000);
+        // Nudge +4 more microsteps (90 deg electrical) to guarantee full current in the other phase
+        await client.command(`MOVE ${ch} 4 120`, (l) => l === 'RUN' || l.startsWith('ERR '), 2000);
+        await client.waitFor((l) => l === 'IDLE', 2500).catch(() => {});
+        await sleep(180);
+        await readOnce();
+
+        // Return -8 microsteps back to exact starting position
+        await client.command(`MOVE ${ch} -8 120`, (l) => l === 'RUN' || l.startsWith('ERR '), 2000);
+        await client.waitFor((l) => l === 'IDLE', 2500).catch(() => {});
+        await client.command('STOP', (l) => l === 'IDLE', 2000);
+      });
 
       const verdict = classifyCoilSamples(samples);
       motor.coilTest = { ...verdict, samples, testedAt: new Date().toISOString() };
       this.emit('log', { level: verdict.status === 'OK' ? 'ok' : 'warn', msg: `M${motor.id} coils: ${verdict.label} — ${verdict.detail}` });
       return motor.coilTest;
     } catch (err) {
-      try { client.send('STOP'); } catch {}
       motor.coilTest = { status: 'ERROR', label: 'TEST ERROR', detail: err.message, testedAt: new Date().toISOString() };
       this.emit('log', { level: 'error', msg: `M${motor.id} coil test error: ${err.message}` });
       return motor.coilTest;
@@ -679,8 +710,8 @@ class DiagnosticManager {
   // Live StallGuard4 tension sensing test via firmware TMC_TENSION
   async testTension(boardNum, ch, opts = {}) {
     if (this.busy) throw new Error('Another test is already running');
-    const { board, motor, client } = this.getMotor(boardNum, ch);
-    if (!board.connected || !client) {
+    const { board, motor } = this.getMotor(boardNum, ch);
+    if (!board.connected || !board.port) {
       throw new Error(`Board ${boardNum} is not connected on USB.`);
     }
     if (!motor.uartOnline) {
@@ -718,28 +749,29 @@ class DiagnosticManager {
     });
 
     try {
-      await client.command('STOP', (l) => l === 'IDLE', 2000);
-      await client.command(`TMC_CURRENT ${ch} ${irun} 8 20`, (l) => l.startsWith('TMC_OK '), 2500);
+      let endLine = 'IDLE';
+      await this.withBoardClient(board, async (client) => {
+        await client.command('STOP', (l) => l === 'IDLE', 2000);
+        await client.command(`TMC_CURRENT ${ch} ${irun} 8 20`, (l) => l.startsWith('TMC_OK '), 2500);
 
-      const startLine = await client.command(
-        `TMC_TENSION ${ch} ${signedRate} ${thresh} ${maxMs} 0`,
-        (l) => l === 'TMC_TENSION_START' || l.startsWith('ERR '),
-        3000
-      );
-      if (startLine.startsWith('ERR ')) throw new Error(startLine);
+        const startLine = await client.command(
+          `TMC_TENSION ${ch} ${signedRate} ${thresh} ${maxMs} 0`,
+          (l) => l === 'TMC_TENSION_START' || l.startsWith('ERR '),
+          3000
+        );
+        if (startLine.startsWith('ERR ')) throw new Error(startLine);
 
-      const endLine = await client.waitFor(
-        (l) => l.startsWith('TMC_TENSION_TRIP ') || l.startsWith('TMC_TENSION_DONE') || l === 'IDLE',
-        maxMs + 3000
-      );
+        endLine = await client.waitFor(
+          (l) => l.startsWith('TMC_TENSION_TRIP ') || l.startsWith('TMC_TENSION_DONE') || l === 'IDLE',
+          maxMs + 3000
+        );
 
-      // Snapshot post-spin DRV_STATUS
-      let postTmc = null;
-      try {
-        const readLine = await client.command(`TMC_READ ${ch}`, (l) => l.startsWith('TMC_READ '), 2500);
-        postTmc = JSON.parse(readLine.slice(9));
-        motor.tmc = postTmc;
-      } catch {}
+        // Snapshot post-spin DRV_STATUS
+        try {
+          const readLine = await client.command(`TMC_READ ${ch}`, (l) => l.startsWith('TMC_READ '), 2500);
+          motor.tmc = JSON.parse(readLine.slice(9));
+        } catch {}
+      });
 
       const samples = this.activeTension ? this.activeTension.samples.slice() : [];
       const steady = samples.filter((s) => s.t >= 350);
@@ -791,7 +823,6 @@ class DiagnosticManager {
       this.emit('log', { level: status === 'OK' ? 'ok' : status === 'STREAMING' ? 'info' : 'warn', msg: `M${motor.id} tension: ${label} — ${detail}` });
       return motor.tensionTest;
     } catch (err) {
-      try { client.send('STOP'); } catch {}
       motor.tensionTest = { status: 'ERROR', label: 'TEST ERROR', detail: err.message, testedAt: new Date().toISOString() };
       this.emit('log', { level: 'error', msg: `M${motor.id} tension error: ${err.message}` });
       return motor.tensionTest;
