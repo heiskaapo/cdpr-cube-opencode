@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CDPR · Gemini Decision 2 Leveler</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="status-dot"></span>
+        <h1>Gemini Decision 2 Leveler</h1>
+        <span class="pill" id="phase-pill">IDLE</span>
+        <span class="pill muted" id="engine-pill">gemini-decision-2</span>
+      </div>
+      <div class="top-right">
+        <div class="seg" id="mode-seg">
+          <button class="seg-btn active" data-mode="SIM">SIM</button>
+          <button class="seg-btn" data-mode="LIVE">LIVE</button>
+        </div>
+        <button class="btn warn hidden" id="btn-arm">ARM LIVE</button>
+        <button class="btn" id="btn-settings">Settings</button>
+      </div>
+    </header>
+
+    <div class="banner hidden" id="error-banner"></div>
+
+    <main class="main">
+      <section class="cam-stage">
+        <img id="cam-img" alt="Cradle downward camera" />
+        <div class="cam-empty" id="cam-empty">Waiting for phone camera…</div>
+
+        <!-- Live Horizon + 2D Bubble Level Overlay -->
+        <svg class="hud-svg" id="hud-svg" viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet">
+          <circle cx="200" cy="200" r="92" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1.5" />
+          <circle cx="200" cy="200" r="24" fill="none" stroke="rgba(52,211,153,0.45)" stroke-width="1.5" stroke-dasharray="4 3" />
+          <line x1="168" y1="200" x2="232" y2="200" stroke="rgba(255,255,255,0.22)" stroke-width="1" />
+          <line x1="200" y1="168" x2="200" y2="232" stroke="rgba(255,255,255,0.22)" stroke-width="1" />
+          <g id="horizon-line">
+            <line x1="108" y1="200" x2="292" y2="200" stroke="#38bdf8" stroke-width="2" opacity="0.7" />
+          </g>
+          <circle id="bubble" cx="200" cy="200" r="11" fill="#34d399" stroke="#04150e" stroke-width="2" />
+        </svg>
+
+        <div class="hud-top">
+          <span class="glass-pill" id="cam-pill">Cam: —</span>
+          <span class="glass-pill" id="imu-pill">IMU: —</span>
+          <span class="glass-pill" id="api-pill">Decision 2: idle</span>
+        </div>
+
+        <div class="hud-bottom">
+          <div class="tilt-readout">
+            <div><span>ROLL</span><strong id="val-roll">0.0°</strong></div>
+            <div><span>PITCH</span><strong id="val-pitch">0.0°</strong></div>
+            <div><span>IS_LEVEL</span><strong id="val-level">—</strong></div>
+            <div><span>SCALE</span><strong id="val-scale">—</strong></div>
+          </div>
+          <div class="phone-link hidden" id="phone-link-bar">
+            <span>Phone:</span>
+            <a id="phone-url" href="#" target="_blank" rel="noopener">—</a>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side">
+        <div class="card">
+          <div class="card-head">
+            <span>Motor Decisions (8 Cables)</span>
+            <em id="motor-summary">Waiting…</em>
+          </div>
+          <div class="motor-grid" id="motor-grid"></div>
+        </div>
+
+        <div class="card spark-card">
+          <div class="card-head">
+            <span>Tilt Convergence</span>
+            <em id="tick-summary">0 ticks</em>
+          </div>
+          <canvas id="spark" width="380" height="96"></canvas>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="dock">
+      <div class="dock-left">
+        <button class="btn primary" id="btn-start">Start Leveling</button>
+        <button class="btn" id="btn-step">Step Once</button>
+        <button class="btn" id="btn-disturb" title="Inject random tilt in SIM mode">Disturb Tilt</button>
+        <button class="btn danger" id="btn-stop" title="Emergency Stop (Space)">STOP</button>
+      </div>
+      <div class="log-line" id="log-line">Ready.</div>
+    </footer>
+  </div>
+
+  <!-- Collapsible Settings Drawer -->
+  <div class="drawer hidden" id="drawer">
+    <div class="drawer-card">
+      <div class="drawer-head">
+        <h2>Controller Settings</h2>
+        <button class="btn small" id="btn-close-settings">Done</button>
+      </div>
+      <div class="form-grid">
+        <label>
+          Decision Engine
+          <select id="cfg-engine">
+            <option value="gemini-decision-2">Gemini Decision 2 (Live API)</option>
+            <option value="mock-dry-run">Mock Dry-Run (Local Schema Sim)</option>
+          </select>
+        </label>
+        <label>
+          Target Tolerance (<strong id="lbl-tol">1.5°</strong>)
+          <input type="range" id="cfg-tol" min="0.5" max="5.0" step="0.1" value="1.5" />
+        </label>
+        <label>
+          Max Step / Tick (<strong id="lbl-step">4.0 mm</strong>)
+          <input type="range" id="cfg-step" min="1.0" max="10.0" step="0.5" value="4.0" />
+        </label>
+        <label>
+          Confidence Gate (<strong id="lbl-conf">0.55</strong>)
+          <input type="range" id="cfg-conf" min="0.35" max="0.90" step="0.05" value="0.55" />
+        </label>
+        <label>
+          Settle Wait (<strong id="lbl-settle">450 ms</strong>)
+          <input type="range" id="cfg-settle" min="150" max="1500" step="50" value="450" />
+        </label>
+        <label class="row-check">
+          <input type="checkbox" id="cfg-top-only" />
+          <span>Top 4 cables only (hold BOT cables)</span>
+        </label>
+        <label>
+          Gemini API Key (saved locally, optional override)
+          <input type="password" id="cfg-apikey" placeholder="AIza… (uses live_agent/.env by default)" autocomplete="off" />
+        </label>
+      </div>
+      <div class="drawer-actions">
+        <button class="btn" id="btn-release">Release Motors (Un-Hold)</button>
+        <button class="btn primary" id="btn-save-cfg">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

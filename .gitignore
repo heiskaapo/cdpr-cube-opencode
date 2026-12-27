@@ -21,3 +21,4 @@ fp-info-cache
 .history/
 
 /motor_cli/down_camera.local.json
+/motor_cli/decision_leveler/history.jsonl
