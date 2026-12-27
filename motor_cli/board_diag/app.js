@@ -179,7 +179,7 @@ function render(state) {
         <div class="motor-row">
           <div class="motor-id">
             <strong>M${m.id} · ${esc(m.corner)}</strong>
-            <span>ch${m.ch} · Addr ${m.ch - 1}</span>
+            <span>ch${m.ch} · Addr ${m.ch - 1} · ${m.reelDir > 0 ? '+IN' : '-IN'}</span>
           </div>
           <div class="motor-badges">
             <span class="badge ${uartCls}">${esc(uartTxt)}</span>
@@ -228,10 +228,13 @@ elGrid.addEventListener('click', async (ev) => {
   } else if (action === 'tension') {
     const rate = Number(inRate.value);
     const thresh = Number(inThresh.value);
+    const bObj = currentState?.boards?.find((b) => b.board === board);
+    const mObj = bObj?.motors?.find((m) => m.ch === ch);
+    const reelDir = mObj?.reelDir === -1 ? -1 : 1;
     sgPoints = [];
     sgActiveMotor = `Board ${board} ch${ch}`;
     elSgTitle.textContent = `StallGuard4 Tension Monitor — Board ${board} ch${ch}`;
-    elSgSub.textContent = `Spinning @ ${rate * testDir} Hz · thresh=${thresh} · gently pinch shaft to watch SG drop`;
+    elSgSub.textContent = `${testDir > 0 ? 'IN' : 'OUT'} (${rate * testDir * reelDir} Hz, reelDir=${reelDir > 0 ? '+1' : '-1'}) · thresh=${thresh} · gently pinch shaft to watch SG drop`;
     elSgLive.textContent = '…';
     elSgStats.textContent = 'sampling…';
     elSgVerdict.textContent = 'Running 5 s tension sensing test (press Space to stop)…';
@@ -273,7 +276,7 @@ inThresh.addEventListener('input', () => {
 });
 btnDir.addEventListener('click', () => {
   testDir = -testDir;
-  btnDir.textContent = `Dir: ${testDir > 0 ? '+' : '-'}`;
+  btnDir.textContent = `Dir: ${testDir > 0 ? 'IN' : 'OUT'}`;
 });
 
 window.addEventListener('keydown', (e) => {

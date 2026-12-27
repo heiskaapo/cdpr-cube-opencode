@@ -695,8 +695,9 @@ class DiagnosticManager {
     }
 
     const rate = Math.max(200, Math.min(2400, Number(opts.rate) || 700));
-    const dir = Number(opts.dir) === -1 ? -1 : 1;
-    const signedRate = rate * dir;
+    const dir = Number(opts.dir) === -1 ? -1 : 1; // +1 = reel IN (tension), -1 = let OUT (loosen)
+    const reelDir = motor.reelDir === -1 ? -1 : 1;
+    const signedRate = rate * dir * reelDir;
     const thresh = Math.max(0, Math.min(510, Number(opts.thresh ?? 0)));
     const maxMs = Math.max(1000, Math.min(15000, Number(opts.maxMs) || 5000));
     const irun = Math.max(6, Math.min(24, Number(opts.irun) || 12));
@@ -713,7 +714,7 @@ class DiagnosticManager {
     this.emit('state', this.state);
     this.emit('log', {
       level: 'info',
-      msg: `Starting StallGuard4 tension test on M${motor.id} (${signedRate} Hz, thresh=${thresh}, ${maxMs} ms)...`,
+      msg: `Starting StallGuard4 tension test on M${motor.id} (${dir > 0 ? 'IN' : 'OUT'}, reelDir=${reelDir > 0 ? '+1' : '-1'}, ${signedRate} Hz, thresh=${thresh}, ${maxMs} ms)...`,
     });
 
     try {
