@@ -144,6 +144,15 @@ function startServer(opts) {
       }
     }
 
+    if (pathname === '/api/usb-reset' && req.method === 'POST') {
+      try {
+        const state = await mgr.softResetAll();
+        return sendJson(res, 200, { ok: true, state });
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message });
+      }
+    }
+
     if (pathname === '/api/coil-test' && req.method === 'POST') {
       try {
         const body = await readJsonBody(req);

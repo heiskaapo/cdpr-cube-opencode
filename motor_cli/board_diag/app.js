@@ -6,6 +6,7 @@ const elSummary = document.getElementById('summary-pill');
 const elAlert = document.getElementById('usb-alert');
 const elLog = document.getElementById('log-bar');
 const btnRescan = document.getElementById('btn-rescan');
+const btnUsbReset = document.getElementById('btn-usb-reset');
 const btnCoilAll = document.getElementById('btn-coil-all');
 const btnStop = document.getElementById('btn-stop');
 
@@ -152,6 +153,7 @@ function render(state) {
   }
 
   btnRescan.disabled = Boolean(state.busy || state.scanning);
+  btnUsbReset.disabled = Boolean(state.busy || state.scanning || present === 0);
   btnCoilAll.disabled = Boolean(state.busy || state.scanning || onlineMotors === 0);
 
   elGrid.innerHTML = boards.map((b) => {
@@ -257,6 +259,12 @@ btnRescan.addEventListener('click', async () => {
   setLog('Rescanning USB ports & TMC2209 UART buses...');
   try { await postJson('/api/rescan'); }
   catch (e) { setLog(`Rescan error: ${e.message}`); }
+});
+
+btnUsbReset.addEventListener('click', async () => {
+  setLog('Soft-resetting XIAO USB connections (350 ms D+ detach + reboot)...');
+  try { await postJson('/api/usb-reset'); }
+  catch (e) { setLog(`USB reset error: ${e.message}`); }
 });
 
 btnCoilAll.addEventListener('click', async () => {

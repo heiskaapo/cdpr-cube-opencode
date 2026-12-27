@@ -9,6 +9,10 @@
 struct MotorPins { int step, dir, enable; };
 #if defined(ARDUINO_SEEED_XIAO_RP2040)
 #include <hardware/gpio.h>
+#include <hardware/irq.h>
+#include <hardware/resets.h>
+#include <hardware/watchdog.h>
+#include <tusb.h>
 #include <SerialPIO.h>
 const MotorPins MOTORS[2] = {{D1, D2, D0}, {D8, D7, D9}};
 const uint8_t TMC_ADDR[2] = {0, 1}; // A1 (M1): MS1=GND,MS2=GND -> Addr 0; A2 (M2): MS1=+3V3(JP6),MS2=GND -> Addr 1
@@ -491,6 +495,7 @@ static bool tmcApplyMres(int idx) {
 }
 
 static void tmcInitChannel(int idx) {
+  watchdog_update();
   uint32_t ioin = 0;
   if (tmcReadReg(TMC_ADDR[idx], 0x06, ioin) && ((ioin >> 24) & 0xFF) == 0x21) {
     tmcCfg[idx].uartReady = true;
@@ -586,6 +591,21 @@ static void printTmcJson(int idx) {
   Serial.print(",\"rate\":"); Serial.print(ch[idx].mode != MODE_IDLE ? ch[idx].currentRate : 0);
   Serial.print('}');
 }
+static void softUsbResetAndReboot() {
+  tensionGuard.active = false;
+  tmcCfg[0].holdEn = false;
+  tmcCfg[1].holdEn = false;
+  stopAll();
+  watchdog_update();
+  // Electrically detach USB (drop D+ 1.5k pull-up + hold USBCTRL in reset for 350 ms)
+  // so the USB hub & Windows detect a clean physical unplug/replug before rebooting.
+  tud_disconnect();
+  irq_set_enabled(USBCTRL_IRQ, false);
+  reset_block(RESETS_RESET_USBCTRL_BITS);
+  busy_wait_ms(350);
+  watchdog_reboot(0, 0, 10);
+  while (true) {}
+}
 #endif
 
 void handleCommand(char* input) {
@@ -593,6 +613,15 @@ void handleCommand(char* input) {
     Serial.println(LIVE_ID);
     return;
   }
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  if (!strcmp(input, "REBOOT") || !strcmp(input, "USB_RESET")) {
+    Serial.println("REBOOTING");
+    Serial.flush();
+    delay(40);
+    softUsbResetAndReboot();
+    return;
+  }
+#endif
   if (!strcmp(input, "PING")) {
     Serial.println("READY STEPPER1");
     return;
@@ -664,6 +693,7 @@ void handleCommand(char* input) {
     return;
   }
   if (!strcmp(input, "TMC_DEBUG")) {
+    watchdog_update();
     // Raw diagnostic with exact 365 us Hi-Z release for addrs 0..3
     Serial.print("TMC_DEBUG");
     for (uint8_t a = 0; a < 4; ++a) {
@@ -1154,15 +1184,45 @@ void setup() {
   pinMode(PIN_LED_G, OUTPUT);
   pinMode(PIN_LED_B, OUTPUT);
   updateStatusLed();
+  // If we just recovered from a hardware watchdog reset (e.g. PSU-off EMI hang),
+  // force a 350 ms USB D+ detach so the hub and Windows cleanly re-enumerate the port.
+  if (watchdog_enable_caused_reboot()) {
+    tud_disconnect();
+    delay(350);
+    tud_connect();
+  }
   tmcUart.begin(115200);
   delay(20);
   tmcInitChannel(0);
   tmcInitChannel(1);
+  // 4 s hardware watchdog: auto-recovers the RP2040 if a PSU-off spike ever hangs CPU/USB.
+  watchdog_enable(4000, true);
 #endif
   Serial.begin(115200);
 }
 
 void loop() {
+#if defined(ARDUINO_SEEED_XIAO_RP2040)
+  watchdog_update();
+
+  // Automatic USB disconnect / Code 43 self-heal:
+  // If USB fails to mount (or drops off the hub after a PSU-off EMI transient while not
+  // suspended) for >4 s continuously, electrically detach D+ for 350 ms and reboot so
+  // Windows re-enumerates the board without physically unplugging the USB cable.
+  static bool unmountedArmed = false;
+  static uint32_t unmountedSinceMs = 0;
+  if (tud_mounted() || tud_suspended()) {
+    unmountedArmed = false;
+  } else if (!anyActive()) {
+    const uint32_t nowMs = millis();
+    if (!unmountedArmed) {
+      unmountedArmed = true;
+      unmountedSinceMs = nowMs;
+    } else if ((nowMs - unmountedSinceMs) >= 4000UL) {
+      softUsbResetAndReboot();
+    }
+  }
+#endif
   if (!Serial.dtr()) {
     tensionGuard.active = false;
     tmcCfg[0].holdEn = false;

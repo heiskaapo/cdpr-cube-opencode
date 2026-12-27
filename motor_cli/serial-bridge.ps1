@@ -16,6 +16,15 @@ using System.Threading;
 public static class XiaoSerialBridge {
     private static readonly object OutLock = new object();
     private static volatile bool _running = true;
+    private static int _portClosed = 0;
+
+    private static void SafeClose(SerialPort sp) {
+        if (sp == null) return;
+        if (Interlocked.Exchange(ref _portClosed, 1) != 0) return;
+        try { sp.DtrEnable = false; } catch {}
+        try { if (sp.IsOpen) sp.Close(); } catch {}
+        try { sp.Dispose(); } catch {}
+    }
 
     private static string Escape(string s) {
         if (s == null) return "";
@@ -80,8 +89,12 @@ public static class XiaoSerialBridge {
                         continue;
                     } catch (Exception ex) {
                         if (_running) {
-                            Emit("error", "message", ex.Message);
                             _running = false;
+                            // Release the COM handle immediately so Windows does not keep the
+                            // surprise-removed usbser port wedged while stdin waits in ReadLine().
+                            SafeClose(sp);
+                            Emit("error", "message", ex.Message);
+                            Environment.Exit(2);
                         }
                         break;
                     }
@@ -104,27 +117,25 @@ public static class XiaoSerialBridge {
                 try {
                     sp.Write(trimmed + "\n");
                 } catch (Exception ex) {
+                    _running = false;
+                    SafeClose(sp);
                     Emit("error", "message", ex.Message);
-                    break;
+                    return 2;
                 }
             }
 
             _running = false;
             readThread.Join(200);
-            try { sp.DtrEnable = false; } catch {}
-            try { if (sp.IsOpen) sp.Close(); } catch {}
+            SafeClose(sp);
             Emit("closed", "reason", "closed");
             return 0;
         } catch (Exception ex) {
+            SafeClose(sp);
             Emit("error", "message", ex.Message);
             return 1;
         } finally {
             _running = false;
-            if (sp != null) {
-                try { sp.DtrEnable = false; } catch {}
-                try { if (sp.IsOpen) sp.Close(); } catch {}
-                try { sp.Dispose(); } catch {}
-            }
+            SafeClose(sp);
         }
     }
 }

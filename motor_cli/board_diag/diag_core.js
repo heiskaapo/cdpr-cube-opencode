@@ -65,6 +65,7 @@ class XiaoClient {
         reject(new Error(`Timed out opening ${this.port}`));
       }, timeoutMs);
 
+      let wasOpen = false;
       this.proc = spawn(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', BRIDGE_SCRIPT, '-Port', this.port],
@@ -82,6 +83,7 @@ class XiaoClient {
           try { evt = JSON.parse(raw); } catch { continue; }
           if (evt.type === 'open') {
             this.open = true;
+            wasOpen = true;
             clearTimeout(timer);
             resolve();
           } else if (evt.type === 'rx') {
@@ -98,7 +100,10 @@ class XiaoClient {
           } else if (evt.type === 'error') {
             clearTimeout(timer);
             const err = new Error(`${this.port}: ${evt.message || 'Serial error'}`);
-            if (!this.open) reject(err);
+            this.open = false;
+            this.closed = true;
+            this.cancelWaiters(err.message);
+            if (!wasOpen) reject(err);
             else if (this.onError) this.onError(err);
           } else if (evt.type === 'closed') {
             this.closed = true;
@@ -428,6 +433,50 @@ class DiagnosticManager {
     this.state.busy = false;
     this.emit('log', { level: 'warn', msg: 'STOP sent to all connected boards.' });
     this.emit('state', this.state);
+  }
+
+  // Soft-unplug & reboot all reachable XIAO boards (drops D+ for 350 ms in firmware),
+  // then wait for Windows re-enumeration and run a fresh scanAll().
+  async softResetAll() {
+    if (this.busy || this.state.scanning) throw new Error('Another operation is already running');
+    this.busy = true;
+    this.state.busy = true;
+    this.emit('state', this.state);
+    this.emit('log', { level: 'info', msg: 'Sending USB soft-reset (REBOOT) to all reachable XIAO boards...' });
+
+    let resetCount = 0;
+    try {
+      await this.closeAllClients();
+      this.boardConfig = loadBoardConfig();
+      const devices = this.explicitPorts
+        ? explicitDevices(this.explicitPorts.split(',').map((s) => s.trim()).filter(Boolean), this.boardConfig.boards)
+        : detectXiaoDevices(this.boardConfig.boards);
+
+      for (const dev of devices) {
+        const client = new XiaoClient(dev.port);
+        try {
+          await client.connect(5000);
+          await sleep(80);
+          try {
+            await client.command('REBOOT', (l) => l === 'REBOOTING', 1200);
+          } catch {}
+          resetCount++;
+          this.emit('log', { level: 'info', msg: `Soft-reset sent to ${dev.port} (350 ms USB detach + reboot).` });
+        } catch (err) {
+          this.emit('log', { level: 'warn', msg: `Could not soft-reset ${dev.port}: ${err.message}` });
+        } finally {
+          try { await client.close(); } catch {}
+          await sleep(150);
+        }
+      }
+
+      this.emit('log', { level: 'info', msg: `Waiting 2.5 s for ${resetCount} board(s) to re-enumerate on USB...` });
+      await sleep(2500);
+    } finally {
+      this.busy = false;
+      this.state.busy = false;
+    }
+    return this.scanAll();
   }
 
   async scanAll() {
