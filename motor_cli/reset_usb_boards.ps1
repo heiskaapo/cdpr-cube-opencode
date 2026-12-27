@@ -55,10 +55,11 @@ if (-not $HubRestartOnly) {
           try { $sp.Dispose() } catch {}
         }
       }
-      Start-Sleep -Milliseconds 150
+      # Stagger re-enumeration so Single-TT hubs do not enumerate all 4 boards simultaneously
+      Start-Sleep -Milliseconds 1500
     }
-    Write-Host "Waiting 2.5 s for XIAO boards to re-enumerate..."
-    Start-Sleep -Milliseconds 2500
+    Write-Host "Waiting 3.0 s for XIAO boards to settle on USB..."
+    Start-Sleep -Milliseconds 3000
   }
 }
 
