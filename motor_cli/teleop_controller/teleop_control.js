@@ -11,23 +11,28 @@ const {
 } = require('../cdpr_kinematics');
 const { MOTOR_SPECS } = require('../decision_leveler/decision_client');
 
-// Full dynamic range TMC2209 StallGuard4 mapping (prevents saturation at 12V):
-// SG=220 => 0/100 (completely slack), SG=115 => 50/100 (snug), SG=10 => 100/100 (hook collision/stall)
-const SG_SOFT = 220;  // 0% tension (very slack)
-const SG_TIGHT = 10;  // 100% tension (hook hit / stall)
+// Per-motor adaptive TMC2209 StallGuard4 scaling (calibrated for 15V PSU):
+// Each motor's slack (0%) baseline `sgSlack` tracks its real free-spin moving SG_RESULT,
+// and tight (100%) sits at ~15% of sgSlack (or SG_TIGHT_FLOOR).
+const SG_SOFT = 120;         // Default fallback slack SG before per-motor auto-learning
+const SG_TIGHT = 12;         // Default tight / hook-collision SG floor
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function tensionPctToTargetSg(pct) {
+function tensionPctToTargetSg(pct, sgSlack = SG_SOFT) {
   const p = clamp(Number(pct) || 50, 0, 100);
-  return Math.round(SG_SOFT - (p / 100) * (SG_SOFT - SG_TIGHT));
+  const soft = Math.max(30, Number(sgSlack) || SG_SOFT);
+  const tight = Math.max(8, Math.min(soft - 15, Math.round(soft * 0.15)));
+  return Math.round(soft - (p / 100) * (soft - tight));
 }
 
-function sgToTensionPct(sg) {
+function sgToTensionPct(sg, sgSlack = null) {
   if (sg == null || !Number.isFinite(Number(sg)) || Number(sg) <= 0) return null;
-  const pct = ((SG_SOFT - Number(sg)) / (SG_SOFT - SG_TIGHT)) * 100;
+  const soft = Math.max(30, Number(sgSlack) || SG_SOFT);
+  const tight = Math.max(8, Math.min(soft - 15, Math.round(soft * 0.15)));
+  const pct = ((soft - Number(sg)) / (soft - tight)) * 100;
   return Math.round(clamp(pct, 0, 100));
 }
 

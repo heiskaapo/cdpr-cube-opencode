@@ -94,6 +94,11 @@ const config = {
   levelMaxStepDeg: 4.5,
   levelDeadbandDeg: 0.7,
   activeTensionOn: true,   // Active null-space + slack-rescue tensioning on every move & level tick
+  continuousSenseOn: true, // Continuous tiny back-and-forth micro-movements to sense live tension all the time
+  sensePulseMm: 2.5,       // Tiny zero-net-drift pulse (+mm IN then -mm OUT)
+  senseFeedMmS: 28,        // Cruise speed for crisp StallGuard4 back-EMF at 15V
+  senseIntervalMs: 1400,   // Pulse cadence when idle (ms)
+  psuVolts: 15,            // Current PSU voltage
   targetTensionPct: 50,
   tensionGain: 0.048,
   tensionDeadbandPct: 8,
@@ -168,6 +173,7 @@ const state = {
     sgResult: null,
     sgMin: null,
     sgMax: null,
+    sgSlack: null,         // Per-motor learned/calibrated 15V free-spin (0% slack) SG_RESULT
     sgUpdatedAt: null,
     tensionPct: null,
     wrenchTensionN: null,
@@ -304,8 +310,13 @@ function syncMotorDriversFromRig(sgOverride = null, lastTrimByMotorId = null) {
         if (rm.sgMax != null) m.sgMax = Math.round(Number(rm.sgMax));
         if (rm.sgUpdatedAt != null) m.sgUpdatedAt = rm.sgUpdatedAt;
         if (rm.sgResult != null && Number(rm.sgResult) > 0) {
-          m.sgResult = Math.round(Number(rm.sgResult));
-          m.tensionPct = sgToTensionPct(m.sgResult);
+          const sgVal = Math.round(Number(rm.sgResult));
+          m.sgResult = sgVal;
+          // Auto-learn each motor's 15V free-spin slack ceiling (never below current moving SG)
+          if (m.sgSlack == null || sgVal > m.sgSlack) {
+            m.sgSlack = Math.max(sgVal, m.sgMax || sgVal);
+          }
+          m.tensionPct = sgToTensionPct(m.sgResult, m.sgSlack);
         }
       }
     }
@@ -314,8 +325,10 @@ function syncMotorDriversFromRig(sgOverride = null, lastTrimByMotorId = null) {
     for (const m of state.motors) {
       const v = sgOverride[m.id] ?? sgOverride[String(m.id)];
       if (v != null && Number.isFinite(Number(v)) && Number(v) > 0) {
-        m.sgResult = Math.round(Number(v));
-        m.tensionPct = sgToTensionPct(m.sgResult);
+        const sgVal = Math.round(Number(v));
+        m.sgResult = sgVal;
+        if (m.sgSlack == null || sgVal > m.sgSlack) m.sgSlack = sgVal;
+        m.tensionPct = sgToTensionPct(m.sgResult, m.sgSlack);
       }
     }
   }
@@ -460,19 +473,20 @@ async function connectRig(simMode) {
   try { return await connectInFlight; } finally { connectInFlight = null; }
 }
 
-async function probeAllTensions(signal = null) {
+async function probeAllTensions(signal = null, { quiet = false } = {}) {
   if (!state.rigConnected) await connectRig(state.mode === 'SIM');
   await rig.holdAll(true);
-  const allIn = MOTOR_SPECS.map((m) => ({ motorId: m.id, mmSigned: +1.5 }));
-  const allOut = MOTOR_SPECS.map((m) => ({ motorId: m.id, mmSigned: -1.5 }));
-  const r1 = await rig.reelCables({ moves: allIn, feedMmS: 26, sampleSg: true }, { signal });
-  await rig.reelCables({ moves: allOut, feedMmS: 26, sampleSg: false }, { signal });
+  const pulse = clamp(Number(config.sensePulseMm) || 2.5, 1.2, 5.0);
+  const feed = clamp(Number(config.senseFeedMmS) || 28, 16, 42);
+  const allIn = MOTOR_SPECS.map((m) => ({ motorId: m.id, mmSigned: +pulse }));
+  const allOut = MOTOR_SPECS.map((m) => ({ motorId: m.id, mmSigned: -pulse }));
+  const r1 = await rig.reelCables({ moves: allIn, feedMmS: feed, sampleSg: true }, { signal });
+  await rig.reelCables({ moves: allOut, feedMmS: feed, sampleSg: false }, { signal });
   if (state.mode === 'SIM') {
-    // Seed realistic sim tension spread for testing
     const fakeSg = {};
     for (const m of state.motors) {
       const cur = m.sgResult ?? (115 + ((m.id * 19) % 55));
-      fakeSg[m.id] = clamp(cur, 65, 195);
+      fakeSg[m.id] = clamp(cur, 45, 185);
     }
     syncMotorDriversFromRig(fakeSg);
   } else {
@@ -480,7 +494,9 @@ async function probeAllTensions(signal = null) {
     syncMotorDriversFromRig(r1?.sgByMotor);
   }
   const sum = state.tensionSummary;
-  addLog('info', `StallGuard4 probe (8/8): avg=${sum.avgPct ?? '—'}% (spread=${sum.spreadPct ?? '—'}%, target=${sum.targetPct}% / SG=${sum.targetSg})`);
+  if (!quiet) {
+    addLog('info', `StallGuard4 probe (8/8, ±${pulse}mm @ 15V): avg=${sum.avgPct ?? '—'}% (spread=${sum.spreadPct ?? '—'}%, target=${sum.targetPct}%)`);
+  }
   emitState();
   return sum;
 }
@@ -697,6 +713,7 @@ function emergencyStop(release = false) {
   teleopInput.vRoll = 0; teleopInput.vPitch = 0; teleopInput.vYaw = 0;
   teleopInput.keys = [];
   config.autoLevelMode = 'off';
+  config.continuousSenseOn = false;
   equalizeTicksRemaining = 0;
   levelSettledTicks = 0;
   manualActive = false;
@@ -814,6 +831,12 @@ const server = http.createServer(async (req, res) => {
       if (body.xyFrame === 'box' || body.xyFrame === 'cradle') config.xyFrame = body.xyFrame;
       if (body.useImuYaw != null) config.useImuYaw = Boolean(body.useImuYaw);
       if (body.activeTensionOn != null) config.activeTensionOn = Boolean(body.activeTensionOn);
+      if (body.continuousSenseOn != null) {
+        config.continuousSenseOn = Boolean(body.continuousSenseOn);
+        addLog('info', `Continuous micro-movement tension sensing ${config.continuousSenseOn ? 'ON' : 'OFF'} (±${config.sensePulseMm}mm every ${(config.senseIntervalMs / 1000).toFixed(1)}s @ ${config.psuVolts}V).`);
+      }
+      if (body.sensePulseMm != null) config.sensePulseMm = clamp(Number(body.sensePulseMm) || 2.5, 1.2, 5.0);
+      if (body.senseIntervalMs != null) config.senseIntervalMs = clamp(Number(body.senseIntervalMs) || 1400, 600, 5000);
       if (body.targetTensionPct != null) {
         config.targetTensionPct = clamp(Number(body.targetTensionPct), 0, 100);
         syncMotorDriversFromRig();
@@ -853,6 +876,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/tension/probe') {
       const sum = await probeAllTensions();
       return sendJson(res, 200, { ok: true, tensionSummary: sum });
+    }
+
+    if (req.method === 'POST' && p === '/api/tension/zero-slack') {
+      // Pulse all 8 motors once and lock current moving SG_RESULT as each motor's 0% slack baseline (15V)
+      await probeAllTensions(null, { quiet: true });
+      for (const m of state.motors) {
+        if (m.sgResult != null && m.sgResult > 0) {
+          m.sgSlack = m.sgResult;
+          m.tensionPct = sgToTensionPct(m.sgResult, m.sgSlack);
+        }
+      }
+      syncMotorDriversFromRig();
+      addLog('ok', `Calibrated 0% slack SG baseline (15V): ${state.motors.map((m) => `M${m.id}=${m.sgSlack ?? '—'}`).join(' ')}`);
+      emitState();
+      return sendJson(res, 200, { ok: true, sgSlackByMotor: Object.fromEntries(state.motors.map((m) => [m.id, m.sgSlack])) });
     }
 
     if (req.method === 'POST' && p === '/api/tmc/scan') {
@@ -1107,8 +1145,33 @@ const server = http.createServer(async (req, res) => {
 });
 
 let tmcPollBusy = false;
+let sensePulseBusy = false;
+let lastSensePulseAt = 0;
+
 setInterval(async () => {
-  if (!state.rigConnected || tmcPollBusy || controlLoopRunning || state.pairCal.running || manualActive) return;
+  if (!state.rigConnected || tmcPollBusy || sensePulseBusy || controlLoopRunning || state.pairCal.running || manualActive) return;
+
+  // Continuous micro-movement tension sensing: tiny ±2.5mm pulse so TMC2209 StallGuard4
+  // reads true moving cable tension on all 8 motors all the time (zero net drift!)
+  const now = Date.now();
+  if (config.continuousSenseOn && (now - lastSensePulseAt) >= clamp(config.senseIntervalMs || 1400, 600, 5000)) {
+    sensePulseBusy = true;
+    lastSensePulseAt = now;
+    const t0 = Date.now();
+    try {
+      await probeAllTensions(null, { quiet: true });
+      state.tmcStream.scans += 1;
+      state.tmcStream.lastScanAt = new Date().toISOString();
+      state.tmcStream.scanMs = Date.now() - t0;
+      emitState();
+    } catch {
+    } finally {
+      sensePulseBusy = false;
+    }
+    return;
+  }
+
+  // Otherwise run read-only UART scan for live CS/TSTEP/pins/faults (standstill SG is ignored by rig.js!)
   tmcPollBusy = true;
   const t0 = Date.now();
   try {
@@ -1123,7 +1186,7 @@ setInterval(async () => {
   } finally {
     tmcPollBusy = false;
   }
-}, 800);
+}, 400);
 
 setInterval(async () => {
   await pollPhoneHub();

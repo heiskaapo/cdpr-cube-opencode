@@ -545,8 +545,10 @@ class Rig {
         if (typeof d.olb === 'boolean') m.olb = d.olb;
         if (typeof d.sg_result === 'number' && Number.isFinite(d.sg_result)) {
           const v = clamp(Math.round(d.sg_result), 0, 510);
-          const isStandstillZero = Boolean(d.standstill) && v === 0;
-          if (!isStandstillZero) {
+          // TMC2209 SG_RESULT is ONLY valid while actively stepping (back-EMF present).
+          // At standstill (standstill=true or TSTEP>=100000), SG_RESULT drops to bogus noise (0..50).
+          const isStandstill = Boolean(d.standstill) || (typeof d.tstep === 'number' && d.tstep >= 100000);
+          if (!isStandstill && v > 0) {
             m.sgResult = v;
             if (m.sgMin === null || v < m.sgMin) m.sgMin = v;
             if (m.sgMax === null || v > m.sgMax) m.sgMax = v;
@@ -1042,7 +1044,7 @@ class Rig {
         if (elapsedSec >= profile.totalSec && !anyNonZero) break;
         this.sendBoardSpeeds(hzByMotor);
         // Mid-cruise live StallGuard4 sampling while motors are actively stepping (0 ms blocking overhead!)
-        if (sampleSg && !sgSampled && anyNonZero && u >= 0.42) {
+        if (sampleSg && !sgSampled && anyNonZero && u >= 0.35) {
           sgSampled = true;
           if (this.sim) {
             for (const t of targets) {

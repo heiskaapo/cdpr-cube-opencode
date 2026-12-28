@@ -244,7 +244,8 @@
     <div class="pill-bar">
       <button id="btnLevelOnce" class="btn primary">Level Flat (L)</button>
       <button id="btnLevelCont" class="btn accent">Auto-Level: OFF</button>
-      <button id="btnProbe" class="btn">Probe 8/8</button>
+      <button id="btnSenseCont" class="btn accent on" title="Continuously pulse ±2.5mm to measure live moving StallGuard4 tension">Live Sense: ON</button>
+      <button id="btnZeroSlack" class="btn" title="Set current loose cable SG as 0% slack baseline (15V)">Zero Slack 0%</button>
       <button id="btnEqualize" class="btn accent">Equalize (T)</button>
       <button id="btnToggleTelem" class="btn accent on">Motor Data Stream</button>
       <button id="btnStop" class="btn danger">STOP (Space)</button>
@@ -313,7 +314,7 @@
     <!-- Full Live Motor Telemetry Stream Table -->
     <div id="telemDrawer" class="telem-drawer">
       <div class="telem-head">
-        <h3>Live TMC2209 &amp; Stepper Motor Telemetry Stream (All Extracted Data)</h3>
+        <h3>Live TMC2209 &amp; Stepper Telemetry (15V PSU · Continuous Micro-Sense)</h3>
         <div style="display:flex;align-items:center;gap:6px">
           <span id="lblStreamMeta" class="mono dim" style="font-size:10px">Scans: 0</span>
           <button id="btnScanNow" class="btn" style="padding:2px 7px;font-size:10px">Scan Now</button>
@@ -327,7 +328,7 @@
             <th>Board / Port</th>
             <th>UART / Chip</th>
             <th>Tens 0–100</th>
-            <th>SG (Min..Max)</th>
+            <th>SG (Slack / Min..Max)</th>
             <th>Wrench N</th>
             <th>CS / IRUN / IHOLD</th>
             <th>Mode / Microstep</th>
@@ -768,6 +769,11 @@
       btnCont.textContent = isCont ? 'Auto-Level: ON' : 'Auto-Level: OFF';
       btnCont.classList.toggle('on', isCont);
 
+      const btnSense = document.getElementById('btnSenseCont');
+      const senseOn = Boolean(st.config?.continuousSenseOn);
+      btnSense.textContent = senseOn ? 'Live Sense: ON' : 'Live Sense: OFF';
+      btnSense.classList.toggle('on', senseOn);
+
       document.getElementById('miniCamLbl').textContent = st.phone?.camOnline ? `CAM ${st.phone.camFps} FPS` : 'CAM OFF';
 
       renderPairTensionPanel(pc);
@@ -788,7 +794,8 @@
         const verHex = m.version != null ? `v0x${Number(m.version).toString(16)}` : '—';
         const tCol = tensionColorCss(m.tensionPct);
         const sgStr = m.sgResult != null ? `${m.sgResult}` : '—';
-        const mmStr = (m.sgMin != null || m.sgMax != null) ? ` (${m.sgMin ?? '—'}..${m.sgMax ?? '—'})` : '';
+        const slkStr = m.sgSlack != null ? `0%=${m.sgSlack} · ` : '';
+        const mmStr = (m.sgMin != null || m.sgMax != null) ? ` (${slkStr}${m.sgMin ?? '—'}..${m.sgMax ?? '—'})` : '';
         const modeStr = `${m.stealth ? 'Stealth2' : (m.spread ? 'Spread' : '—')} 1/${m.mres}${m.intpol ? '·256x' : ''}`;
         const stStr = `${m.standstill ? 'STST' : (m.running ? 'RUN' : 'ACT')} · ${m.held ? 'HOLD' : 'FREE'}`;
         const hzVal = m.fwRate || m.lastHz || 0;
@@ -969,7 +976,11 @@
     // Top controls
     document.getElementById('btnLive').onclick = (e) => { e.currentTarget.blur(); api('/api/rig/connect', { mode: 'LIVE' }); };
     document.getElementById('btnSim').onclick = (e) => { e.currentTarget.blur(); api('/api/rig/connect', { mode: 'SIM' }); };
-    document.getElementById('btnProbe').onclick = (e) => { e.currentTarget.blur(); api('/api/tension/probe', {}); };
+    document.getElementById('btnSenseCont').onclick = (e) => {
+      e.currentTarget.blur();
+      api('/api/config', { continuousSenseOn: !Boolean(latestState?.config?.continuousSenseOn) });
+    };
+    document.getElementById('btnZeroSlack').onclick = (e) => { e.currentTarget.blur(); api('/api/tension/zero-slack', {}); };
     document.getElementById('btnEqualize').onclick = (e) => { e.currentTarget.blur(); api('/api/tension/equalize', {}); };
     document.getElementById('btnLevelOnce').onclick = (e) => { e.currentTarget.blur(); api('/api/level/once', {}); };
     document.getElementById('btnLevelCont').onclick = (e) => { e.currentTarget.blur(); api('/api/level/toggle', {}); };
