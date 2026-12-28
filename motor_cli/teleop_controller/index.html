@@ -280,11 +280,9 @@
           <option value="manual">Stop: I Press Enter</option>
           <option value="auto">Stop: Auto Jump</option>
         </select>
-        <select id="selPairOther" class="sel" title="How non-active 6 motors behave">
-          <option value="smart">Other 6: Keep Zeroed Held</option>
-          <option value="release">Other 6: Release All</option>
-          <option value="hold">Other 6: Hold All</option>
-        </select>
+        <label class="mono" style="font-size:10px;color:#7dd3fc;display:flex;align-items:center;gap:4px" title="Loose cable slack given on other 7 spools while pulling">
+          Slack: <input id="numSlackMm" type="number" min="2" max="40" step="1" value="10" style="width:44px;background:#0b1322;color:#f8fafc;border:1px solid rgba(148,163,184,0.3);border-radius:4px;padding:2px 4px;font-family:Consolas,monospace;font-size:10px" />mm
+        </label>
       </div>
       <div class="pair-ctrl-row">
         <button id="btnSlackUnz" class="btn" title="Actively pay out 50mm slack on all unzeroed cables">Slack Unzeroed (-50mm)</button>
@@ -842,7 +840,7 @@
         ? `${pc.phase} · M${pc.activeMotorId || ''} ${pc.activeCorner || ''}`
         : `${zCnt}/8 ZEROED`;
       if (pc.stopMode && document.activeElement !== document.getElementById('selStopMode')) document.getElementById('selStopMode').value = pc.stopMode;
-      if (pc.otherMotors && document.activeElement !== document.getElementById('selPairOther')) document.getElementById('selPairOther').value = pc.otherMotors;
+      if (pc.looseSlackMm != null && document.activeElement !== document.getElementById('numSlackMm')) document.getElementById('numSlackMm').value = pc.looseSlackMm;
 
       const btnMark = document.getElementById('btnMarkHook');
       const canMark = Boolean(pc.running && (pc.phase === 'PULL_A' || pc.phase === 'PULL_B'));
@@ -1021,12 +1019,12 @@
     document.getElementById('rngTgt').oninput = (e) => { document.getElementById('lblTgt').textContent = e.target.value; };
     document.getElementById('rngTgt').onchange = (e) => api('/api/config', { targetTensionPct: Number(e.target.value) });
 
-    // Pair hook-zeroing & bookkeeping controls
+    // Pair hook-zeroing & bookkeeping controls (Center-Start, 1 cm loose slack)
     function pairOpts() {
       return {
         stopMode: document.getElementById('selStopMode').value,
         mode: 'diagonal',
-        otherMotors: document.getElementById('selPairOther').value,
+        looseSlackMm: Number(document.getElementById('numSlackMm').value) || 10,
       };
     }
     document.getElementById('btnPairAll').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...pairOpts(), pairIndices: [1, 2, 3, 4] }); };
@@ -1039,7 +1037,7 @@
       b.onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...pairOpts(), pairIndices: [Number(b.dataset.pair)] }); };
     });
     document.getElementById('selStopMode').onchange = () => api('/api/pair/config', pairOpts());
-    document.getElementById('selPairOther').onchange = () => api('/api/pair/config', pairOpts());
+    document.getElementById('numSlackMm').onchange = () => api('/api/pair/config', pairOpts());
 
     // Keyboard & clickable pad teleop
     const heldKeys = new Set();

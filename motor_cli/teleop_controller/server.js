@@ -1085,13 +1085,9 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       if (body.stopMode === 'manual' || body.stopMode === 'auto') state.pairCal.stopMode = body.stopMode;
       if (body.mode === 'diagonal' || body.mode === 'corner') state.pairCal.mode = body.mode;
-      if (body.otherMotors === 'smart' || body.otherMotors === 'release' || body.otherMotors === 'hold') {
-        state.pairCal.otherMotors = body.otherMotors;
-      }
-      if (body.jumpThreshold != null) state.pairCal.jumpThreshold = clamp(Number(body.jumpThreshold) || 18, 6, 45);
-      if (body.sgDropRatio != null) state.pairCal.sgDropRatio = clamp(Number(body.sgDropRatio) || 0.32, 0.15, 0.65);
-      if (body.stepMm != null) state.pairCal.stepMm = clamp(Number(body.stepMm) || 3.0, 1.0, 8.0);
-      if (body.centerAfterPair != null) state.pairCal.centerAfterPair = Boolean(body.centerAfterPair);
+      if (body.looseSlackMm != null) state.pairCal.looseSlackMm = clamp(Number(body.looseSlackMm) || 10, 2, 40);
+      if (body.stepMm != null) state.pairCal.stepMm = clamp(Number(body.stepMm) || 3.0, 1.0, 6.0);
+      if (body.returnToCenter != null) state.pairCal.returnToCenter = Boolean(body.returnToCenter);
       emitState();
       return sendJson(res, 200, { ok: true, pairCal: state.pairCal });
     }

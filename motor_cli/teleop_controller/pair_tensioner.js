@@ -1,17 +1,19 @@
 'use strict';
 
-// Pair-by-Pair User-Confirmed Hook-Zeroing & Cable Roll-Out Bookkeeping Engine
-// Runs ONLY when explicitly started by the operator (never independently):
-//   - Goes one opposing pair at a time: 1<->5, 2<->6, 3<->7, 4<->8
-//   - Operator presses Enter (or clicks "Hit Hook!") when each cable reaches its hook
-//   - Marks that cable at 0.0 mm the exact moment Enter is pressed and starts exact
-//     roll-out bookkeeping (every mm paid out / reeled in afterward is tracked)
-//   - Already-zeroed cables stay HELD and are paid out under stepper control to generous
-//     clearance so they NEVER slip and NEVER restrict the next pair!
+// Center-Start 1cm-Slack Kinematic Hook Calibration & Cable Roll-Out Bookkeeping Engine
+// Assumes the cradle starts at the geometric center of the box [0, 0, 132.5] mm and leveled [0, 0, 0].
+// Goes one opposing pair at a time (1<->5, 2<->6, 3<->7, 4<->8):
+//   1. Gives exactly `looseSlackMm` (default 10 mm = 1 cm) of loose cable on the other 7 spools
+//      so the reeling-in motor never fights the other motors (and spools never bird's-nest!).
+//   2. Moves smoothly along exact 3D inverse-kinematics paths (Center -> Hook A -> Hook B -> Center)
+//      keeping the other 7 cables at exactly `ik(pos) + 10 mm` slack at every step.
+//   3. Operator presses ENTER when each cable hits its hook -> immediately marks 0.0 mm and starts
+//      exact roll-out bookkeeping so the robot's 3D position can be computed precisely via 6-DOF FK.
+//   4. Never runs independently — only runs when explicitly started by the user.
 
 const { MOTOR_SPECS } = require('../decision_leveler/decision_client');
 const { loadKinematicsConfig, inverseKinematics } = require('../cdpr_kinematics');
-const { clamp, sgToTensionPct, tensionPctToTargetSg } = require('./teleop_control');
+const { clamp, sgToTensionPct } = require('./teleop_control');
 
 const KIN_CFG = loadKinematicsConfig();
 
@@ -43,72 +45,18 @@ function getPairs(mode = 'diagonal') {
   });
 }
 
-// Compute EXACT worst-case clearance length (mm) for an already-zeroed cable `otherCorner`
-// when `targetCorner`'s lug is pulled all the way to `targetCorner`'s hook inside the 3030 cube.
-// Uses the true 3D hook positions + cradle lug geometry bounded to the physical cube interior,
-// plus generous slack margin, so an already-zeroed HELD cable can NEVER restrict pulling
-// any other cable all the way into its hook — while keeping 100% exact step bookkeeping!
-function computeSafeClearanceMm(otherCorner, targetCorner, slackMarginMm = 65) {
-  const spO = KIN_CFG.pulleys?.[otherCorner];
-  const spT = KIN_CFG.pulleys?.[targetCorner];
-  if (!spO || !spT) return 450;
-
-  // Cube interior bounding box derived from all 8 hook anchors
-  const anchors = Object.values(KIN_CFG.pulleys || {}).map((p) => p.anchor);
-  const xMin = Math.min(...anchors.map((a) => a[0]));
-  const xMax = Math.max(...anchors.map((a) => a[0]));
-  const yMin = Math.min(...anchors.map((a) => a[1]));
-  const yMax = Math.max(...anchors.map((a) => a[1]));
-  const zMin = Math.min(...anchors.map((a) => a[2]));
-  const zMax = Math.max(...anchors.map((a) => a[2]));
-
-  // Relative vector between lug_O and lug_T on the rigid cradle
-  const relLug = [
-    spO.lug[0] - spT.lug[0],
-    spO.lug[1] - spT.lug[1],
-    spO.lug[2] - spT.lug[2],
+// Exact cradle center position [x, y, z] when `corner`'s lug touches `corner`'s hook (leveled rot=[0,0,0])
+function hookCradlePosMm(corner) {
+  const sp = KIN_CFG.pulleys?.[corner];
+  if (!sp) return (KIN_CFG.homePos || [0, 0, 132.5]).slice();
+  return [
+    sp.anchor[0] - sp.lug[0],
+    sp.anchor[1] - sp.lug[1],
+    sp.anchor[2] - sp.lug[2],
   ];
-  const dLug = Math.hypot(relLug[0], relLug[1], relLug[2]);
-
-  // 1. Exact upright cradle with lug_T == anchor_T
-  const lugOUp = [
-    spT.anchor[0] + relLug[0],
-    spT.anchor[1] + relLug[1],
-    spT.anchor[2] + relLug[2],
-  ];
-  let maxDist = Math.hypot(
-    spO.anchor[0] - lugOUp[0],
-    spO.anchor[1] - lugOUp[1],
-    spO.anchor[2] - lugOUp[2]
-  );
-
-  // 2. Worst-case arbitrary 3D cradle swing/tilt/hang while lug_T is pinned at anchor_T:
-  //    lug_O lies on the sphere of radius dLug around anchor_T, clipped to the physical cube interior!
-  const stepAng = Math.PI / 6; // 30 deg azimuth & elevation sphere sample
-  for (let phi = -Math.PI / 2; phi <= Math.PI / 2 + 1e-6; phi += stepAng) {
-    const cp = Math.cos(phi), sp = Math.sin(phi);
-    for (let th = 0; th < Math.PI * 2 - 1e-6; th += stepAng) {
-      const lx = clamp(spT.anchor[0] + dLug * cp * Math.cos(th), xMin, xMax);
-      const ly = clamp(spT.anchor[1] + dLug * cp * Math.sin(th), yMin, yMax);
-      const lz = clamp(spT.anchor[2] + dLug * sp, zMin, zMax);
-      const d = Math.hypot(spO.anchor[0] - lx, spO.anchor[1] - ly, spO.anchor[2] - lz);
-      if (d > maxDist) maxDist = d;
-    }
-  }
-
-  // 3. Also guarantee at least full anchor-to-anchor distance + slackMargin (never clipped below cube diagonal!)
-  const dAnchors = Math.hypot(
-    spO.anchor[0] - spT.anchor[0],
-    spO.anchor[1] - spT.anchor[1],
-    spO.anchor[2] - spT.anchor[2]
-  );
-  maxDist = Math.max(maxDist, dAnchors);
-
-  // No artificial 420 mm ceiling that would choke the 475 mm cube diagonal!
-  return Math.round(clamp(maxDist + slackMarginMm, 260, 620));
 }
 
-// Optional StallGuard4 jump observer (notices & displays jumps without stopping in manual mode)
+// Optional StallGuard4 jump observer (displays live jump hints while operator decides when to press Enter)
 class HookJumpDetector {
   constructor(opts = {}) {
     this.jumpThreshold = clamp(Number(opts.jumpThreshold ?? 18), 6, 45);
@@ -201,24 +149,19 @@ class HookJumpDetector {
 function createInitialPairState() {
   return {
     running: false,
-    stopMode: 'manual',      // 'manual' (YOU press Enter when it hits hook!) | 'auto'
+    stopMode: 'manual',      // 'manual' (YOU press Enter when cable hits hook!) | 'auto'
     mode: 'diagonal',        // 'diagonal' (1<->5, 2<->6, 3<->7, 4<->8) | 'corner'
-    otherMotors: 'smart',    // 'smart' (already-zeroed stay HELD + paid out to clearance; unzeroed freewheel!) | 'release' | 'hold'
-    jumpThreshold: 18,
-    sgDropRatio: 0.32,
-    stepMm: 3.0,             // Smooth steady pull step so stopping with Enter is super accurate
-    feedMmS: 24,             // Comfortable speed for watching the cradle approach the hook
-    backoffMm: 3.0,          // Gentle backoff right after marking 0.0 mm at hook (booked as +3.0 mm!)
-    preSlackMm: 70,          // Active initial slack paid out on unzeroed cables before pulling so nothing starts taut!
-    maxUnzeroedPayoutMm: 260,// Safe cap per unzeroed cable so spools never bird's-nest
-    maxTravelMm: 650,        // High cap so it never cuts off prematurely while you watch
-    centerAfterPair: true,   // After both hooks in a pair are marked, move pair back to midpoint
+    looseSlackMm: 10.0,      // Exact 1 cm (10 mm) loose cable provided on all other 7 spools!
+    stepMm: 3.0,             // Smooth coordinated IK step size (mm along pulling cable)
+    feedMmS: 24,             // Smooth steady pull speed
+    extraCreepMaxMm: 140,    // Extra creep past nominal 0 mm if physical hook is slightly further
+    returnToCenter: true,    // Smoothly return cradle to center [0, 0, 132.5] after each pair
     activePairIndex: null,
     activePairName: '',
     activeMotorId: null,
     activeCorner: null,
     partnerMotorId: null,
-    phase: 'IDLE',           // IDLE | CLEARANCE | PULL_A | PULL_B | CENTER_PAIR | DONE | STOPPED | ERROR
+    phase: 'IDLE',           // IDLE | SLACK_1CM | PULL_A | PULL_B | RETURN_CENTER | DONE | STOPPED | ERROR
     baselineT: null,
     baselineSg: null,
     currentT: null,
@@ -235,127 +178,87 @@ function createInitialPairState() {
   };
 }
 
-// Smoothly pay out any ALREADY-ZEROED non-pair cables to exact cube-geometry clearance while
-// keeping them HELD (so their booked cable length stays 100% accurate and never restricts pulling!).
-async function ensureZeroedClearance({
+// Helper: execute one coordinated 8-motor move to reach desired target lengths `targetLenById`
+// from our current tracked lengths `estLenById`, updating `estLenById` from exact actual motion.
+async function stepAllMotorsToTargetLengths({
   rig,
-  pair,
-  targetCorner,
-  getBookedMotor,
+  estLenById,
+  targetLenById,
   feedMmS,
+  sampleSg = false,
+  maxChunkMm = 6.0,
   onProgress,
-  onLog,
   signal,
 }) {
-  const payoutMoves = [];
-  const details = [];
+  const totalMoves = [];
   for (const m of MOTOR_SPECS) {
-    if (m.id === pair.aId || m.id === pair.bId) continue;
-    const bm = getBookedMotor ? getBookedMotor(m.id) : null;
-    if (!bm || !bm.zeroed || bm.rolledOutMm == null) continue;
-    const neededMm = computeSafeClearanceMm(m.corner, targetCorner, 65);
-    const extraOut = neededMm - bm.rolledOutMm;
-    if (extraOut > 4) {
-      payoutMoves.push({ motorId: m.id, mmSigned: -Number(extraOut.toFixed(1)) });
-      details.push(`M${m.id} ${m.corner}→${neededMm}mm (+${Math.round(extraOut)}mm)`);
+    const cur = estLenById[m.id];
+    const tgt = targetLenById[m.id];
+    if (!Number.isFinite(cur) || !Number.isFinite(tgt)) continue;
+    // Positive mmSigned = reel IN (shorten cable from cur -> tgt)
+    const reelIn = cur - tgt;
+    if (Math.abs(reelIn) >= 0.05) {
+      totalMoves.push({ motorId: m.id, mmSigned: reelIn });
     }
   }
-  if (!payoutMoves.length) return;
+  if (!totalMoves.length) return { sgByMotor: null, actualMmByMotor: {} };
 
-  if (onLog) {
-    onLog('info', `Giving cube clearance for ${targetCorner}: ${details.join(', ')}`);
-  }
-  const maxAbs = Math.max(...payoutMoves.map((mv) => Math.abs(mv.mmSigned)));
-  const chunks = Math.max(1, Math.ceil(maxAbs / 14));
+  const maxAbs = Math.max(...totalMoves.map((mv) => Math.abs(mv.mmSigned)));
+  const chunks = Math.max(1, Math.ceil(maxAbs / maxChunkMm));
+  let lastSg = null;
+  const totalActual = {};
+
   for (let c = 0; c < chunks; c++) {
     if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
-    const stepMoves = payoutMoves.map((mv) => ({
+    const stepMoves = totalMoves.map((mv) => ({
       motorId: mv.motorId,
       mmSigned: Number((mv.mmSigned / chunks).toFixed(3)),
     }));
-    await rig.reelCables({ moves: stepMoves, feedMmS: Math.min(38, feedMmS + 12), sampleSg: false }, { signal });
-    if (onProgress) onProgress({ activeMoves: stepMoves });
-  }
-}
+    const res = await rig.reelCables({
+      moves: stepMoves,
+      feedMmS,
+      sampleSg: sampleSg && c === chunks - 1,
+    }, { signal });
 
-// Actively pre-pay out slack on ALL UNZEROED non-pulling cables before pulling a cable to its hook
-// so cables that started taut at center immediately go loose (zero NEMA17 cogging/friction drag!).
-async function preSlackUnzeroedCables({
-  rig,
-  pullId,
-  getBookedMotor,
-  unzeroedPaidOut,
-  preSlackMm = 70,
-  maxUnzeroedPayoutMm = 260,
-  feedMmS = 28,
-  onProgress,
-  onLog,
-  signal,
-}) {
-  const moves = [];
-  for (const m of MOTOR_SPECS) {
-    if (m.id === pullId) continue;
-    const bm = getBookedMotor ? getBookedMotor(m.id) : null;
-    if (bm && bm.zeroed) continue; // Already-zeroed cables are handled by exact cube clearance!
-    const paid = unzeroedPaidOut[m.id] || 0;
-    const need = Math.min(preSlackMm - paid, maxUnzeroedPayoutMm - paid);
-    if (need > 4) {
-      moves.push({ motorId: m.id, mmSigned: -Number(need.toFixed(1)) });
-    }
-  }
-  if (!moves.length) return;
-
-  if (onLog) {
-    onLog('info', `Actively giving ${preSlackMm} mm initial slack to ${moves.length} unzeroed cable(s) so nothing fights M${pullId}...`);
-  }
-  const maxAbs = Math.max(...moves.map((mv) => Math.abs(mv.mmSigned)));
-  const chunks = Math.max(1, Math.ceil(maxAbs / 14));
-  for (let c = 0; c < chunks; c++) {
-    if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
-    const stepMoves = moves.map((mv) => ({
-      motorId: mv.motorId,
-      mmSigned: Number((mv.mmSigned / chunks).toFixed(3)),
-    }));
-    await rig.reelCables({ moves: stepMoves, feedMmS: Math.min(38, feedMmS + 10), sampleSg: false }, { signal });
     for (const sm of stepMoves) {
-      unzeroedPaidOut[sm.motorId] = (unzeroedPaidOut[sm.motorId] || 0) + Math.abs(sm.mmSigned);
+      const act = res?.actualMmByMotor?.[sm.motorId] ?? sm.mmSigned;
+      estLenById[sm.motorId] = Math.max(0, estLenById[sm.motorId] - act);
+      totalActual[sm.motorId] = (totalActual[sm.motorId] || 0) + act;
     }
-    if (onProgress) onProgress({ activeMoves: stepMoves });
+    if (res?.sgByMotor) lastSg = res.sgByMotor;
+    if (onProgress) onProgress({ sgPatch: res?.sgByMotor || null, activeMoves: stepMoves });
   }
+  return { sgByMotor: lastSg, actualMmByMotor: totalActual };
 }
 
-async function pullCableToHook({
+// Smoothly pull `pullId` (`pullCorner`) all the way from `startPos` to its hook `hookCradlePosMm(pullCorner)`
+// while keeping ALL OTHER 7 CABLES at exactly `ik(pos) + looseSlackMm` (10 mm = 1 cm loose!).
+// Stops the instant the user presses Enter (or auto jump if stopMode === 'auto'), marks 0.0 mm!
+async function kinematicPullToHook({
   rig,
   mode,
   pullId,
   pullCorner,
   partnerId,
-  payOutPartner,
-  getBookedMotor,
-  unzeroedPaidOut,
+  startPos,
+  estLenById,
   opts,
   pairState,
   isUserStopRequested,
   clearUserStop,
   onHookZeroed,
   onProgress,
-  onLog,
   signal,
 }) {
   const manualStop = (opts.stopMode || 'manual') === 'manual';
-  const stepMm = clamp(Number(opts.stepMm ?? 3.0), 1.0, 8.0);
-  const feedMmS = clamp(Number(opts.feedMmS ?? 24), 10, 45);
-  const maxTravelMm = clamp(Number(opts.maxTravelMm ?? 650), 20, 900);
-  const backoffMm = clamp(Number(opts.backoffMm ?? 3.0), 0, 12);
-  const maxUnz = clamp(Number(opts.maxUnzeroedPayoutMm ?? 260), 80, 480);
+  const slackMm = clamp(Number(opts.looseSlackMm ?? 10.0), 2, 40);
+  const stepMm = clamp(Number(opts.stepMm ?? 3.0), 1.0, 6.0);
+  const feedMmS = clamp(Number(opts.feedMmS ?? 24), 10, 42);
+  const extraCreepMaxMm = clamp(Number(opts.extraCreepMaxMm ?? 140), 20, 350);
 
   if (clearUserStop) clearUserStop();
 
-  const detector = new HookJumpDetector({
-    jumpThreshold: opts.jumpThreshold,
-    sgDropRatio: opts.sgDropRatio ?? 0.32,
-    warmupSamples: 3,
-  });
+  const detector = new HookJumpDetector({ jumpThreshold: 18, sgDropRatio: 0.32, warmupSamples: 3 });
 
   pairState.activeMotorId = pullId;
   pairState.activeCorner = pullCorner;
@@ -371,66 +274,45 @@ async function pullCableToHook({
   pairState.travelMm = 0;
   pairState.trace = [];
 
-  const simHookDistMm = 28 + ((pullId * 9) % 24);
-  const simBaseSg = 95 + ((pullId * 9) % 30);
+  // Phase 0: Adjust slack cleanly at `startPos` -> pulling cable has 0 mm slack, other 7 have exact `slackMm` (10 mm = 1 cm)!
+  const ikStart = inverseKinematics({ pos: startPos, rot: [0, 0, 0] }, KIN_CFG);
+  const initTargets = {};
+  for (const m of MOTOR_SPECS) {
+    initTargets[m.id] = ikStart[m.corner].lengthMm + (m.id === pullId ? 0 : slackMm);
+  }
+  await stepAllMotorsToTargetLengths({
+    rig, estLenById, targetLenById: initTargets, feedMmS, sampleSg: false, maxChunkMm: 6.0, onProgress, signal,
+  });
 
+  // Compute straight 3D path from `startPos` -> `targetPos` (where pullCorner's lug touches pullCorner's hook!)
+  const targetPos = hookCradlePosMm(pullCorner);
+  const pathDist = Math.hypot(targetPos[0] - startPos[0], targetPos[1] - startPos[1], targetPos[2] - startPos[2]);
+  const nNominalSteps = Math.max(1, Math.ceil(pathDist / stepMm));
+
+  // Unit pull vector (from startPos toward targetPos) for smooth creep if physical hook is slightly beyond nominal 0
+  const ux = pathDist > 1e-3 ? (targetPos[0] - startPos[0]) / pathDist : 0;
+  const uy = pathDist > 1e-3 ? (targetPos[1] - startPos[1]) / pathDist : 0;
+  const uz = pathDist > 1e-3 ? (targetPos[2] - startPos[2]) / pathDist : 0;
+
+  let curPos = startPos.slice();
   let traveled = 0;
   let stepIdx = 0;
-  let hitResult = null;
   let peakT = 0;
+  let hitResult = null;
 
-  while (traveled < maxTravelMm) {
-    if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
-    if (isUserStopRequested && isUserStopRequested()) {
-      if (clearUserStop) clearUserStop();
-      hitResult = {
-        hit: true, stoppedBy: 'user', motorId: pullId, corner: pullCorner,
-        baselineT: pairState.baselineT, peakT: Math.max(peakT, pairState.currentT ?? 0),
-        deltaT: pairState.jumpNoticeInfo?.deltaT ?? pairState.deltaT,
-        travelMm: Number(traveled.toFixed(1)),
-        reason: 'user_enter', at: new Date().toISOString(),
-      };
-      break;
-    }
+  const simHitAtDist = Math.max(12, pathDist - 6 + ((pullId * 3) % 12));
 
-    stepIdx += 1;
-    const moves = [{ motorId: pullId, mmSigned: +stepMm }];
-    // 1. Pay out partner cable 1.15x faster (fully booked if zeroed, counted in budget if unzeroed)
-    if (payOutPartner && partnerId) {
-      moves.push({ motorId: partnerId, mmSigned: -Number((stepMm * 1.15).toFixed(2)) });
-    }
-    // 2. Actively co-pay out ALL OTHER UNZEROED cables simultaneously (up to safe budget)
-    //    so NEMA17 detent torque / spool friction NEVER restricts pulling toward the hook!
-    if (opts.otherMotors !== 'hold' && unzeroedPaidOut) {
-      for (const m of MOTOR_SPECS) {
-        if (m.id === pullId || m.id === partnerId) continue;
-        const bm = getBookedMotor ? getBookedMotor(m.id) : null;
-        if (bm && bm.zeroed) continue; // Already-zeroed cables already got exact cube clearance!
-        const paid = unzeroedPaidOut[m.id] || 0;
-        if (paid < maxUnz) {
-          const coMm = Number(Math.min(stepMm * 1.1, maxUnz - paid).toFixed(2));
-          if (coMm > 0.1) {
-            moves.push({ motorId: m.id, mmSigned: -coMm });
-            unzeroedPaidOut[m.id] = paid + coMm;
-          }
-        }
-      }
-    }
-
-    const res = await rig.reelCables({ moves, feedMmS, sampleSg: true }, { signal });
-    const actualPull = Math.abs(Number(res?.actualMmByMotor?.[pullId] ?? stepMm));
-    traveled += actualPull;
-
-    let sg = res?.sgByMotor?.[pullId] ?? res?.sgByMotor?.[String(pullId)] ?? null;
+  const recordStepTelemetry = (sg, moveDist) => {
+    traveled += moveDist;
+    let useSg = sg;
     if (mode === 'SIM') {
-      const over = traveled - simHookDistMm;
-      sg = over < 0
-        ? Math.round(clamp(simBaseSg + Math.sin(stepIdx * 0.8) * 4, 50, 180))
-        : Math.round(clamp(simBaseSg * 0.35 - over * 3, 10, 50));
+      const over = traveled - simHitAtDist;
+      useSg = over < 0
+        ? Math.round(clamp(95 + Math.sin(stepIdx * 0.7) * 4, 50, 150))
+        : Math.round(clamp(32 - over * 3, 10, 45));
     }
-    const tension = sgToTensionPct(sg);
-
-    const check = detector.push({ step: stepIdx, mm: traveled, sg, tension });
+    const tension = sgToTensionPct(useSg);
+    const check = detector.push({ step: stepIdx, mm: traveled, sg: useSg, tension });
     if (check.tension != null && check.tension > peakT) peakT = check.tension;
     pairState.baselineT = check.baseline;
     pairState.baselineSg = check.baselineSg;
@@ -441,7 +323,6 @@ async function pullCableToHook({
     pairState.travelMm = Number(traveled.toFixed(1));
     pairState.trace.push({ mm: Number(traveled.toFixed(1)), tension: check.tension, baseline: check.baseline, sg: check.sg });
     if (pairState.trace.length > 90) pairState.trace.shift();
-
     if (check.hit && !pairState.jumpNoticed) {
       pairState.jumpNoticed = true;
       pairState.jumpNoticeInfo = {
@@ -450,29 +331,110 @@ async function pullCableToHook({
         travelMm: Number(traveled.toFixed(1)), reason: check.reason,
       };
     }
+    return { check, useSg };
+  };
 
-    const sgPatch = sg != null ? { [pullId]: sg } : null;
-    if (onProgress) onProgress({ sgPatch, activeMoves: moves });
+  const makeUserHit = () => ({
+    hit: true, stoppedBy: 'user', motorId: pullId, corner: pullCorner,
+    baselineT: pairState.baselineT, peakT: Math.max(peakT, pairState.currentT ?? 0),
+    deltaT: pairState.jumpNoticeInfo?.deltaT ?? pairState.deltaT,
+    travelMm: Number(traveled.toFixed(1)),
+    reason: 'user_enter', at: new Date().toISOString(),
+  });
 
+  // 1. Nominal exact-IK path from `startPos` -> `targetPos` (keeping all other 7 cables at exact `ik(pos) + 10 mm`!)
+  for (let s = 1; s <= nNominalSteps; s++) {
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
     if (isUserStopRequested && isUserStopRequested()) {
       if (clearUserStop) clearUserStop();
-      hitResult = {
-        hit: true, stoppedBy: 'user', motorId: pullId, corner: pullCorner,
-        baselineT: check.baseline, peakT: Math.max(peakT, check.tension ?? 0),
-        deltaT: pairState.jumpNoticeInfo?.deltaT ?? check.deltaT,
-        travelMm: Number(traveled.toFixed(1)), sgResult: sg,
-        reason: 'user_enter', at: new Date().toISOString(),
-      };
+      hitResult = makeUserHit();
       break;
     }
 
+    stepIdx += 1;
+    const u = s / nNominalSteps;
+    const nextPos = [
+      startPos[0] + (targetPos[0] - startPos[0]) * u,
+      startPos[1] + (targetPos[1] - startPos[1]) * u,
+      startPos[2] + (targetPos[2] - startPos[2]) * u,
+    ];
+    const ikNext = inverseKinematics({ pos: nextPos, rot: [0, 0, 0] }, KIN_CFG);
+    const tgtLen = {};
+    for (const m of MOTOR_SPECS) {
+      tgtLen[m.id] = ikNext[m.corner].lengthMm + (m.id === pullId ? 0 : slackMm);
+    }
+
+    const r = await stepAllMotorsToTargetLengths({
+      rig, estLenById, targetLenById: tgtLen, feedMmS, sampleSg: true, maxChunkMm: stepMm + 2, onProgress, signal,
+    });
+    curPos = nextPos;
+
+    const sg = r.sgByMotor?.[pullId] ?? r.sgByMotor?.[String(pullId)] ?? null;
+    const { check } = recordStepTelemetry(sg, pathDist / nNominalSteps);
+    if (onProgress) onProgress({ sgPatch: sg ? { [pullId]: sg } : null });
+
+    if (isUserStopRequested && isUserStopRequested()) {
+      if (clearUserStop) clearUserStop();
+      hitResult = makeUserHit();
+      break;
+    }
     if (!manualStop && check.hit) {
       hitResult = {
         hit: true, stoppedBy: 'auto', motorId: pullId, corner: pullCorner,
-        baselineT: check.baseline, peakT: check.tension,
-        deltaT: check.deltaT, sgDropPct: check.sgDropPct,
-        travelMm: Number(traveled.toFixed(1)), sgResult: sg,
-        reason: check.reason, at: new Date().toISOString(),
+        baselineT: check.baseline, peakT: check.tension, deltaT: check.deltaT,
+        travelMm: Number(traveled.toFixed(1)), reason: check.reason, at: new Date().toISOString(),
+      };
+      break;
+    }
+  }
+
+  // 2. If physical hook wasn't reached yet at nominal `targetPos`, continue gentle creep until YOU press Enter!
+  let creeped = 0;
+  const creepStep = Math.min(2.5, stepMm);
+  while (!hitResult && creeped < extraCreepMaxMm) {
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+    if (isUserStopRequested && isUserStopRequested()) {
+      if (clearUserStop) clearUserStop();
+      hitResult = makeUserHit();
+      break;
+    }
+
+    stepIdx += 1;
+    // Project creep along pull direction so cables lengthening toward anchor_T pay out smoothly (never tightening!)
+    const ikAtHook = inverseKinematics({ pos: targetPos, rot: [0, 0, 0] }, KIN_CFG);
+    const moves = [{ motorId: pullId, mmSigned: +creepStep }];
+    for (const m of MOTOR_SPECS) {
+      if (m.id === pullId) continue;
+      const uVec = ikAtHook[m.corner].unit; // unit vector from lug toward anchor_m
+      // Moving cradle along (ux, uy, uz) lengthens cable m by -(uVec . uPull) * creepStep
+      const dot = uVec[0] * ux + uVec[1] * uy + uVec[2] * uz;
+      const needOut = dot < 0 ? Math.abs(dot) * creepStep : 0;
+      if (needOut > 0.15) {
+        moves.push({ motorId: m.id, mmSigned: -Number(needOut.toFixed(2)) });
+      }
+    }
+
+    const res = await rig.reelCables({ moves, feedMmS: Math.max(16, feedMmS - 4), sampleSg: true }, { signal });
+    for (const mv of moves) {
+      const act = res?.actualMmByMotor?.[mv.motorId] ?? mv.mmSigned;
+      estLenById[mv.motorId] = Math.max(0, estLenById[mv.motorId] - act);
+    }
+    creeped += creepStep;
+
+    const sg = res?.sgByMotor?.[pullId] ?? res?.sgByMotor?.[String(pullId)] ?? null;
+    const { check } = recordStepTelemetry(sg, creepStep);
+    if (onProgress) onProgress({ sgPatch: res?.sgByMotor || null, activeMoves: moves });
+
+    if (isUserStopRequested && isUserStopRequested()) {
+      if (clearUserStop) clearUserStop();
+      hitResult = makeUserHit();
+      break;
+    }
+    if (!manualStop && check.hit) {
+      hitResult = {
+        hit: true, stoppedBy: 'auto', motorId: pullId, corner: pullCorner,
+        baselineT: check.baseline, peakT: check.tension, deltaT: check.deltaT,
+        travelMm: Number(traveled.toFixed(1)), reason: check.reason, at: new Date().toISOString(),
       };
       break;
     }
@@ -483,28 +445,23 @@ async function pullCableToHook({
       hit: false, stoppedBy: 'limit', motorId: pullId, corner: pullCorner,
       baselineT: pairState.baselineT, peakT: Math.max(peakT, pairState.currentT ?? 0),
       deltaT: pairState.deltaT, travelMm: Number(traveled.toFixed(1)),
-      reason: `max_travel (${maxTravelMm} mm)`, at: new Date().toISOString(),
+      reason: 'max_creep_limit', at: new Date().toISOString(),
     };
   }
 
-  // BOOKKEEPING STARTS RIGHT HERE AT THE EXACT HOOK CONTACT POINT (0.0 mm rolled out)!
-  if (hitResult.hit && onHookZeroed) {
-    await onHookZeroed(pullId, pullCorner, hitResult);
-  }
-
-  // Gentle backoff right after marking 0.0 mm -> immediately booked as +backoffMm rolled out!
-  if (backoffMm > 0 && !signal?.aborted) {
-    const backMoves = [{ motorId: pullId, mmSigned: -backoffMm }];
-    if (payOutPartner && partnerId) backMoves.push({ motorId: partnerId, mmSigned: +backoffMm * 0.5 });
-    await rig.reelCables({ moves: backMoves, feedMmS, sampleSg: false }, { signal });
-    if (onProgress) onProgress({ activeMoves: backMoves });
+  // EXACT ZERO MARKING AT HOOK: unrolled distance from hook = 0.0 mm!
+  if (hitResult.hit) {
+    estLenById[pullId] = 0.0;
+    if (onHookZeroed) await onHookZeroed(pullId, pullCorner, hitResult);
   }
 
   pairState.lastHit = hitResult;
   pairState.motorHits[pullId] = hitResult;
-  return hitResult;
+  // Return exact hook cradle position as our new anchor for the next kinematic segment
+  return { hitResult, endPos: hitResult.hit ? targetPos.slice() : curPos.slice() };
 }
 
+// Run the center-start 1cm-slack pair calibration for 1 selected pair or all 4 pairs
 async function runPairTensionSequence({
   rig,
   mode,
@@ -526,20 +483,32 @@ async function runPairTensionSequence({
   pairState.running = true;
   pairState.stopMode = (opts.stopMode === 'auto' || opts.stopMode === 'manual') ? opts.stopMode : (pairState.stopMode || 'manual');
   pairState.mode = opts.mode || pairState.mode || 'diagonal';
-  pairState.otherMotors = opts.otherMotors || pairState.otherMotors || 'smart';
-  pairState.jumpThreshold = clamp(Number(opts.jumpThreshold ?? pairState.jumpThreshold ?? 18), 6, 45);
-  pairState.sgDropRatio = clamp(Number(opts.sgDropRatio ?? pairState.sgDropRatio ?? 0.32), 0.15, 0.65);
-  pairState.stepMm = clamp(Number(opts.stepMm ?? pairState.stepMm ?? 3.0), 1.0, 8.0);
-  pairState.feedMmS = clamp(Number(opts.feedMmS ?? pairState.feedMmS ?? 24), 10, 45);
-  pairState.backoffMm = clamp(Number(opts.backoffMm ?? pairState.backoffMm ?? 3.0), 0, 12);
-  pairState.maxTravelMm = clamp(Number(opts.maxTravelMm ?? pairState.maxTravelMm ?? 650), 20, 900);
-  pairState.centerAfterPair = opts.centerAfterPair !== undefined ? Boolean(opts.centerAfterPair) : pairState.centerAfterPair;
+  pairState.looseSlackMm = clamp(Number(opts.looseSlackMm ?? pairState.looseSlackMm ?? 10.0), 2, 40);
+  pairState.stepMm = clamp(Number(opts.stepMm ?? pairState.stepMm ?? 3.0), 1.0, 6.0);
+  pairState.feedMmS = clamp(Number(opts.feedMmS ?? pairState.feedMmS ?? 24), 10, 42);
+  pairState.returnToCenter = opts.returnToCenter !== undefined ? Boolean(opts.returnToCenter) : pairState.returnToCenter;
 
   const log = (lvl, msg) => { if (onLog) onLog(lvl, msg); };
   const notify = (extra = {}) => { if (onProgress) onProgress(extra); };
-  const unzeroedPaidOut = {};
+
+  const centerPos = (KIN_CFG.homePos || [0, 0, 132.5]).slice();
+  const ikCenter = inverseKinematics({ pos: centerPos, rot: [0, 0, 0] }, KIN_CFG);
+
+  // Initialize tracked lengths: use exact booked `rolledOutMm` for any already-zeroed cable,
+  // and exact center IK length `ikCenter[corner].lengthMm` for unzeroed cables (cradle starts centered & leveled!)
+  const estLenById = {};
+  for (const m of MOTOR_SPECS) {
+    const bm = getBookedMotor ? getBookedMotor(m.id) : null;
+    estLenById[m.id] = (bm && bm.zeroed && bm.rolledOutMm != null)
+      ? bm.rolledOutMm
+      : ikCenter[m.corner].lengthMm;
+  }
+
+  let curPos = centerPos.slice();
 
   try {
+    await rig.holdAll(true);
+
     for (const pair of selected) {
       if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
 
@@ -551,92 +520,73 @@ async function runPairTensionSequence({
         aHit: null, bHit: null, spanMm: 0, done: false,
       };
 
-      // Keep all motors energized during active slack payout & co-payout so every motor
-      // actively unspools slack instead of fighting with passive NEMA17 detent torque!
-      await rig.holdAll(true);
-      log('info', `Starting ${pair.name} — giving slack to other cables, then press ENTER when M${pair.aId} ${pair.aCorner} hits its hook!`);
-      notify();
+      log('info', `Starting ${pair.name} from centered cradle — giving ${pairState.looseSlackMm} mm (1 cm) slack on other 7 spools; press ENTER when M${pair.aId} ${pair.aCorner} hits its hook!`);
 
-      // 0a. Pay out already-zeroed cables to exact cube clearance + pre-slack unzeroed cables!
-      if (pairState.otherMotors !== 'hold') {
-        pairState.phase = 'CLEARANCE';
-        notify();
-        await ensureZeroedClearance({
-          rig, pair, targetCorner: pair.aCorner, getBookedMotor,
-          feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
-        });
-        await preSlackUnzeroedCables({
-          rig, pullId: pair.aId, getBookedMotor, unzeroedPaidOut,
-          preSlackMm: pairState.preSlackMm, maxUnzeroedPayoutMm: pairState.maxUnzeroedPayoutMm,
-          feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
-        });
-      }
-
-      // 1. Pull Cable A until YOU press Enter (marks M_A = 0.0 mm and starts bookkeeping!)
+      // 1. Center -> Hook A (with exact 10 mm slack on other 7 cables!)
       pairState.phase = 'PULL_A';
       notify();
-      const hitA = await pullCableToHook({
-        rig, mode, pullId: pair.aId, pullCorner: pair.aCorner,
-        partnerId: pair.bId, payOutPartner: true,
-        getBookedMotor, unzeroedPaidOut,
+      const resA = await kinematicPullToHook({
+        rig, mode,
+        pullId: pair.aId, pullCorner: pair.aCorner, partnerId: pair.bId,
+        startPos: curPos, estLenById,
         opts: pairState, pairState, isUserStopRequested, clearUserStop,
-        onHookZeroed, onProgress: notify, onLog: log, signal,
+        onHookZeroed, onProgress: notify, signal,
       });
-      pairState.pairResults[pair.index].aHit = hitA;
-      log('ok', `ZEROED M${pair.aId} ${pair.aCorner} = 0.0 mm at hook! Now pulling partner M${pair.bId} ${pair.bCorner} — press ENTER at its hook!`);
+      pairState.pairResults[pair.index].aHit = resA.hitResult;
+      curPos = resA.endPos;
+      log('ok', `ZEROED M${pair.aId} ${pair.aCorner} = 0.0 mm at hook! Moving to partner M${pair.bId} ${pair.bCorner} with ${pairState.looseSlackMm} mm slack on other 7 — press ENTER at its hook!`);
       notify();
 
-      // 0b. Pay out already-zeroed non-pair cables to exact cube clearance for Hook B + pre-slack unzeroed!
-      if (pairState.otherMotors !== 'hold') {
-        pairState.phase = 'CLEARANCE';
-        notify();
-        await ensureZeroedClearance({
-          rig, pair, targetCorner: pair.bCorner, getBookedMotor,
-          feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
-        });
-        await preSlackUnzeroedCables({
-          rig, pullId: pair.bId, getBookedMotor, unzeroedPaidOut,
-          preSlackMm: pairState.preSlackMm, maxUnzeroedPayoutMm: pairState.maxUnzeroedPayoutMm,
-          feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
-        });
-      }
-
-      // 2. Pull Cable B until YOU press Enter (Cable A pays out and counts exact rolled-out mm!)
+      // 2. Hook A -> Hook B (all other 7 cables — including newly-zeroed M_A — stay exactly 10 mm loose!)
       pairState.phase = 'PULL_B';
       notify();
-      const hitB = await pullCableToHook({
-        rig, mode, pullId: pair.bId, pullCorner: pair.bCorner,
-        partnerId: pair.aId, payOutPartner: true,
-        getBookedMotor, unzeroedPaidOut,
+      const resB = await kinematicPullToHook({
+        rig, mode,
+        pullId: pair.bId, pullCorner: pair.bCorner, partnerId: pair.aId,
+        startPos: curPos, estLenById,
         opts: pairState, pairState, isUserStopRequested, clearUserStop,
-        onHookZeroed, onProgress: notify, onLog: log, signal,
+        onHookZeroed, onProgress: notify, signal,
       });
-      pairState.pairResults[pair.index].bHit = hitB;
-      const aBookNow = getBookedMotor ? getBookedMotor(pair.aId) : null;
-      const spanMm = Number((aBookNow?.rolledOutMm ?? hitB.travelMm).toFixed(1));
+      pairState.pairResults[pair.index].bHit = resB.hitResult;
+      curPos = resB.endPos;
+      const bA = getBookedMotor ? getBookedMotor(pair.aId) : null;
+      const spanMm = Number((bA?.rolledOutMm ?? resB.hitResult.travelMm).toFixed(1));
       pairState.pairResults[pair.index].spanMm = spanMm;
-      log('ok', `ZEROED M${pair.bId} ${pair.bCorner} = 0.0 mm at hook! Measured pair span = ${spanMm} mm (M${pair.aId} rolled out ${aBookNow?.rolledOutMm?.toFixed(1) ?? '—'} mm).`);
+      log('ok', `ZEROED M${pair.bId} ${pair.bCorner} = 0.0 mm at hook! (M${pair.aId} unrolled ${spanMm} mm)`);
       notify();
 
-      // 3. Move pair smoothly back to midpoint (keeping both booked lengths 100% exact!)
-      if (pairState.centerAfterPair && spanMm > 6) {
-        pairState.phase = 'CENTER_PAIR';
+      // 3. Smoothly return cradle from Hook B -> Center [0, 0, 132.5] (taking up the 1 cm slack cleanly!)
+      if (pairState.returnToCenter) {
+        pairState.phase = 'RETURN_CENTER';
         notify();
-        const halfSpan = Math.max(0, (spanMm / 2) - pairState.backoffMm);
-        const chunks = Math.max(1, Math.ceil(halfSpan / 10));
-        const dChunk = halfSpan / chunks;
-        for (let c = 0; c < chunks; c++) {
+        const distBack = Math.hypot(centerPos[0] - curPos[0], centerPos[1] - curPos[1], centerPos[2] - curPos[2]);
+        const nBack = Math.max(1, Math.ceil(distBack / 8));
+        const isLastPair = pair === selected[selected.length - 1];
+        for (let s = 1; s <= nBack; s++) {
           if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
-          const mv = [
-            { motorId: pair.aId, mmSigned: +dChunk },
-            { motorId: pair.bId, mmSigned: -dChunk },
+          const u = s / nBack;
+          const pNext = [
+            curPos[0] + (centerPos[0] - curPos[0]) * u,
+            curPos[1] + (centerPos[1] - curPos[1]) * u,
+            curPos[2] + (centerPos[2] - curPos[2]) * u,
           ];
-          const rC = await rig.reelCables({ moves: mv, feedMmS: Math.min(34, pairState.feedMmS + 8), sampleSg: true }, { signal });
-          notify({ sgPatch: rC?.sgByMotor, activeMoves: mv });
+          const ikNext = inverseKinematics({ pos: pNext, rot: [0, 0, 0] }, KIN_CFG);
+          // Smoothly taper off the 1 cm slack on the final steps back to Center!
+          const remSlack = isLastPair ? pairState.looseSlackMm * (1 - u) : pairState.looseSlackMm * (1 - u * 0.5);
+          const tgtLen = {};
+          for (const m of MOTOR_SPECS) {
+            tgtLen[m.id] = ikNext[m.corner].lengthMm + remSlack;
+          }
+          await stepAllMotorsToTargetLengths({
+            rig, estLenById, targetLenById: tgtLen,
+            feedMmS: Math.min(34, pairState.feedMmS + 6),
+            sampleSg: false, maxChunkMm: 10, onProgress: notify, signal,
+          });
         }
-        const bA = getBookedMotor ? getBookedMotor(pair.aId) : null;
-        const bB = getBookedMotor ? getBookedMotor(pair.bId) : null;
-        log('ok', `${pair.name} centered! Booked lengths: M${pair.aId}=${bA?.rolledOutMm?.toFixed(1) ?? '—'}mm, M${pair.bId}=${bB?.rolledOutMm?.toFixed(1) ?? '—'}mm`);
+        curPos = centerPos.slice();
+        const bAEnd = getBookedMotor ? getBookedMotor(pair.aId) : null;
+        const bBEnd = getBookedMotor ? getBookedMotor(pair.bId) : null;
+        log('ok', `${pair.name} returned to center! Booked lengths: M${pair.aId}=${bAEnd?.rolledOutMm?.toFixed(1) ?? '—'}mm, M${pair.bId}=${bBEnd?.rolledOutMm?.toFixed(1) ?? '—'}mm`);
       }
 
       pairState.pairResults[pair.index].done = true;
@@ -645,14 +595,14 @@ async function runPairTensionSequence({
 
     await rig.holdAll(true);
     pairState.phase = 'DONE';
-    log('ok', `Pair zeroing complete (${selected.length} pair${selected.length > 1 ? 's' : ''}).`);
+    log('ok', `Center-start calibration complete (${selected.length} pair${selected.length > 1 ? 's' : ''}, cradle returned to center).`);
   } catch (err) {
     if (err.aborted || signal?.aborted) {
       pairState.phase = 'STOPPED';
-      log('warn', 'Pair zeroing stopped.');
+      log('warn', 'Calibration stopped.');
     } else {
       pairState.phase = 'ERROR';
-      log('error', `Pair zeroing failed: ${err.message}`);
+      log('error', `Calibration failed: ${err.message}`);
     }
     try { await rig.holdAll(true); } catch {}
   } finally {
@@ -668,9 +618,9 @@ async function runPairTensionSequence({
 module.exports = {
   PAIR_SETS,
   getPairs,
-  computeSafeClearanceMm,
+  hookCradlePosMm,
   HookJumpDetector,
   createInitialPairState,
-  pullCableToHook,
+  kinematicPullToHook,
   runPairTensionSequence,
 };
