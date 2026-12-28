@@ -151,7 +151,38 @@
     .bottom-left {
       position: fixed; left: 10px; bottom: 10px; z-index: 10;
       display: flex; flex-direction: column; gap: 7px; pointer-events: none;
+      max-width: calc(100vw - 356px);
     }
+    .telem-drawer {
+      pointer-events: auto;
+      background: var(--panel); backdrop-filter: blur(10px);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 7px 9px;
+      max-width: calc(100vw - 356px);
+      overflow-x: auto;
+    }
+    .telem-drawer.hidden { display: none; }
+    .telem-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; margin-bottom: 5px; flex-wrap: wrap;
+    }
+    .telem-head h3 { font-size: 11px; font-weight: 700; color: #dbeafe; letter-spacing: 0.04em; text-transform: uppercase; }
+    .telem-tbl {
+      width: 100%; border-collapse: collapse; font-size: 10px;
+      font-family: Consolas, 'Cascadia Mono', monospace; white-space: nowrap;
+    }
+    .telem-tbl th {
+      text-align: left; color: var(--dim); font-weight: 600;
+      padding: 3px 6px; border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .telem-tbl td {
+      padding: 3px 6px; border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+      color: #e2e8f0;
+    }
+    .telem-tbl tr.moving td { background: rgba(56, 189, 248, 0.12); }
+    .pill-ok { color: #4ade80; font-weight: 700; }
+    .pill-warn { color: #fbbf24; font-weight: 700; }
+    .pill-err { color: #f87171; font-weight: 700; background: rgba(239, 68, 68, 0.18); padding: 1px 4px; border-radius: 4px; }
     .left-row { display: flex; gap: 8px; align-items: flex-end; }
     .cam-mini {
       pointer-events: auto;
@@ -215,6 +246,7 @@
       <button id="btnLevelCont" class="btn accent">Auto-Level: OFF</button>
       <button id="btnProbe" class="btn">Probe 8/8</button>
       <button id="btnEqualize" class="btn accent">Equalize (T)</button>
+      <button id="btnToggleTelem" class="btn accent on">Motor Data Stream</button>
       <button id="btnStop" class="btn danger">STOP (Space)</button>
       <button id="btnRelease" class="btn ghost">Release</button>
     </div>
@@ -278,6 +310,38 @@
   </div>
 
   <div class="bottom-left">
+    <!-- Full Live Motor Telemetry Stream Table -->
+    <div id="telemDrawer" class="telem-drawer">
+      <div class="telem-head">
+        <h3>Live TMC2209 &amp; Stepper Motor Telemetry Stream (All Extracted Data)</h3>
+        <div style="display:flex;align-items:center;gap:6px">
+          <span id="lblStreamMeta" class="mono dim" style="font-size:10px">Scans: 0</span>
+          <button id="btnScanNow" class="btn" style="padding:2px 7px;font-size:10px">Scan Now</button>
+          <button id="btnResetPeaks" class="btn ghost" style="padding:2px 7px;font-size:10px">Reset SG Min/Max</button>
+        </div>
+      </div>
+      <table class="telem-tbl">
+        <thead>
+          <tr>
+            <th>Motor</th>
+            <th>Board / Port</th>
+            <th>UART / Chip</th>
+            <th>Tens 0–100</th>
+            <th>SG (Min..Max)</th>
+            <th>Wrench N</th>
+            <th>CS / IRUN / IHOLD</th>
+            <th>Mode / Microstep</th>
+            <th>State / Hold</th>
+            <th>Hz / TSTEP</th>
+            <th>Cable / Odo / Gross</th>
+            <th>Pins EN·MS1·MS2</th>
+            <th>Faults (DRV_STATUS)</th>
+          </tr>
+        </thead>
+        <tbody id="telemBody"></tbody>
+      </table>
+    </div>
+
     <div class="left-row">
       <div class="cam-mini">
         <img id="miniCam" alt="Downward camera" />
@@ -708,6 +772,57 @@
 
       renderPairTensionPanel(pc);
       renderMotorRows(st.motors || [], tgt);
+      renderTelemetryTable(st.motors || [], st.tmcStream || {});
+    }
+
+    function renderTelemetryTable(motors, streamInfo) {
+      const meta = document.getElementById('lblStreamMeta');
+      if (meta) {
+        const ms = streamInfo.scanMs != null ? ` · ${streamInfo.scanMs}ms` : '';
+        meta.textContent = `Live Scans: ${streamInfo.scans || 0}${ms}`;
+      }
+      const tbody = document.getElementById('telemBody');
+      if (!tbody) return;
+      tbody.innerHTML = motors.map((m) => {
+        const moving = Math.abs(m.lastMm || 0) >= 0.05 || (m.manualDir || 0) !== 0 || m.running || Math.abs(m.lastHz || 0) > 0;
+        const verHex = m.version != null ? `v0x${Number(m.version).toString(16)}` : '—';
+        const tCol = tensionColorCss(m.tensionPct);
+        const sgStr = m.sgResult != null ? `${m.sgResult}` : '—';
+        const mmStr = (m.sgMin != null || m.sgMax != null) ? ` (${m.sgMin ?? '—'}..${m.sgMax ?? '—'})` : '';
+        const modeStr = `${m.stealth ? 'Stealth2' : (m.spread ? 'Spread' : '—')} 1/${m.mres}${m.intpol ? '·256x' : ''}`;
+        const stStr = `${m.standstill ? 'STST' : (m.running ? 'RUN' : 'ACT')} · ${m.held ? 'HOLD' : 'FREE'}`;
+        const hzVal = m.fwRate || m.lastHz || 0;
+        const tstepStr = m.tstep != null ? m.tstep : '—';
+        const cabStr = m.cableMm != null ? `${m.cableMm.toFixed(1)}` : '—';
+        const odoStr = `${(m.odometerMm || 0) >= 0 ? '+' : ''}${(m.odometerMm || 0).toFixed(1)}`;
+        const grsStr = `${(m.grossTravelMm || 0).toFixed(1)}`;
+        const pinsStr = `${m.enn ?? '—'}·${m.ms1 ?? '—'}·${m.ms2 ?? '—'}`;
+        const faults = [];
+        if (m.otpw) faults.push('OTPW');
+        if (m.ot) faults.push('OT');
+        if (m.s2ga) faults.push('S2GA');
+        if (m.s2gb) faults.push('S2GB');
+        if (m.ola) faults.push('OLA');
+        if (m.olb) faults.push('OLB');
+        const faultHtml = faults.length
+          ? `<span class="pill-err">${faults.join(' ')}</span>`
+          : '<span class="pill-ok">OK</span>';
+        return `<tr class="${moving ? 'moving' : ''}">
+          <td><strong>M${m.id}</strong> ${m.corner} <span class="dim">(${m.reelDir > 0 ? '+1' : '-1'})</span></td>
+          <td>B${m.board} ${m.port || '—'} ch${m.ch || ''}</td>
+          <td class="${m.uart === 'UART_OK' ? 'pill-ok' : 'pill-err'}">${m.uart} ${verHex}</td>
+          <td style="color:${tCol};font-weight:700">${m.tensionPct == null ? '—' : m.tensionPct + '/100'}</td>
+          <td>${sgStr}<span class="dim">${mmStr}</span></td>
+          <td>${m.wrenchTensionN != null ? m.wrenchTensionN.toFixed(2) + 'N' : '—'}</td>
+          <td>CS=${m.csActual ?? '—'} · ${m.irun}/${m.ihold}</td>
+          <td>${modeStr}</td>
+          <td class="${m.held ? 'pill-ok' : 'pill-warn'}">${stStr}</td>
+          <td>${hzVal}Hz · ${tstepStr}</td>
+          <td>${cabStr} / ${odoStr} / ${grsStr}</td>
+          <td>${pinsStr}</td>
+          <td>${faultHtml}</td>
+        </tr>`;
+      }).join('');
     }
 
     function renderPairTensionPanel(pc) {
@@ -860,6 +975,14 @@
     document.getElementById('btnLevelCont').onclick = (e) => { e.currentTarget.blur(); api('/api/level/toggle', {}); };
     document.getElementById('btnStop').onclick = (e) => { e.currentTarget.blur(); heldKeys.clear(); heldMotors.clear(); sendTeleop(); api('/api/rig/stop', {}); };
     document.getElementById('btnRelease').onclick = (e) => { e.currentTarget.blur(); heldKeys.clear(); heldMotors.clear(); sendTeleop(); api('/api/rig/release', {}); };
+    document.getElementById('btnToggleTelem').onclick = (e) => {
+      e.currentTarget.blur();
+      const dr = document.getElementById('telemDrawer');
+      const hidden = dr.classList.toggle('hidden');
+      e.currentTarget.classList.toggle('on', !hidden);
+    };
+    document.getElementById('btnScanNow').onclick = (e) => { e.currentTarget.blur(); api('/api/tmc/scan', {}); };
+    document.getElementById('btnResetPeaks').onclick = (e) => { e.currentTarget.blur(); api('/api/tmc/reset-peaks', {}); };
     document.getElementById('selAdAxis').onchange = (e) => api('/api/config', { adAxis: e.target.value });
     document.getElementById('chkActT').onchange = (e) => api('/api/config', { activeTensionOn: e.target.checked });
     document.getElementById('rngTgt').oninput = (e) => { document.getElementById('lblTgt').textContent = e.target.value; };

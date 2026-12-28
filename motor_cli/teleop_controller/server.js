@@ -145,22 +145,45 @@ const state = {
     ...m,
     board: Math.ceil(m.id / 2),
     port: '',
+    ch: ((m.id - 1) % 2) + 1,
     uart: 'OFF',
+    version: null,
     mres: 8,
     reelDir: 1,
     intpol: true,
     irun: 16,
     ihold: 16,
+    csActual: null,
     stealth: true,
+    spread: false,
     held: false,
+    standstill: true,
+    running: false,
+    fwRate: 0,
+    lastHz: 0,
+    tstep: null,
+    ms1: null,
+    ms2: null,
+    enn: null,
     sgResult: null,
+    sgMin: null,
+    sgMax: null,
+    sgUpdatedAt: null,
     tensionPct: null,
+    wrenchTensionN: null,
+    cableMm: null,
     odometerMm: 0,
+    grossTravelMm: 0,
     lastMm: 0,
     lastTrimMm: 0,
     manualDir: 0,
     otpw: false, ot: false, s2ga: false, s2gb: false, ola: false, olb: false,
   })),
+  tmcStream: {
+    scans: 0,
+    lastScanAt: null,
+    scanMs: null,
+  },
   tensionSummary: {
     targetPct: 50,
     targetSg: 130,
@@ -245,21 +268,41 @@ function syncMotorDriversFromRig(sgOverride = null, lastTrimByMotorId = null) {
         if (!m) continue;
         m.board = rm.board;
         m.port = rm.port;
+        m.ch = rm.ch ?? m.ch;
         m.uart = rm.uart;
+        m.version = rm.version ?? m.version;
         m.mres = rm.mres;
         m.reelDir = Number(rm.reelDir) === -1 ? -1 : 1;
         m.intpol = rm.intpol !== false;
         m.irun = rm.irun ?? 16;
         m.ihold = rm.ihold ?? 16;
+        m.csActual = rm.csActual ?? m.csActual;
         m.stealth = rm.stealth !== false;
+        m.spread = Boolean(rm.spread);
         m.held = Boolean(rm.held);
+        m.standstill = rm.standstill !== undefined ? Boolean(rm.standstill) : m.standstill;
+        m.running = Boolean(rm.running);
+        m.fwRate = Number(rm.fwRate || 0);
+        m.lastHz = Number(rm.lastHz || 0);
+        m.tstep = rm.tstep ?? m.tstep;
+        m.ms1 = rm.ms1 ?? m.ms1;
+        m.ms2 = rm.ms2 ?? m.ms2;
+        m.enn = rm.enn ?? m.enn;
+        m.cableMm = rm.cableMm ?? m.cableMm;
         m.odometerMm = Number(rSt.odometerMm?.[m.corner] ?? m.odometerMm ?? 0);
+        m.grossTravelMm = Number(rSt.grossTravelMm?.[m.corner] ?? m.grossTravelMm ?? 0);
+        m.wrenchTensionN = rSt.tensionsN?.byPulley?.[m.corner] != null
+          ? Number(Number(rSt.tensionsN.byPulley[m.corner]).toFixed(2))
+          : m.wrenchTensionN;
         m.otpw = Boolean(rm.otpw);
         m.ot = Boolean(rm.ot);
         m.s2ga = Boolean(rm.s2ga);
         m.s2gb = Boolean(rm.s2gb);
         m.ola = Boolean(rm.ola);
         m.olb = Boolean(rm.olb);
+        if (rm.sgMin != null) m.sgMin = Math.round(Number(rm.sgMin));
+        if (rm.sgMax != null) m.sgMax = Math.round(Number(rm.sgMax));
+        if (rm.sgUpdatedAt != null) m.sgUpdatedAt = rm.sgUpdatedAt;
         if (rm.sgResult != null && Number(rm.sgResult) > 0) {
           m.sgResult = Math.round(Number(rm.sgResult));
           m.tensionPct = sgToTensionPct(m.sgResult);
@@ -812,6 +855,30 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, tensionSummary: sum });
     }
 
+    if (req.method === 'POST' && p === '/api/tmc/scan') {
+      if (!state.rigConnected) return sendJson(res, 409, { ok: false, error: 'Rig not connected' });
+      const t0 = Date.now();
+      await rig.readStallGuard();
+      await rig.freshStatus().catch(() => {});
+      state.tmcStream.scans += 1;
+      state.tmcStream.lastScanAt = new Date().toISOString();
+      state.tmcStream.scanMs = Date.now() - t0;
+      syncMotorDriversFromRig();
+      emitState();
+      return sendJson(res, 200, { ok: true, scanMs: state.tmcStream.scanMs, motors: state.motors });
+    }
+
+    if (req.method === 'POST' && p === '/api/tmc/reset-peaks') {
+      if (state.rigConnected) {
+        await rig.resetSgPeaks().catch(() => {});
+        await rig.freshStatus().catch(() => {});
+      }
+      for (const m of state.motors) { m.sgMin = m.sgResult; m.sgMax = m.sgResult; }
+      syncMotorDriversFromRig();
+      emitState();
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (req.method === 'POST' && p === '/api/tension/equalize') {
       if (state.tensionSummary.probedCount < 6) {
         await probeAllTensions();
@@ -1038,6 +1105,25 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, 500, { ok: false, error: err.message });
   }
 });
+
+let tmcPollBusy = false;
+setInterval(async () => {
+  if (!state.rigConnected || tmcPollBusy || controlLoopRunning || state.pairCal.running || manualActive) return;
+  tmcPollBusy = true;
+  const t0 = Date.now();
+  try {
+    await rig.readStallGuard();
+    await rig.freshStatus().catch(() => {});
+    state.tmcStream.scans += 1;
+    state.tmcStream.lastScanAt = new Date().toISOString();
+    state.tmcStream.scanMs = Date.now() - t0;
+    syncMotorDriversFromRig();
+    emitState();
+  } catch {
+  } finally {
+    tmcPollBusy = false;
+  }
+}, 800);
 
 setInterval(async () => {
   await pollPhoneHub();

@@ -557,6 +557,12 @@ class Rig {
         if (typeof d.cs_actual === 'number') m.csActual = d.cs_actual;
         if (typeof d.stealth === 'boolean') m.stealth = d.stealth;
         if (typeof d.standstill === 'boolean') m.standstill = d.standstill;
+        if (typeof d.spread === 'boolean') m.spread = d.spread;
+        if (typeof d.ms1 === 'number') m.ms1 = d.ms1;
+        if (typeof d.ms2 === 'number') m.ms2 = d.ms2;
+        if (typeof d.enn === 'number') m.enn = d.enn;
+        if (typeof d.running === 'boolean') m.running = d.running;
+        if (typeof d.rate === 'number') m.fwRate = d.rate;
       } else if (d.connected === false) {
         m.mres = m.fixedMres || (d.motor === 2 ? 32 : 8);
       }
@@ -1405,7 +1411,13 @@ class Rig {
           tstep: m.tstep,
           csActual: m.csActual,
           stealth: m.stealth,
+          spread: Boolean(m.spread),
           standstill: m.standstill,
+          running: Boolean(m.running),
+          fwRate: m.fwRate ?? 0,
+          ms1: m.ms1 ?? null,
+          ms2: m.ms2 ?? null,
+          enn: m.enn ?? null,
           otpw: Boolean(m.otpw),
           ot: Boolean(m.ot),
           s2ga: Boolean(m.s2ga),
