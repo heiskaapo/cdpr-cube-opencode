@@ -527,9 +527,12 @@ async function runSystem2Tick(signal = null) {
   if (action.moves.length > 0) {
     state.phase = 'MOVING';
     emitState();
-    await rig.reelMotorsMm(
-      action.moves.map((mv) => ({ motorId: mv.motorId, mmSigned: mv.mmSigned })),
-      { feedMmS: config.feedMmS, signal }
+    await rig.reelCables(
+      {
+        moves: action.moves.map((mv) => ({ motorId: mv.motorId, mmSigned: mv.mmSigned })),
+        feedMmS: config.feedMmS,
+      },
+      { signal }
     );
     updatePoseEstimateFromMoves(action.moves);
     await sleep(state.mode === 'SIM' ? 80 : config.settleMs);
