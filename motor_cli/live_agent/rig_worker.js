@@ -82,6 +82,14 @@ async function handleRequest(method, params = {}) {
       pushStatus();
       return out;
     }
+    case 'microWiggleSense': {
+      const out = await rig.microWiggleSense({
+        steps: params.steps ?? 12,
+        rateHz: params.rateHz ?? 600,
+      });
+      pushStatus();
+      return out;
+    }
     case 'resetSgPeaks': {
       const out = rig.resetSgPeaks(params.motorId ?? null);
       pushStatus();

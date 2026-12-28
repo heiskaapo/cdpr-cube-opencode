@@ -192,6 +192,18 @@ class XiaoClient {
     });
   }
 
+  waitFor(pred, timeoutMs = 3000) {
+    return new Promise((resolve, reject) => {
+      const entry = { pred, resolve, reject, timer: null };
+      entry.timer = setTimeout(() => {
+        const i = this.waiters.indexOf(entry);
+        if (i >= 0) this.waiters.splice(i, 1);
+        reject(new Error(`${this.port}: Timeout waiting for event`));
+      }, timeoutMs);
+      this.waiters.push(entry);
+    });
+  }
+
   cancelWaiters(reason = 'cancelled') {
     while (this.waiters.length) {
       const w = this.waiters.shift();
@@ -1439,6 +1451,103 @@ class Rig {
       m.sgMax = m.sgResult;
     }
     return this.status().motors;
+  }
+
+  // Exact-step hardware zero-drift micro-wiggle tension sensing on all 4 boards in parallel.
+  // Sends hardware MOVE 0 +N <hz> then MOVE 0 -N <hz> so every single motor executes
+  // EXACTLY +N then -N microsteps (0.000 net drift!) and samples TMC_SCAN mid-move on
+  // each motor's REEL-IN half for crisp, high-frequency (~5-7 Hz) moving StallGuard4 tension.
+  async microWiggleSense({ steps = 12, rateHz = 600 } = {}) {
+    if (!this.connected) throw new Error('Rig not connected');
+    const nSteps = clamp(Math.round(Number(steps) || 12), 6, 40);
+    const hz = clamp(Math.round(Number(rateHz) || 600), 200, 2000);
+
+    if (this.sim) {
+      await sleep(70);
+      const sgByMotor = {};
+      const now = Date.now();
+      for (const m of Object.values(this.motors)) {
+        const prev = Number.isFinite(m.sgResult) && m.sgResult > 0 ? m.sgResult : (85 + ((m.id * 11) % 35));
+        m.sgResult = clamp(Math.round(prev + (Math.random() - 0.5) * 4), 25, 180);
+        if (m.sgMin === null || m.sgResult < m.sgMin) m.sgMin = m.sgResult;
+        if (m.sgMax === null || m.sgResult > m.sgMax) m.sgMax = m.sgResult;
+        m.standstill = false;
+        m.tstep = 12000;
+        m.sgUpdatedAt = now;
+        sgByMotor[m.id] = m.sgResult;
+      }
+      return { sim: true, steps: nSteps, sgByMotor };
+    }
+
+    // Ensure HOLD is active on all channels once so MOVE preserves holding torque
+    for (const m of Object.values(this.motors)) {
+      if (!m.held) {
+        try {
+          await m.board.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 1200);
+          m.held = true;
+        } catch {}
+      }
+    }
+
+    // Estimate exact move half-duration so mid-move TMC_SCAN lands squarely while stepping!
+    // Firmware MOVE ramps from 150 Hz + 6*edgeSteps, averaging ~175 Hz for small N.
+    const estMoveMs = Math.max(40, Math.round((nSteps / 170) * 1000));
+    const midDelayMs = clamp(Math.round(estMoveMs * 0.42), 18, 45);
+    const sgByMotor = {};
+    const now = Date.now();
+
+    const runHalf = async (signedSteps) => {
+      const dirSign = signedSteps > 0 ? 1 : -1;
+      await Promise.all(this.boards.map(async (b) => {
+        try {
+          // Wait for IDLE after MOVE 0 <signedSteps> <hz>, firing TMC_SCAN right at midpoint
+          const idleP = b.client.waitFor((l) => l === 'IDLE' || l.startsWith('ERR '), Math.max(800, estMoveMs + 400));
+          b.client.send(`MOVE 0 ${signedSteps} ${hz}`);
+          await sleep(midDelayMs);
+          const scanLine = await b.client.command('TMC_SCAN', (l) => l.startsWith('TMC_SCAN '), 600).catch(() => null);
+          await idleP.catch(() => {});
+          if (scanLine && scanLine.startsWith('TMC_SCAN ')) {
+            const list = JSON.parse(scanLine.slice(9));
+            for (const d of list) {
+              if (d.motor !== 1 && d.motor !== 2) continue;
+              const id = motorIdFor(b.index, d.motor);
+              const m = this.motors[id];
+              if (!m || !d.connected) continue;
+              // Record SG specifically on this motor's REEL-IN stroke (dirSign === m.reelDir),
+              // or fallback if sgResult has never been sampled yet.
+              const isReelInHalf = dirSign === m.reelDir;
+              const moving = !d.standstill && !(typeof d.tstep === 'number' && d.tstep >= 100000);
+              if (typeof d.cs_actual === 'number') m.csActual = d.cs_actual;
+              if (typeof d.tstep === 'number') m.tstep = d.tstep;
+              if (typeof d.standstill === 'boolean') m.standstill = d.standstill;
+              if (typeof d.otpw === 'boolean') m.otpw = d.otpw;
+              if (typeof d.ot === 'boolean') m.ot = d.ot;
+              if (typeof d.s2ga === 'boolean') m.s2ga = d.s2ga;
+              if (typeof d.s2gb === 'boolean') m.s2gb = d.s2gb;
+              if (typeof d.ola === 'boolean') m.ola = d.ola;
+              if (typeof d.olb === 'boolean') m.olb = d.olb;
+              if (moving && typeof d.sg_result === 'number' && d.sg_result > 0 && (isReelInHalf || m.sgResult == null)) {
+                const v = clamp(Math.round(d.sg_result), 0, 510);
+                m.sgResult = v;
+                if (m.sgMin === null || v < m.sgMin) m.sgMin = v;
+                if (m.sgMax === null || v > m.sgMax) m.sgMax = v;
+                m.sgUpdatedAt = now;
+                sgByMotor[id] = v;
+              }
+            }
+          }
+        } catch {}
+      }));
+    };
+
+    // Exact +N then exact -N hardware microsteps on every board -> 0 net step drift!
+    await runHalf(+nSteps);
+    await runHalf(-nSteps);
+
+    for (const m of Object.values(this.motors)) {
+      if (sgByMotor[m.id] == null && m.sgResult != null) sgByMotor[m.id] = m.sgResult;
+    }
+    return { sim: false, steps: nSteps, sgByMotor };
   }
 
   async readStallGuard({ motorId = null, resetPeak = false } = {}) {

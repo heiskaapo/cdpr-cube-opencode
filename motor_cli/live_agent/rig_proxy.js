@@ -284,6 +284,13 @@ class RigProxy {
     }, { timeoutMs: 8000 });
   }
 
+  async microWiggleSense(opts = {}) {
+    return this._call('microWiggleSense', {
+      steps: opts.steps ?? 12,
+      rateHz: opts.rateHz ?? 600,
+    }, { timeoutMs: 6000 });
+  }
+
   async resetSgPeaks(motorId = null) {
     return this._call('resetSgPeaks', { motorId });
   }

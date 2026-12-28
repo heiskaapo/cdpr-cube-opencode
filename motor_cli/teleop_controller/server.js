@@ -94,10 +94,12 @@ const config = {
   levelMaxStepDeg: 4.5,
   levelDeadbandDeg: 0.7,
   activeTensionOn: true,   // Active null-space + slack-rescue tensioning on every move & level tick
-  continuousSenseOn: true, // Continuous tiny back-and-forth micro-movements to sense live tension all the time
-  sensePulseMm: 0.7,       // Tiny zero-net-drift wiggle (+mm IN then -mm OUT)
-  senseFeedMmS: 38,        // Crisp cruise speed for fast StallGuard4 back-EMF at 15V
-  senseIntervalMs: 120,    // High-frequency wiggle cadence (~2.5 Hz continuous)
+  continuousSenseOn: true, // Continuous exact-step hardware micro-wiggle (+N/-N steps = 0 net drift!)
+  senseSteps: 10,          // Exact hardware microsteps (±0.39mm @ 1/8) per wiggle half
+  senseRateHz: 600,        // Hardware MOVE target rate
+  sensePulseMm: 0.39,      // Displayed equivalent mm (10 / 25.465)
+  senseFeedMmS: 38,        // Fallback feed for explicit probe
+  senseIntervalMs: 10,     // Minimal pause between continuous exact-step cycles (~4-5 Hz!)
   psuVolts: 15,            // Current PSU voltage
   targetTensionPct: 50,
   tensionGain: 0.048,
@@ -473,30 +475,15 @@ async function connectRig(simMode) {
   try { return await connectInFlight; } finally { connectInFlight = null; }
 }
 
-async function probeAllTensions(signal = null, { quiet = false, skipHold = false } = {}) {
+async function probeAllTensions(signal = null, { quiet = false } = {}) {
   if (!state.rigConnected) await connectRig(state.mode === 'SIM');
-  if (!skipHold || !state.motors.every((m) => m.held)) {
-    await rig.holdAll(true);
-  }
-  const pulse = clamp(Number(config.sensePulseMm) || 0.9, 0.5, 5.0);
-  const feed = clamp(Number(config.senseFeedMmS) || 34, 16, 48);
-  const allIn = MOTOR_SPECS.map((m) => ({ motorId: m.id, mmSigned: +pulse }));
-  const allOut = MOTOR_SPECS.map((m) => ({ motorId: m.id, mmSigned: -pulse }));
-  const r1 = await rig.reelCables({ moves: allIn, feedMmS: feed, sampleSg: true }, { signal });
-  await rig.reelCables({ moves: allOut, feedMmS: feed, sampleSg: false }, { signal });
-  if (state.mode === 'SIM') {
-    const fakeSg = {};
-    for (const m of state.motors) {
-      const cur = m.sgResult ?? (115 + ((m.id * 19) % 55));
-      fakeSg[m.id] = clamp(cur, 45, 185);
-    }
-    syncMotorDriversFromRig(fakeSg);
-  } else {
-    syncMotorDriversFromRig(r1?.sgByMotor);
-  }
+  const steps = clamp(Math.round(Number(config.senseSteps) || 12), 6, 40);
+  const rateHz = clamp(Number(config.senseRateHz) || 600, 200, 2000);
+  const res = await rig.microWiggleSense({ steps, rateHz });
+  syncMotorDriversFromRig(res?.sgByMotor);
   const sum = state.tensionSummary;
   if (!quiet) {
-    addLog('info', `StallGuard4 probe (8/8, ±${pulse}mm @ 15V): avg=${sum.avgPct ?? '—'}% (spread=${sum.spreadPct ?? '—'}%, target=${sum.targetPct}%)`);
+    addLog('info', `Zero-drift hardware probe (8/8, ±${steps} steps / ±${(steps / 25.465).toFixed(2)}mm @ 15V): avg=${sum.avgPct ?? '—'}% (spread=${sum.spreadPct ?? '—'}%)`);
   }
   emitState();
   return sum;
@@ -836,8 +823,15 @@ const server = http.createServer(async (req, res) => {
         config.continuousSenseOn = Boolean(body.continuousSenseOn);
         addLog('info', `Continuous micro-movement tension sensing ${config.continuousSenseOn ? 'ON' : 'OFF'} (±${config.sensePulseMm}mm every ${(config.senseIntervalMs / 1000).toFixed(1)}s @ ${config.psuVolts}V).`);
       }
-      if (body.sensePulseMm != null) config.sensePulseMm = clamp(Number(body.sensePulseMm) || 0.9, 0.5, 5.0);
-      if (body.senseIntervalMs != null) config.senseIntervalMs = clamp(Number(body.senseIntervalMs) || 240, 120, 5000);
+      if (body.senseSteps != null) {
+        config.senseSteps = clamp(Math.round(Number(body.senseSteps) || 12), 6, 40);
+        config.sensePulseMm = Number((config.senseSteps / 25.465).toFixed(2));
+      }
+      if (body.sensePulseMm != null) {
+        config.sensePulseMm = clamp(Number(body.sensePulseMm) || 0.47, 0.24, 2.0);
+        config.senseSteps = clamp(Math.round(config.sensePulseMm * 25.465), 6, 40);
+      }
+      if (body.senseIntervalMs != null) config.senseIntervalMs = clamp(Number(body.senseIntervalMs) || 30, 10, 5000);
       if (body.targetTensionPct != null) {
         config.targetTensionPct = clamp(Number(body.targetTensionPct), 0, 100);
         syncMotorDriversFromRig();
@@ -1153,18 +1147,17 @@ let lastReadOnlyScanAt = 0;
 setInterval(async () => {
   if (!state.rigConnected || tmcPollBusy || sensePulseBusy || controlLoopRunning || state.pairCal.running || manualActive) return;
 
-  // Continuous high-frequency micro-wiggle tension sensing: tiny ±0.9mm wiggle so TMC2209
-  // StallGuard4 streams fresh real moving cable tension on all 8 motors several times per second!
+  // Continuous high-frequency exact-step hardware micro-wiggle (+N then -N steps = 0 net drift!)
   const now = Date.now();
-  if (config.continuousSenseOn && (now - lastSensePulseAt) >= clamp(config.senseIntervalMs || 240, 120, 5000)) {
+  if (config.continuousSenseOn && (now - lastSensePulseAt) >= clamp(config.senseIntervalMs ?? 30, 10, 5000)) {
     sensePulseBusy = true;
-    lastSensePulseAt = now;
     const t0 = Date.now();
     try {
-      await probeAllTensions(null, { quiet: true, skipHold: true });
+      await probeAllTensions(null, { quiet: true });
       state.tmcStream.scans += 1;
       state.tmcStream.lastScanAt = new Date().toISOString();
       state.tmcStream.scanMs = Date.now() - t0;
+      lastSensePulseAt = Date.now();
       emitState();
     } catch {
     } finally {
@@ -1191,7 +1184,7 @@ setInterval(async () => {
       tmcPollBusy = false;
     }
   }
-}, 60);
+}, 25);
 
 setInterval(async () => {
   await pollPhoneHub();

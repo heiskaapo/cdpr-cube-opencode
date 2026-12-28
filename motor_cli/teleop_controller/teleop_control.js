@@ -23,15 +23,15 @@ function clamp(v, lo, hi) {
 
 function tensionPctToTargetSg(pct, sgSlack = SG_SOFT) {
   const p = clamp(Number(pct) || 50, 0, 100);
-  const soft = Math.max(30, Number(sgSlack) || SG_SOFT);
-  const tight = Math.max(8, Math.min(soft - 15, Math.round(soft * 0.15)));
+  const soft = Math.max(10, Number(sgSlack) || SG_SOFT);
+  const tight = Math.max(2, Math.min(soft - 4, Math.round(soft * 0.15)));
   return Math.round(soft - (p / 100) * (soft - tight));
 }
 
 function sgToTensionPct(sg, sgSlack = null) {
   if (sg == null || !Number.isFinite(Number(sg)) || Number(sg) <= 0) return null;
-  const soft = Math.max(30, Number(sgSlack) || SG_SOFT);
-  const tight = Math.max(8, Math.min(soft - 15, Math.round(soft * 0.15)));
+  const soft = Math.max(10, Number(sgSlack) || SG_SOFT);
+  const tight = Math.max(2, Math.min(soft - 4, Math.round(soft * 0.15)));
   const pct = ((soft - Number(sg)) / (soft - tight)) * 100;
   return Math.round(clamp(pct, 0, 100));
 }
