@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CDPR Remote Teleop · Auto-Level & Active Tension</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>CDPR Remote Teleop <span class="tag">ALGORITHMIC · ZERO-LATENCY</span></h1>
+        <p class="sub">Arrows = XY · A/W/D (+S/Q/E) = Rotations · R/F = Z · Arbitrary-Angle Auto-Level · Null-Space Active Tension</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="badgeRig" class="badge off">RIG: CONNECTING</span>
+      <span id="badgeImu" class="badge off">IMU: —</span>
+      <span id="badgeLoop" class="badge idle">IDLE</span>
+      <button id="btnModeLive" class="btn sm">LIVE</button>
+      <button id="btnModeSim" class="btn sm ghost">SIM</button>
+      <button id="btnStop" class="btn danger">STOP (Space)</button>
+      <button id="btnRelease" class="btn ghost sm">Release</button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <!-- LEFT: Camera + Artificial Horizon + Control Pad -->
+    <section class="card cam-card">
+      <div class="card-head">
+        <h2>Downward Camera & Live Horizon</h2>
+        <div class="cam-meta">
+          <span id="camStatus" class="mono dim">CAM —</span>
+          <a id="phoneLink" class="link" target="_blank" rel="noopener">Phone Link</a>
+        </div>
+      </div>
+
+      <div class="cam-wrap">
+        <img id="camImg" alt="Downward camera feed" />
+        <canvas id="horizonCanvas" width="360" height="202"></canvas>
+        <div class="cam-hud">
+          <div class="hud-pill">ROLL <strong id="hudRoll">0.0°</strong></div>
+          <div class="hud-pill">PITCH <strong id="hudPitch">0.0°</strong></div>
+          <div class="hud-pill">YAW <strong id="hudYaw">0.0°</strong></div>
+          <div class="hud-pill">TILT <strong id="hudTilt">0.0°</strong></div>
+        </div>
+      </div>
+
+      <!-- Keyboard & Mouse Teleop Cockpit -->
+      <div class="pad-grid">
+        <div class="pad-box">
+          <div class="pad-head">
+            <span>ROTATIONS (A / W / D + S / Q / E)</span>
+            <select id="selAdAxis" class="mini-sel" title="Choose what A/D rotates">
+              <option value="yaw">A/D = Yaw · Q/E = Roll</option>
+              <option value="roll">A/D = Roll · Q/E = Yaw</option>
+            </select>
+          </div>
+          <div class="key-rows">
+            <div class="key-row">
+              <button class="kcap" data-key="q"><kbd>Q</kbd><span id="lblQ">Roll -</span></button>
+              <button class="kcap primary" data-key="w"><kbd>W</kbd><span>Pitch +</span></button>
+              <button class="kcap" data-key="e"><kbd>E</kbd><span id="lblE">Roll +</span></button>
+            </div>
+            <div class="key-row">
+              <button class="kcap primary" data-key="a"><kbd>A</kbd><span id="lblA">Yaw -</span></button>
+              <button class="kcap" data-key="s"><kbd>S</kbd><span>Pitch -</span></button>
+              <button class="kcap primary" data-key="d"><kbd>D</kbd><span id="lblD">Yaw +</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="pad-box">
+          <div class="pad-head">
+            <span>XY MOVE (ARROW KEYS) + Z (R / F)</span>
+            <select id="selXyFrame" class="mini-sel" title="XY reference frame">
+              <option value="box">XY: World Box</option>
+              <option value="cradle">XY: Cradle Yaw</option>
+            </select>
+          </div>
+          <div class="key-rows">
+            <div class="key-row">
+              <button class="kcap" data-key="r"><kbd>R</kbd><span>Z Up</span></button>
+              <button class="kcap primary" data-key="ArrowUp"><kbd>↑</kbd><span>+Y</span></button>
+              <button class="kcap" data-key="f"><kbd>F</kbd><span>Z Dn</span></button>
+            </div>
+            <div class="key-row">
+              <button class="kcap primary" data-key="ArrowLeft"><kbd>←</kbd><span>-X</span></button>
+              <button class="kcap primary" data-key="ArrowDown"><kbd>↓</kbd><span>-Y</span></button>
+              <button class="kcap primary" data-key="ArrowRight"><kbd>→</kbd><span>+X</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="speed-bar">
+        <label>XY Speed <strong id="valXySpd">26</strong> mm/s
+          <input id="rngXySpd" type="range" min="6" max="50" step="2" value="26" />
+        </label>
+        <label>Rot Speed <strong id="valRotSpd">22</strong> °/s
+          <input id="rngRotSpd" type="range" min="6" max="44" step="2" value="22" />
+        </label>
+        <label>Cable Feed <strong id="valFeed">32</strong> mm/s
+          <input id="rngFeed" type="range" min="14" max="55" step="2" value="32" />
+        </label>
+      </div>
+    </section>
+
+    <!-- RIGHT: Auto-Level + Active Tension + Telemetry -->
+    <section class="col-right">
+      <div class="card">
+        <div class="card-head">
+          <h2>Code-Based Arbitrary-Angle Leveling</h2>
+          <span id="badgeLevel" class="badge off">OFF</span>
+        </div>
+        <p class="hint">Uses 3D gravity vector + nonlinear 6-DOF IK evaluated at the cradle's actual Roll, Pitch &amp; Yaw — levels cleanly from any orientation while preserving Yaw.</p>
+        <div class="btn-row">
+          <button id="btnLevelOnce" class="btn primary">Level Flat Now (L)</button>
+          <button id="btnLevelCont" class="btn accent">Continuous Auto-Level: OFF</button>
+          <button id="btnMarkCenter" class="btn ghost sm">Zero Center &amp; Yaw</button>
+        </div>
+        <div class="mini-metrics">
+          <div><span class="dim">Pose (mm)</span><strong id="valPose" class="mono">0, 0, 132.5</strong></div>
+          <div><span class="dim">Gravity (g)</span><strong id="valGrav" class="mono">0, 0, 9.81</strong></div>
+          <div><span class="dim">IMU Rate</span><strong id="valImuHz" class="mono">0 Hz</strong></div>
+          <label class="chk"><input id="chkImuYaw" type="checkbox" /> Fuse IMU Yaw</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Active Algorithmic Tensioning (StallGuard4)</h2>
+          <label class="switch-lbl"><input id="chkActiveTension" type="checkbox" checked /> <span>Active ON</span></label>
+        </div>
+        <div class="tension-slider-row">
+          <div class="t-labels">
+            <span>0% Soft (SG 200)</span>
+            <strong>Target: <span id="valTargetTension">50</span>% (SG <span id="valTargetSg">130</span>)</strong>
+            <span>100% Tight (SG 60)</span>
+          </div>
+          <input id="rngTension" type="range" min="0" max="100" step="2" value="50" />
+        </div>
+        <div class="btn-row">
+          <button id="btnEqualize" class="btn accent">Equalize All 8 Tensions (T)</button>
+          <button id="btnProbe" class="btn ghost sm">Probe 8/8 SG</button>
+        </div>
+        <div class="mini-metrics">
+          <div><span class="dim">Avg Tension</span><strong id="valAvgT" class="mono">—</strong></div>
+          <div><span class="dim">Spread</span><strong id="valSpreadT" class="mono">—</strong></div>
+          <div><span class="dim">Probed</span><strong id="valProbed" class="mono">0/8</strong></div>
+          <div><span class="dim">Null-Space</span><strong id="valNullNorm" class="mono">0.00 mm</strong></div>
+        </div>
+      </div>
+
+      <div class="card log-card">
+        <div class="card-head">
+          <h2>Control Log</h2>
+          <span id="valUniform" class="mono dim sm-txt">—</span>
+        </div>
+        <div id="logBox" class="log-box"></div>
+      </div>
+    </section>
+
+    <!-- BOTTOM: All 8 Live Motors + Direction Check / Flip -->
+    <section class="card motors-card">
+      <div class="card-head">
+        <h2>All 8 TMC2209 Motors · Live Tension &amp; Direction Verification</h2>
+        <span class="dim sm-txt">Keys 1–8 = Reel IN · Shift+1–8 = Let OUT · Test +3mm IN &amp; Flip Dir save live to boards.json</span>
+      </div>
+      <div id="motorGrid" class="motor-grid"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
