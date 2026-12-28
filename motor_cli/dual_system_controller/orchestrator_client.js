@@ -11,7 +11,7 @@ const { MOTOR_SPECS } = require('../decision_leveler/decision_client');
 const { clamp } = require('../cdpr_kinematics');
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const DEFAULT_OPENROUTER_MODEL = process.env.OPENROUTER_DEFAULT_MODEL || 'meta/muse-ember-1.1:free';
+const DEFAULT_OPENROUTER_MODEL = process.env.OPENROUTER_DEFAULT_MODEL || 'meta/muse-ember-1.1';
 
 const LOCAL_ENV_PATH = path.join(__dirname, '.env');
 
@@ -330,7 +330,7 @@ function buildMuseEmberMessages({
 
 async function callMuseEmberOrchestrator(params) {
   const apiKey = resolveOpenRouterKey(params.apiKey);
-  const model = resolveOpenRouterModel(params.model);
+  let model = resolveOpenRouterModel(params.model);
   if (!apiKey) {
     const err = new Error('Missing OPENROUTER_API_KEY. Set it in Settings or provision via openrouter-ai skill.');
     err.code = 'missing_openrouter_key';
@@ -338,31 +338,37 @@ async function callMuseEmberOrchestrator(params) {
   }
 
   const messages = buildMuseEmberMessages(params);
-  const t0 = Date.now();
-  const res = await fetch(OPENROUTER_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': 'http://127.0.0.1:8794',
-      'X-Title': 'CDPR Dual-System Controller',
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      temperature: 0.2,
-      max_tokens: 2400,
-      usage: { include: true },
-    }),
-    signal: params.signal || AbortSignal.timeout(35000),
-  });
-  const latencyMs = Date.now() - t0;
-  const rawText = await res.text();
-  let json = null;
-  try { json = JSON.parse(rawText); } catch {}
+  let res, rawText, json, latencyMs;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const t0 = Date.now();
+    res = await fetch(OPENROUTER_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'http://127.0.0.1:8794',
+        'X-Title': 'CDPR Dual-System Controller',
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        temperature: 0.2,
+        max_tokens: 2400,
+        usage: { include: true },
+      }),
+      signal: params.signal || AbortSignal.timeout(35000),
+    });
+    latencyMs = Date.now() - t0;
+    rawText = await res.text();
+    json = null;
+    try { json = JSON.parse(rawText); } catch {}
+    if (res.ok) break;
 
-  if (!res.ok) {
     const msg = json?.error?.message || rawText.slice(0, 300) || `HTTP ${res.status}`;
+    if (attempt === 0 && /:free$/i.test(model) && /unavailable for free/i.test(msg)) {
+      model = model.replace(/:free$/i, '');
+      continue;
+    }
     const err = new Error(`OpenRouter (${model}): ${msg}`);
     err.status = res.status;
     throw err;
