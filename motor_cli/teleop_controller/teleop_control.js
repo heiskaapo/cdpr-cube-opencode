@@ -11,8 +11,10 @@ const {
 } = require('../cdpr_kinematics');
 const { MOTOR_SPECS } = require('../decision_leveler/decision_client');
 
-const SG_SOFT = 200;  // 0% tension (very slack)
-const SG_TIGHT = 60;  // 100% tension (very tight)
+// Full dynamic range TMC2209 StallGuard4 mapping (prevents saturation at 12V):
+// SG=220 => 0/100 (completely slack), SG=115 => 50/100 (snug), SG=10 => 100/100 (hook collision/stall)
+const SG_SOFT = 220;  // 0% tension (very slack)
+const SG_TIGHT = 10;  // 100% tension (hook hit / stall)
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));

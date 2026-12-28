@@ -828,9 +828,9 @@ const server = http.createServer(async (req, res) => {
       if (body.stopMode === 'manual' || body.stopMode === 'auto') state.pairCal.stopMode = body.stopMode;
       if (body.mode === 'diagonal' || body.mode === 'corner') state.pairCal.mode = body.mode;
       if (body.otherMotors === 'release' || body.otherMotors === 'hold') state.pairCal.otherMotors = body.otherMotors;
-      if (body.jumpThreshold != null) state.pairCal.jumpThreshold = clamp(Number(body.jumpThreshold) || 20, 6, 50);
-      if (body.hardCeiling != null) state.pairCal.hardCeiling = clamp(Number(body.hardCeiling) || 84, 55, 98);
-      if (body.stepMm != null) state.pairCal.stepMm = clamp(Number(body.stepMm) || 2.5, 0.8, 6.0);
+      if (body.jumpThreshold != null) state.pairCal.jumpThreshold = clamp(Number(body.jumpThreshold) || 18, 6, 45);
+      if (body.sgDropRatio != null) state.pairCal.sgDropRatio = clamp(Number(body.sgDropRatio) || 0.32, 0.15, 0.65);
+      if (body.stepMm != null) state.pairCal.stepMm = clamp(Number(body.stepMm) || 4.0, 1.5, 8.0);
       if (body.centerAfterPair != null) state.pairCal.centerAfterPair = Boolean(body.centerAfterPair);
       emitState();
       return sendJson(res, 200, { ok: true, pairCal: state.pairCal });
@@ -1023,8 +1023,8 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, active: any });
     }
 
-    // Static files
-    const rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
+    // Static files — single unified 3D Visualization UI served at both / and /viz3d.html
+    const rel = (p === '/' || p === '/viz3d.html') ? 'index.html' : p.replace(/^\/+/, '');
     const filePath = path.join(ROOT, rel);
     if (filePath.startsWith(ROOT) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
       const ext = path.extname(filePath).toLowerCase();

@@ -1,213 +1,1026 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CDPR Remote Teleop · Auto-Level & Active Tension</title>
-  <link rel="stylesheet" href="style.css" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CDPR 3D Robot Visualization · Teleop &amp; Auto Hook-Stop</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three.module.min.js"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg: #070b12;
+      --panel: rgba(11, 17, 27, 0.86);
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #e2e8f0;
+      --dim: #94a3b8;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-size: 12px;
+    }
+    #scene { position: fixed; inset: 0; width: 100%; height: 100%; }
+    .mono { font-family: Consolas, 'Cascadia Mono', monospace; }
+
+    /* Top HUD */
+    .topbar {
+      position: fixed; top: 10px; left: 10px; right: 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none; z-index: 10; flex-wrap: wrap;
+    }
+    .pill-bar {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 6px 10px; border-radius: 10px;
+      background: var(--panel); backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; }
+    .dot.live { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .sep { color: rgba(255,255,255,0.18); }
+    .val { font-weight: 700; color: #f8fafc; }
+    .dim { color: var(--dim); }
+
+    .err-banner {
+      position: fixed; top: 54px; left: 10px; max-width: 560px; z-index: 12;
+      background: rgba(127, 29, 29, 0.92); border: 1px solid #f87171; color: #fee2e2;
+      padding: 7px 10px; border-radius: 8px; font-size: 11px; display: none;
+    }
+    .err-banner.show { display: block; }
+
+    .btn {
+      pointer-events: auto;
+      border: 1px solid var(--border); background: #142033; color: var(--text);
+      padding: 5px 9px; border-radius: 7px; font-weight: 600; font-size: 11px;
+      cursor: pointer; transition: background 0.1s, border-color 0.1s;
+    }
+    .btn:hover { background: #1e314d; border-color: var(--accent); }
+    .btn:disabled { opacity: 0.45; cursor: default; }
+    .btn.primary { background: #1d4ed8; border-color: #60a5fa; color: #fff; }
+    .btn.accent { background: #0e7490; border-color: #22d3ee; color: #fff; }
+    .btn.accent.on { background: #15803d; border-color: #4ade80; }
+    .btn.danger { background: #b91c1c; border-color: #f87171; color: #fff; font-weight: 700; }
+    .btn.ghost { background: rgba(15, 23, 42, 0.5); color: var(--dim); }
+
+    /* Right Panel: Auto Hook-Stop + Live 0-100 Motor Tensions */
+    .side-panel {
+      position: fixed; top: 56px; right: 10px; bottom: 10px;
+      width: 326px; z-index: 10;
+      display: flex; flex-direction: column; gap: 8px;
+      pointer-events: none;
+    }
+    .card {
+      pointer-events: auto;
+      background: var(--panel); backdrop-filter: blur(10px);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 9px 11px;
+    }
+    .card.grow { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 6px; gap: 6px;
+    }
+    .card-head h2 { font-size: 11px; font-weight: 700; color: #dbeafe; letter-spacing: 0.04em; text-transform: uppercase; }
+
+    .pair-ctrl-row { display: flex; gap: 5px; align-items: center; margin-bottom: 5px; }
+    .pair-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 6px; }
+    .pair-btns button {
+      font-size: 10px; padding: 4px 2px; border-radius: 5px;
+      border: 1px solid rgba(148, 163, 184, 0.28); background: #132033; color: #dbeafe;
+      cursor: pointer; font-weight: 700;
+    }
+    .pair-btns button:hover { border-color: #38bdf8; background: #1d3250; }
+    .pair-btns button.active { background: #0284c7; border-color: #7dd3fc; color: #fff; }
+    .pair-btns button.done { border-color: #4ade80; color: #4ade80; }
+    .sel {
+      background: #0b1322; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 5px; font-size: 10px; padding: 3px 5px; flex: 1;
+    }
+    .jump-canvas {
+      width: 100%; height: 60px; display: block;
+      background: #050911; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 6px;
+      margin-bottom: 5px;
+    }
+    .hit-banner {
+      font-size: 10px; padding: 4px 6px; border-radius: 5px;
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.18);
+      color: #cbd5e1; line-height: 1.3;
+    }
+    .hit-banner.hit {
+      background: rgba(245, 158, 11, 0.2); border-color: #fbbf24; color: #fde68a; font-weight: 700;
+    }
+
+    .t-legend { display: flex; justify-content: space-between; font-size: 10px; color: var(--dim); margin-bottom: 3px; }
+    .t-grad {
+      height: 4px; border-radius: 99px; margin-bottom: 5px;
+      background: linear-gradient(90deg, #facc15 0%, #22c55e 40%, #38bdf8 65%, #f97316 82%, #ef4444 100%);
+    }
+    .motor-rows { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; }
+    .m-row {
+      background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 7px; padding: 5px 7px;
+    }
+    .m-row.moving { border-color: #38bdf8; box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35); }
+    .m-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
+    .m-id { font-weight: 700; font-size: 11px; }
+    .m-tval { font-weight: 800; font-size: 11px; }
+    .bar-wrap {
+      position: relative; height: 8px; border-radius: 99px;
+      background: #060a12; border: 1px solid rgba(148, 163, 184, 0.2);
+      overflow: hidden; margin-bottom: 3px;
+    }
+    .bar-fill { height: 100%; width: 0%; transition: width 0.12s ease, background 0.12s ease; }
+    .bar-tgt { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; opacity: 0.85; }
+    .m-meta { display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: var(--dim); gap: 4px; }
+    .m-mini-btns { display: flex; gap: 4px; }
+    .m-mini-btns button {
+      font-size: 9px; padding: 2px 5px; border-radius: 4px;
+      border: 1px solid rgba(148, 163, 184, 0.28); background: #132033; color: #dbeafe; cursor: pointer;
+    }
+    .m-mini-btns button:hover { border-color: #38bdf8; background: #1d3250; }
+
+    /* Bottom-Left: Mini Camera + Clickable Teleop Pad + View Bar */
+    .bottom-left {
+      position: fixed; left: 10px; bottom: 10px; z-index: 10;
+      display: flex; flex-direction: column; gap: 7px; pointer-events: none;
+    }
+    .left-row { display: flex; gap: 8px; align-items: flex-end; }
+    .cam-mini {
+      pointer-events: auto;
+      width: 210px; aspect-ratio: 16/9; border-radius: 8px; overflow: hidden;
+      background: #05080f; border: 1px solid var(--border); position: relative;
+    }
+    .cam-mini img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .cam-mini span {
+      position: absolute; left: 5px; top: 4px; font-size: 10px; font-weight: 700;
+      background: rgba(7, 11, 18, 0.78); padding: 2px 5px; border-radius: 4px; color: #7dd3fc;
+    }
+    .mini-pad {
+      pointer-events: auto;
+      background: var(--panel); backdrop-filter: blur(10px);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 8px; display: flex; gap: 10px; align-items: center;
+    }
+    .pad-col { display: flex; flex-direction: column; gap: 4px; }
+    .pad-title { display: flex; justify-content: space-between; align-items: center; font-size: 9px; font-weight: 700; color: var(--dim); gap: 4px; }
+    .krow { display: grid; grid-template-columns: repeat(3, 38px); gap: 3px; }
+    .kcap {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 4px 2px; border-radius: 5px;
+      border: 1px solid #30425d; background: #141f30; color: #f8fafc;
+      cursor: pointer; user-select: none;
+    }
+    .kcap.pri { border-color: #38629c; background: #182840; }
+    .kcap b { font-family: Consolas, monospace; font-size: 11px; line-height: 1; }
+    .kcap small { font-size: 8px; color: var(--dim); }
+    .kcap.pressed, .kcap:active { background: #0284c7; border-color: #7dd3fc; }
+    .kcap.pressed small { color: #fff; }
+
+    .view-bar {
+      pointer-events: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+      padding: 5px 9px; border-radius: 8px;
+      background: var(--panel); backdrop-filter: blur(10px);
+      border: 1px solid var(--border); font-size: 11px;
+    }
+    .chk { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: #cbd5e1; cursor: pointer; }
+  </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="logo-dot"></div>
-      <div>
-        <h1>CDPR Remote Teleop <span class="tag">ALGORITHMIC · ZERO-LATENCY</span></h1>
-        <p class="sub">Arrows = XY · A/W/D (+S/Q/E) = Rotations · R/F = Z · Arbitrary-Angle Auto-Level · Null-Space Active Tension</p>
-      </div>
+  <div id="scene"></div>
+
+  <div class="topbar">
+    <div class="pill-bar">
+      <span id="dotRig" class="dot"></span>
+      <strong id="lblRig">CONNECTING</strong>
+      <button id="btnLive" class="btn">LIVE</button>
+      <button id="btnSim" class="btn ghost">SIM</button>
+      <span class="sep">│</span>
+      <span class="mono">X <span id="px" class="val">0.0</span> · Y <span id="py" class="val">0.0</span> · Z <span id="pz" class="val">132.5</span></span>
+      <span class="sep">│</span>
+      <span class="mono">R <span id="pRoll" class="val">0.0°</span> · P <span id="pPitch" class="val">0.0°</span> · Y <span id="pYaw" class="val">0.0°</span></span>
+      <span class="sep">│</span>
+      <span id="lblLoop" class="mono" style="color:#7dd3fc;font-weight:700">IDLE</span>
     </div>
-    <div class="top-actions">
-      <span id="badgeRig" class="badge off">RIG: CONNECTING</span>
-      <span id="badgeImu" class="badge off">IMU: —</span>
-      <span id="badgeLoop" class="badge idle">IDLE</span>
-      <button id="btnModeLive" class="btn sm">LIVE</button>
-      <button id="btnModeSim" class="btn sm ghost">SIM</button>
-      <a href="/viz3d.html" target="_blank" class="btn accent sm" style="text-decoration:none">3D Sim &amp; Tensions ↗</a>
+
+    <div class="pill-bar">
+      <button id="btnLevelOnce" class="btn primary">Level Flat (L)</button>
+      <button id="btnLevelCont" class="btn accent">Auto-Level: OFF</button>
+      <button id="btnProbe" class="btn">Probe 8/8</button>
+      <button id="btnEqualize" class="btn accent">Equalize (T)</button>
       <button id="btnStop" class="btn danger">STOP (Space)</button>
-      <button id="btnRelease" class="btn ghost sm">Release</button>
+      <button id="btnRelease" class="btn ghost">Release</button>
     </div>
-  </header>
+  </div>
 
-  <main class="grid">
-    <!-- LEFT: Camera + Artificial Horizon + Control Pad -->
-    <section class="card cam-card">
+  <div id="errBanner" class="err-banner mono"></div>
+
+  <div class="side-panel">
+    <!-- Card 1: Pair Auto Hook-Stop Tensioner -->
+    <div class="card">
       <div class="card-head">
-        <h2>Downward Camera & Live Horizon</h2>
-        <div class="cam-meta">
-          <span id="camStatus" class="mono dim">CAM —</span>
-          <a id="phoneLink" class="link" target="_blank" rel="noopener">Phone Link</a>
-        </div>
+        <h2>Pair Hook-Collision Tensioner</h2>
+        <span id="lblPairPhase" class="mono dim">IDLE</span>
       </div>
-
-      <div class="cam-wrap">
-        <img id="camImg" alt="Downward camera feed" />
-        <canvas id="horizonCanvas" width="360" height="202"></canvas>
-        <div class="cam-hud">
-          <div class="hud-pill">ROLL <strong id="hudRoll">0.0°</strong></div>
-          <div class="hud-pill">PITCH <strong id="hudPitch">0.0°</strong></div>
-          <div class="hud-pill">YAW <strong id="hudYaw">0.0°</strong></div>
-          <div class="hud-pill">TILT <strong id="hudTilt">0.0°</strong></div>
-        </div>
+      <div class="pair-ctrl-row">
+        <button id="btnPairAll" class="btn primary" style="flex:1">Run All 4 Pairs</button>
+        <button id="btnPairStop" class="btn danger">Abort</button>
       </div>
+      <div class="pair-ctrl-row">
+        <button id="btnMarkHook" class="btn accent" style="flex:1;padding:6px 8px;font-weight:700" disabled>✓ Stop Cable / Next (Enter)</button>
+      </div>
+      <div class="pair-btns">
+        <button id="btnP1" data-pair="1">1 ↔ 5</button>
+        <button id="btnP2" data-pair="2">2 ↔ 6</button>
+        <button id="btnP3" data-pair="3">3 ↔ 7</button>
+        <button id="btnP4" data-pair="4">4 ↔ 8</button>
+      </div>
+      <div class="pair-ctrl-row">
+        <select id="selStopMode" class="sel" title="Automatic hook stop or manual Enter stop">
+          <option value="auto">Auto Hook Stop</option>
+          <option value="manual">Manual Stop (Enter)</option>
+        </select>
+        <select id="selPairOther" class="sel" title="Non-active 6 motors">
+          <option value="release">Other 6: Release</option>
+          <option value="hold">Other 6: Hold</option>
+        </select>
+      </div>
+      <div class="t-legend">
+        <span>Auto-Stop Sensitivity</span>
+        <strong class="mono" style="color:#fbbf24">ΔT ≥ +<span id="lblJumpThr">18</span> · SG -<span id="lblSgDrop">32</span>%</strong>
+      </div>
+      <input id="rngJumpThr" type="range" min="8" max="40" step="2" value="18" style="width:100%;margin-bottom:5px;accent-color:#fbbf24" />
+      <canvas id="jumpCanvas" class="jump-canvas" width="300" height="60"></canvas>
+      <div id="hitBanner" class="hit-banner mono">Ready · Pulls 1 opposing pair at a time &amp; auto-stops on hook collision</div>
+    </div>
 
-      <!-- Keyboard & Mouse Teleop Cockpit -->
-      <div class="pad-grid">
-        <div class="pad-box">
-          <div class="pad-head">
-            <span>ROTATIONS (A / W / D + S / Q / E)</span>
-            <select id="selAdAxis" class="mini-sel" title="Choose what A/D rotates">
-              <option value="yaw">A/D = Yaw · Q/E = Roll</option>
-              <option value="roll">A/D = Roll · Q/E = Yaw</option>
+    <!-- Card 2: Live 0-100 Motor Tensions -->
+    <div class="card grow">
+      <div class="card-head">
+        <h2>Motor Tensions (0–100)</h2>
+        <label class="chk"><input id="chkActT" type="checkbox" checked /> Active T</label>
+      </div>
+      <div class="t-legend">
+        <span id="lblTSum" class="mono">Avg — · Spr —</span>
+        <strong style="color:#f8fafc">Target: <span id="lblTgt">50</span>/100</strong>
+      </div>
+      <div class="t-grad"></div>
+      <input id="rngTgt" type="range" min="0" max="100" step="2" value="50" style="width:100%;margin-bottom:6px;accent-color:#38bdf8" />
+      <div id="motorRows" class="motor-rows"></div>
+    </div>
+  </div>
+
+  <div class="bottom-left">
+    <div class="left-row">
+      <div class="cam-mini">
+        <img id="miniCam" alt="Downward camera" />
+        <span id="miniCamLbl">CAM —</span>
+      </div>
+      <div class="mini-pad">
+        <div class="pad-col">
+          <div class="pad-title">
+            <span>ROTATE</span>
+            <select id="selAdAxis" class="sel" style="padding:1px 3px;font-size:9px">
+              <option value="yaw">A/D=Yaw</option>
+              <option value="roll">A/D=Roll</option>
             </select>
           </div>
-          <div class="key-rows">
-            <div class="key-row">
-              <button class="kcap" data-key="q"><kbd>Q</kbd><span id="lblQ">Roll -</span></button>
-              <button class="kcap primary" data-key="w"><kbd>W</kbd><span>Pitch +</span></button>
-              <button class="kcap" data-key="e"><kbd>E</kbd><span id="lblE">Roll +</span></button>
-            </div>
-            <div class="key-row">
-              <button class="kcap primary" data-key="a"><kbd>A</kbd><span id="lblA">Yaw -</span></button>
-              <button class="kcap" data-key="s"><kbd>S</kbd><span>Pitch -</span></button>
-              <button class="kcap primary" data-key="d"><kbd>D</kbd><span id="lblD">Yaw +</span></button>
-            </div>
+          <div class="krow">
+            <button class="kcap" data-key="q"><b>Q</b><small id="lblQ">Roll-</small></button>
+            <button class="kcap pri" data-key="w"><b>W</b><small>Pit+</small></button>
+            <button class="kcap" data-key="e"><b>E</b><small id="lblE">Roll+</small></button>
+          </div>
+          <div class="krow">
+            <button class="kcap pri" data-key="a"><b>A</b><small id="lblA">Yaw-</small></button>
+            <button class="kcap" data-key="s"><b>S</b><small>Pit-</small></button>
+            <button class="kcap pri" data-key="d"><b>D</b><small id="lblD">Yaw+</small></button>
           </div>
         </div>
-
-        <div class="pad-box">
-          <div class="pad-head">
-            <span>XY MOVE (ARROW KEYS) + Z (R / F)</span>
-            <select id="selXyFrame" class="mini-sel" title="XY reference frame">
-              <option value="box">XY: World Box</option>
-              <option value="cradle">XY: Cradle Yaw</option>
-            </select>
+        <div class="pad-col">
+          <div class="pad-title"><span>XY + Z</span><span class="mono">1–8 Jog</span></div>
+          <div class="krow">
+            <button class="kcap" data-key="r"><b>R</b><small>Z+</small></button>
+            <button class="kcap pri" data-key="ArrowUp"><b>↑</b><small>+Y</small></button>
+            <button class="kcap" data-key="f"><b>F</b><small>Z-</small></button>
           </div>
-          <div class="key-rows">
-            <div class="key-row">
-              <button class="kcap" data-key="r"><kbd>R</kbd><span>Z Up</span></button>
-              <button class="kcap primary" data-key="ArrowUp"><kbd>↑</kbd><span>+Y</span></button>
-              <button class="kcap" data-key="f"><kbd>F</kbd><span>Z Dn</span></button>
-            </div>
-            <div class="key-row">
-              <button class="kcap primary" data-key="ArrowLeft"><kbd>←</kbd><span>-X</span></button>
-              <button class="kcap primary" data-key="ArrowDown"><kbd>↓</kbd><span>-Y</span></button>
-              <button class="kcap primary" data-key="ArrowRight"><kbd>→</kbd><span>+X</span></button>
-            </div>
+          <div class="krow">
+            <button class="kcap pri" data-key="ArrowLeft"><b>←</b><small>-X</small></button>
+            <button class="kcap pri" data-key="ArrowDown"><b>↓</b><small>-Y</small></button>
+            <button class="kcap pri" data-key="ArrowRight"><b>→</b><small>+X</small></button>
           </div>
         </div>
       </div>
+    </div>
 
-      <div class="speed-bar">
-        <label>XY Speed <strong id="valXySpd">26</strong> mm/s
-          <input id="rngXySpd" type="range" min="6" max="50" step="2" value="26" />
-        </label>
-        <label>Rot Speed <strong id="valRotSpd">22</strong> °/s
-          <input id="rngRotSpd" type="range" min="6" max="44" step="2" value="22" />
-        </label>
-        <label>Cable Feed <strong id="valFeed">32</strong> mm/s
-          <input id="rngFeed" type="range" min="14" max="55" step="2" value="32" />
-        </label>
-      </div>
-    </section>
+    <div class="view-bar">
+      <button class="btn" id="vIso">Iso</button>
+      <button class="btn" id="vTop">Top</button>
+      <button class="btn" id="vFront">Front (-Y)</button>
+      <button class="btn" id="vSide">Side (+X)</button>
+      <span class="sep">│</span>
+      <span class="dim">Drag to orbit · Scroll to zoom · <strong style="color:#e2e8f0">1–8</strong> Reel IN · <strong style="color:#e2e8f0">Shift+1–8</strong> Let OUT</span>
+    </div>
+  </div>
 
-    <!-- RIGHT: Auto-Level + Active Tension + Telemetry -->
-    <section class="col-right">
-      <div class="card">
-        <div class="card-head">
-          <h2>Code-Based Arbitrary-Angle Leveling</h2>
-          <span id="badgeLevel" class="badge off">OFF</span>
-        </div>
-        <p class="hint">Uses 3D gravity vector + nonlinear 6-DOF IK evaluated at the cradle's actual Roll, Pitch &amp; Yaw — levels cleanly from any orientation while preserving Yaw.</p>
-        <div class="btn-row">
-          <button id="btnLevelOnce" class="btn primary">Level Flat Now (L)</button>
-          <button id="btnLevelCont" class="btn accent">Continuous Auto-Level: OFF</button>
-          <button id="btnMarkCenter" class="btn ghost sm">Zero Center &amp; Yaw</button>
-        </div>
-        <div class="mini-metrics">
-          <div><span class="dim">Pose (mm)</span><strong id="valPose" class="mono">0, 0, 132.5</strong></div>
-          <div><span class="dim">Gravity (g)</span><strong id="valGrav" class="mono">0, 0, 9.81</strong></div>
-          <div><span class="dim">IMU Rate</span><strong id="valImuHz" class="mono">0 Hz</strong></div>
-          <label class="chk"><input id="chkImuYaw" type="checkbox" /> Fuse IMU Yaw</label>
-        </div>
-      </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from '/vendor/OrbitControls.js';
 
-      <div class="card">
-        <div class="card-head">
-          <h2>Active Algorithmic Tensioning (StallGuard4)</h2>
-          <label class="switch-lbl"><input id="chkActiveTension" type="checkbox" checked /> <span>Active ON</span></label>
-        </div>
-        <div class="tension-slider-row">
-          <div class="t-labels">
-            <span>0% Soft (SG 200)</span>
-            <strong>Target: <span id="valTargetTension">50</span>% (SG <span id="valTargetSg">130</span>)</strong>
-            <span>100% Tight (SG 60)</span>
+    const MM = 0.001;
+    let centerZ = 132.5;
+    const cadToThree = (p) => new THREE.Vector3(p[0] * MM, (p[2] - centerZ) * MM, -p[1] * MM);
+
+    const wrap = document.getElementById('scene');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070b12);
+    scene.fog = new THREE.FogExp2(0x070b12, 0.28);
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.01, 20);
+    camera.position.set(0.54, 0.30, 0.58);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    wrap.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0, 0);
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.9));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.3);
+    keyLight.position.set(0.9, 1.8, 1.1);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
+    rimLight.position.set(-1.0, 0.3, -1.1);
+    scene.add(rimLight);
+
+    const grid = new THREE.GridHelper(1.2, 16, 0x1e293b, 0x0f172a);
+    grid.position.y = -centerZ * MM;
+    scene.add(grid);
+
+    const frameGroup = new THREE.Group();
+    const pulleyGroup = new THREE.Group();
+    const cableGroup = new THREE.Group();
+    const axisGroup = new THREE.Group();
+    scene.add(frameGroup, pulleyGroup, cableGroup, axisGroup);
+
+    const cradle = new THREE.Group();
+    const cradleMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.4, metalness: 0.1 });
+    const sL = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.190), cradleMat); sL.position.x = -0.040;
+    const sR = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.190), cradleMat); sR.position.x = 0.040;
+    const bF = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.014), cradleMat); bF.position.z = 0.088;
+    const bB = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.014), cradleMat); bB.position.z = -0.088;
+    const phone = new THREE.Mesh(
+      new THREE.BoxGeometry(0.072, 0.008, 0.158),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0284c7, emissiveIntensity: 0.5, roughness: 0.15 })
+    );
+    phone.position.y = 0.005;
+    const backMarker = new THREE.Mesh(new THREE.SphereGeometry(0.006, 12, 12), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    backMarker.position.set(0, 0.012, -0.072);
+    const camRay = new THREE.ArrowHelper(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, -0.004, 0), 0.14, 0x38bdf8, 0.016, 0.009);
+    cradle.add(sL, sR, bF, bB, phone, backMarker, camRay);
+    scene.add(cradle);
+
+    const floorRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.020, 0.032, 28),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })
+    );
+    floorRing.rotation.x = -Math.PI / 2;
+    floorRing.position.y = -centerZ * MM + 0.002;
+    scene.add(floorRing);
+
+    const dropGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    const dropLine = new THREE.Line(dropGeo, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28 }));
+    scene.add(dropLine);
+
+    const HOMING_MM = [0, 70, 0];
+    const hmGroup = new THREE.Group();
+    const hmMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
+    const hmRing = new THREE.Mesh(new THREE.RingGeometry(0.010, 0.0135, 32), hmMat);
+    hmRing.rotation.x = -Math.PI / 2;
+    const hmX = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.002, 0.003), hmMat);
+    const hmY = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.002, 0.022), hmMat);
+    hmGroup.add(hmRing, hmX, hmY);
+    scene.add(hmGroup);
+
+    function makeSprite(text, color = '#e2e8f0', w = 320, h = 76, fontSize = 22) {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      const tex = new THREE.CanvasTexture(c);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+      sp.scale.set(0.118, 0.028, 1);
+      const entry = { sp, tex, c, ctx, lastKey: '' };
+      updateSprite(entry, text, color, null, fontSize);
+      return entry;
+    }
+
+    function updateSprite(entry, text, color = '#e2e8f0', borderColor = null, fontSize = 21, pct = null) {
+      const key = `${text}|${color}|${borderColor}|${pct}`;
+      if (entry.lastKey === key) return;
+      entry.lastKey = key;
+      const { ctx, c, tex } = entry;
+      const w = c.width, h = c.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = 'rgba(7, 11, 18, 0.85)';
+      ctx.beginPath(); ctx.roundRect(6, 6, w - 12, h - 12, 12); ctx.fill();
+      ctx.strokeStyle = borderColor || 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 3; ctx.stroke();
+
+      if (pct != null && Number.isFinite(pct)) {
+        const bx = 18, by = h - 22, bw = w - 36, bh = 8;
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.fillStyle = color;
+        ctx.fillRect(bx, by, Math.round(bw * Math.max(0, Math.min(100, pct)) / 100), bh);
+      }
+      ctx.font = `bold ${fontSize}px Consolas, ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = color;
+      ctx.fillText(text, w / 2, pct != null ? (h / 2 - 7) : (h / 2 + 1));
+      tex.needsUpdate = true;
+    }
+
+    function tensionColorHex(pct) {
+      if (pct == null || !Number.isFinite(pct)) return 0x64748b;
+      if (pct < 25) return 0xfacc15;
+      if (pct < 55) return 0x22c55e;
+      if (pct < 78) return 0x38bdf8;
+      if (pct < 90) return 0xf97316;
+      return 0xef4444;
+    }
+    function tensionColorCss(pct) {
+      return '#' + tensionColorHex(pct).toString(16).padStart(6, '0');
+    }
+
+    let latestState = null;
+    const cableEntries = {};
+
+    function buildAxisTriad(originCad) {
+      axisGroup.clear();
+      const orig = cadToThree(originCad);
+      const len = 0.085;
+      axisGroup.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), orig, len, 0xef4444, 0.016, 0.009));
+      axisGroup.add(new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), orig, len, 0x22c55e, 0.016, 0.009));
+      axisGroup.add(new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), orig, len, 0x38bdf8, 0.016, 0.009));
+      const addTag = (txt, pos, col) => {
+        const sp = makeSprite(txt, col, 130, 42, 22);
+        sp.sp.scale.set(0.055, 0.018, 1);
+        sp.sp.position.copy(pos);
+        axisGroup.add(sp.sp);
+      };
+      addTag('+X RIGHT', orig.clone().add(new THREE.Vector3(len + 0.025, 0, 0)), '#f87171');
+      addTag('+Y BACK', orig.clone().add(new THREE.Vector3(0, 0, -(len + 0.025))), '#4ade80');
+      addTag('+Z UP', orig.clone().add(new THREE.Vector3(0, len + 0.02, 0)), '#7dd3fc');
+    }
+
+    function buildKinematicsScene(cfg) {
+      const pList = cfg.pulleys || {};
+      const corners = Object.keys(pList);
+      if (!corners.length) return;
+
+      const xs = corners.map((k) => Math.abs(pList[k].anchor[0]));
+      const ys = corners.map((k) => Math.abs(pList[k].anchor[1]));
+      const zs = corners.map((k) => pList[k].anchor[2]);
+      const maxX = Math.max(...xs), maxY = Math.max(...ys);
+      const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+      centerZ = (minZ + maxZ) / 2;
+
+      grid.position.y = -centerZ * MM;
+      floorRing.position.y = -centerZ * MM + 0.002;
+      hmGroup.position.copy(cadToThree([HOMING_MM[0], HOMING_MM[1], minZ + 16]));
+
+      frameGroup.clear();
+      pulleyGroup.clear();
+      cableGroup.clear();
+
+      const alu = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.65, roughness: 0.35 });
+      const innerAlu = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.55, roughness: 0.35 });
+      const plusAlu = new THREE.MeshStandardMaterial({ color: 0xf97316, metalness: 0.35, roughness: 0.4 });
+      const railOffY = 15;
+      const postH = (maxZ - minZ + 30) * MM;
+      const barW = (maxX * 2 + 24) * MM;
+      const barD = ((maxY + railOffY) * 2 + 30) * MM;
+      const r = 0.016, beam30 = 0.030;
+
+      for (const sx of [-1, 1]) {
+        for (const sy of [-1, 1]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(r, postH, r), alu);
+          post.position.set(sx * maxX * MM, 0, -sy * (maxY + railOffY) * MM);
+          frameGroup.add(post);
+        }
+      }
+      for (const zVal of [minZ, maxZ]) {
+        const y = (zVal - centerZ) * MM;
+        const hBar = zVal === minZ ? beam30 : r;
+        for (const sy of [-1, 1]) {
+          const bx = new THREE.Mesh(new THREE.BoxGeometry(barW, hBar, hBar), alu);
+          bx.position.set(0, y, -sy * (maxY + railOffY) * MM);
+          frameGroup.add(bx);
+        }
+        for (const sx of [-1, 1]) {
+          const bz = new THREE.Mesh(new THREE.BoxGeometry(r, r, barD), alu);
+          bz.position.set(sx * maxX * MM, y, 0);
+          frameGroup.add(bz);
+        }
+      }
+      const yBot = (minZ - centerZ) * MM;
+      const beam2 = new THREE.Mesh(new THREE.BoxGeometry(barW, beam30, beam30), innerAlu);
+      beam2.position.set(0, yBot, 60 * MM);
+      frameGroup.add(beam2);
+      const beam3 = new THREE.Mesh(new THREE.BoxGeometry(barW, beam30, beam30), plusAlu);
+      beam3.position.set(0, yBot, -HOMING_MM[1] * MM);
+      frameGroup.add(beam3);
+
+      const frontTag = makeSprite('FRONT (-Y)', '#38bdf8', 220, 48, 22);
+      frontTag.sp.scale.set(0.095, 0.021, 1);
+      frontTag.sp.position.copy(cadToThree([0, -(maxY + 48), minZ + 4]));
+      frameGroup.add(frontTag.sp);
+
+      const backTag = makeSprite('BACK (+Y)', '#4ade80', 220, 48, 22);
+      backTag.sp.scale.set(0.095, 0.021, 1);
+      backTag.sp.position.copy(cadToThree([0, +(maxY + 48), minZ + 4]));
+      frameGroup.add(backTag.sp);
+
+      buildAxisTriad([-maxX - 35, -maxY - 35, minZ]);
+
+      const hookGeo = new THREE.SphereGeometry(0.0075, 14, 14);
+      const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, false);
+
+      for (const corner of corners) {
+        const spec = pList[corner];
+        const anchorPos = cadToThree(spec.anchor);
+        const hookMat = new THREE.MeshStandardMaterial({ color: 0x64748b, emissive: 0x1e293b, roughness: 0.3 });
+        const hook = new THREE.Mesh(hookGeo, hookMat);
+        hook.position.copy(anchorPos);
+        pulleyGroup.add(hook);
+
+        const lbl = makeSprite(`${corner} · —`, '#cbd5e1', 330, 76, 21);
+        const outDir = new THREE.Vector3(
+          Math.sign(spec.anchor[0]) * 0.044,
+          spec.layer === 'TOP' ? 0.028 : -0.028,
+          -Math.sign(spec.anchor[1]) * 0.028
+        );
+        lbl.sp.position.copy(anchorPos).add(outDir);
+        pulleyGroup.add(lbl.sp);
+
+        const mat = new THREE.MeshStandardMaterial({ color: 0x64748b, emissive: 0x1e293b, emissiveIntensity: 0.4, roughness: 0.3 });
+        const tube = new THREE.Mesh(cylGeo, mat);
+        cableGroup.add(tube);
+        cableEntries[corner] = { tube, mat, hook, hookMat, lbl, spec };
+      }
+    }
+
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const tmpDir = new THREE.Vector3();
+    const tmpMid = new THREE.Vector3();
+    function positionCableTube(mesh, pA, pB, radius) {
+      tmpDir.subVectors(pB, pA);
+      const len = Math.max(0.001, tmpDir.length());
+      tmpMid.addVectors(pA, pB).multiplyScalar(0.5);
+      mesh.position.copy(tmpMid);
+      mesh.scale.set(radius, len, radius);
+      mesh.quaternion.setFromUnitVectors(upVec, tmpDir.normalize());
+    }
+
+    async function api(path, body = null) {
+      const opts = body != null
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        : { method: 'GET' };
+      const r = await fetch(path, opts);
+      return r.json().catch(() => ({}));
+    }
+
+    function updateFromState(st) {
+      latestState = st;
+
+      const dot = document.getElementById('dotRig');
+      dot.classList.toggle('live', Boolean(st.rigConnected));
+      document.getElementById('lblRig').textContent = st.rigConnected
+        ? `${st.mode} · 8/8`
+        : `${st.mode} OFF`;
+      document.getElementById('btnLive').className = 'btn' + (st.mode === 'LIVE' && st.rigConnected ? ' primary' : '');
+      document.getElementById('btnSim').className = 'btn' + (st.mode === 'SIM' && st.rigConnected ? ' primary' : ' ghost');
+      document.getElementById('lblLoop').textContent = st.loopState || 'IDLE';
+
+      const eb = document.getElementById('errBanner');
+      if (st.rigError && !st.rigConnected) {
+        eb.textContent = `Rig error: ${st.rigError}`;
+        eb.classList.add('show');
+      } else {
+        eb.classList.remove('show');
+      }
+
+      const pos = st.poseMm || [0, 0, centerZ];
+      const att = st.attitude || { imuRollDeg: 0, imuPitchDeg: 0, kinRollDeg: 0, kinPitchDeg: 0, yawDeg: 0 };
+      document.getElementById('px').textContent = pos[0].toFixed(1);
+      document.getElementById('py').textContent = pos[1].toFixed(1);
+      document.getElementById('pz').textContent = pos[2].toFixed(1);
+      document.getElementById('pRoll').textContent = `${att.imuRollDeg.toFixed(1)}°`;
+      document.getElementById('pPitch').textContent = `${att.imuPitchDeg.toFixed(1)}°`;
+      document.getElementById('pYaw').textContent = `${att.yawDeg.toFixed(1)}°`;
+
+      const eePos = cadToThree(pos);
+      cradle.position.copy(eePos);
+      cradle.rotation.order = 'YXZ';
+      cradle.rotation.set(
+        (att.kinPitchDeg * Math.PI) / 180,
+        (att.yawDeg * Math.PI) / 180,
+        (att.kinRollDeg * Math.PI) / 180
+      );
+      cradle.updateMatrixWorld(true);
+
+      floorRing.position.x = eePos.x;
+      floorRing.position.z = eePos.z;
+      const dp = dropGeo.attributes.position.array;
+      dp[0] = eePos.x; dp[1] = eePos.y; dp[2] = eePos.z;
+      dp[3] = eePos.x; dp[4] = -centerZ * MM; dp[5] = eePos.z;
+      dropGeo.attributes.position.needsUpdate = true;
+
+      const motorByCorner = {};
+      for (const m of st.motors || []) motorByCorner[m.corner] = m;
+      const pc = st.pairCal || {};
+
+      for (const [corner, entry] of Object.entries(cableEntries)) {
+        const anchor3 = cadToThree(entry.spec.anchor);
+        const lug3 = new THREE.Vector3(
+          entry.spec.lug[0] * MM,
+          entry.spec.lug[2] * MM,
+          -entry.spec.lug[1] * MM
+        ).applyQuaternion(cradle.quaternion).add(eePos);
+
+        const m = motorByCorner[corner];
+        const pct = m?.tensionPct;
+        const isPairActive = pc.running && m && (pc.activeMotorId === m.id || pc.partnerMotorId === m.id);
+        const isPulling = pc.running && m && pc.activeMotorId === m.id;
+        const mHit = m && pc.motorHits ? pc.motorHits[m.id] : null;
+        const moving = Boolean(m && (Math.abs(m.lastMm || 0) >= 0.05 || (m.manualDir || 0) !== 0));
+        const hex = isPulling ? 0xfacc15 : tensionColorHex(pct);
+        const css = isPulling ? '#fde047' : tensionColorCss(pct);
+
+        const radius = pct == null ? 0.0014 : (0.0013 + (pct / 100) * 0.0018 + (moving || isPulling ? 0.0010 : 0));
+        positionCableTube(entry.tube, anchor3, lug3, radius);
+        entry.mat.color.setHex(hex);
+        entry.mat.emissive.setHex(isPulling || moving ? 0x38bdf8 : hex);
+        entry.mat.emissiveIntensity = isPulling ? 0.95 : (moving ? 0.85 : (pc.running && !isPairActive ? 0.1 : 0.35));
+
+        const hookHitGlow = Boolean(mHit && mHit.hit);
+        entry.hookMat.color.setHex(hookHitGlow ? 0xf59e0b : hex);
+        entry.hookMat.emissive.setHex(hookHitGlow ? 0xf59e0b : hex);
+        entry.hookMat.emissiveIntensity = hookHitGlow ? 0.95 : 0.4;
+        entry.hook.scale.setScalar(hookHitGlow ? 1.45 : (isPulling ? 1.3 : 1.0));
+
+        const mTag = m ? `M${m.id} ${corner}` : corner;
+        const tTag = pct == null ? '—' : `${pct}/100`;
+        const hitStr = hookHitGlow ? ` HIT+${Math.round(mHit.deltaT || 0)}` : '';
+        updateSprite(entry.lbl, `${mTag} · ${tTag}${hitStr}`, hookHitGlow ? '#fde68a' : css, isPulling ? '#38bdf8' : (hookHitGlow ? '#f59e0b' : css), 20, pct);
+      }
+
+      const ad = st.config?.adAxis || 'yaw';
+      if (document.activeElement !== document.getElementById('selAdAxis')) document.getElementById('selAdAxis').value = ad;
+      document.getElementById('lblA').textContent = ad === 'yaw' ? 'Yaw-' : 'Roll-';
+      document.getElementById('lblD').textContent = ad === 'yaw' ? 'Yaw+' : 'Roll+';
+      document.getElementById('lblQ').textContent = ad === 'yaw' ? 'Roll-' : 'Yaw-';
+      document.getElementById('lblE').textContent = ad === 'yaw' ? 'Roll+' : 'Yaw+';
+
+      const ts = st.tensionSummary || {};
+      const tgt = Math.round(st.config?.targetTensionPct ?? 50);
+      document.getElementById('lblTgt').textContent = tgt;
+      if (document.activeElement !== document.getElementById('rngTgt')) document.getElementById('rngTgt').value = tgt;
+      document.getElementById('chkActT').checked = Boolean(st.config?.activeTensionOn);
+      document.getElementById('lblTSum').textContent = `Avg ${ts.avgPct ?? '—'} · Spr ${ts.spreadPct ?? '—'}`;
+
+      const btnCont = document.getElementById('btnLevelCont');
+      const isCont = st.config?.autoLevelMode === 'continuous';
+      btnCont.textContent = isCont ? 'Auto-Level: ON' : 'Auto-Level: OFF';
+      btnCont.classList.toggle('on', isCont);
+
+      document.getElementById('miniCamLbl').textContent = st.phone?.camOnline ? `CAM ${st.phone.camFps} FPS` : 'CAM OFF';
+
+      renderPairTensionPanel(pc);
+      renderMotorRows(st.motors || [], tgt);
+    }
+
+    function renderPairTensionPanel(pc) {
+      document.getElementById('lblPairPhase').textContent = pc.running
+        ? `${pc.phase} · M${pc.activeMotorId || ''} ${pc.activeCorner || ''}`
+        : (pc.phase || 'IDLE');
+      if (pc.stopMode && document.activeElement !== document.getElementById('selStopMode')) document.getElementById('selStopMode').value = pc.stopMode;
+      if (pc.otherMotors && document.activeElement !== document.getElementById('selPairOther')) document.getElementById('selPairOther').value = pc.otherMotors;
+      if (pc.jumpThreshold != null && document.activeElement !== document.getElementById('rngJumpThr')) {
+        document.getElementById('rngJumpThr').value = pc.jumpThreshold;
+        document.getElementById('lblJumpThr').textContent = pc.jumpThreshold;
+        document.getElementById('lblSgDrop').textContent = Math.round((pc.sgDropRatio ?? 0.32) * 100);
+      }
+
+      const btnMark = document.getElementById('btnMarkHook');
+      const canMark = Boolean(pc.running && (pc.phase === 'PULL_A' || pc.phase === 'PULL_B' || pc.phase === 'TENSION_PAIR'));
+      btnMark.disabled = !canMark;
+      btnMark.classList.toggle('on', canMark);
+      btnMark.textContent = canMark
+        ? `✓ Stop M${pc.activeMotorId} ${pc.activeCorner || ''} / Next (Enter)`
+        : '✓ Stop Cable / Next (Enter)';
+
+      for (let i = 1; i <= 4; i++) {
+        const b = document.getElementById(`btnP${i}`);
+        if (!b) continue;
+        b.classList.toggle('active', Boolean(pc.running && pc.activePairIndex === i));
+        b.classList.toggle('done', Boolean(pc.pairResults && pc.pairResults[i]?.done));
+      }
+
+      const banner = document.getElementById('hitBanner');
+      if (pc.running) {
+        banner.className = 'hit-banner mono' + (pc.jumpNoticed ? ' hit' : '');
+        banner.textContent = `${pc.activePairName}: T=${pc.currentT ?? '—'} (base ${pc.baselineT ?? '—'}, Δ${pc.deltaT >= 0 ? '+' : ''}${pc.deltaT ?? 0}) · SG=${pc.currentSg ?? '—'} (-${pc.sgDropPct || 0}%) @ ${pc.travelMm || 0}mm`;
+      } else if (pc.lastHit && pc.lastHit.hit) {
+        banner.className = 'hit-banner mono hit';
+        banner.textContent = `HOOK STOP M${pc.lastHit.motorId} ${pc.lastHit.corner}: ${pc.lastHit.reason} @ ${pc.lastHit.travelMm}mm`;
+      } else {
+        banner.className = 'hit-banner mono';
+        banner.textContent = 'Ready · Pulls 1 opposing pair at a time & auto-stops on hook collision';
+      }
+
+      const cvs = document.getElementById('jumpCanvas');
+      const ctx = cvs.getContext('2d');
+      const w = cvs.width, h = cvs.height;
+      ctx.clearRect(0, 0, w, h);
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      for (const pct of [25, 50, 75]) {
+        const y = h - (pct / 100) * (h - 8) - 4;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+      const trace = Array.isArray(pc.trace) ? pc.trace : [];
+      if (!trace.length) return;
+
+      const yOf = (val) => h - (Math.max(0, Math.min(100, val)) / 100) * (h - 8) - 4;
+      const xOf = (idx) => trace.length === 1 ? w / 2 : (idx / (trace.length - 1)) * (w - 12) + 6;
+
+      if (pc.baselineT != null) {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = '#22c55e';
+        ctx.beginPath(); ctx.moveTo(0, yOf(pc.baselineT)); ctx.lineTo(w, yOf(pc.baselineT)); ctx.stroke();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.beginPath(); ctx.moveTo(0, yOf(pc.baselineT + (pc.jumpThreshold || 18))); ctx.lineTo(w, yOf(pc.baselineT + (pc.jumpThreshold || 18))); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      trace.forEach((pt, idx) => {
+        if (pt.tension == null) return;
+        const x = xOf(idx), y = yOf(pt.tension);
+        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      const lastPt = trace[trace.length - 1];
+      if (lastPt && lastPt.tension != null) {
+        const jumped = pc.baselineT != null && (lastPt.tension - pc.baselineT) >= (pc.jumpThreshold || 18);
+        ctx.fillStyle = jumped ? '#ef4444' : '#38bdf8';
+        ctx.beginPath(); ctx.arc(xOf(trace.length - 1), yOf(lastPt.tension), 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    function renderMotorRows(motors, tgtPct) {
+      const box = document.getElementById('motorRows');
+      if (box.childElementCount !== motors.length) {
+        box.innerHTML = motors.map((m) => `
+          <div class="m-row" id="mr-${m.id}">
+            <div class="m-top">
+              <span class="m-id">M${m.id} · ${m.corner}</span>
+              <span class="m-tval mono" id="mtv-${m.id}">—</span>
+            </div>
+            <div class="bar-wrap">
+              <div class="bar-fill" id="mbf-${m.id}"></div>
+              <div class="bar-tgt" id="mbt-${m.id}" style="left:${tgtPct}%"></div>
+            </div>
+            <div class="m-meta mono">
+              <span id="mmt-${m.id}">SG — · dir=${m.reelDir > 0 ? '+1' : '-1'}</span>
+              <div class="m-mini-btns">
+                <button type="button" data-test="${m.id}">+3mm</button>
+                <button type="button" data-flip="${m.id}">Flip</button>
+              </div>
+            </div>
           </div>
-          <input id="rngTension" type="range" min="0" max="100" step="2" value="50" />
-        </div>
-        <div class="btn-row">
-          <button id="btnEqualize" class="btn accent">Equalize All 8 Tensions (T)</button>
-          <button id="btnProbe" class="btn ghost sm">Probe 8/8 SG</button>
-        </div>
-        <div class="mini-metrics">
-          <div><span class="dim">Avg Tension</span><strong id="valAvgT" class="mono">—</strong></div>
-          <div><span class="dim">Spread</span><strong id="valSpreadT" class="mono">—</strong></div>
-          <div><span class="dim">Probed</span><strong id="valProbed" class="mono">0/8</strong></div>
-          <div><span class="dim">Null-Space</span><strong id="valNullNorm" class="mono">0.00 mm</strong></div>
-        </div>
-      </div>
+        `).join('');
+        box.querySelectorAll('[data-test]').forEach((b) => {
+          b.onclick = (e) => { e.currentTarget.blur(); api('/api/motor/test-in', { motorId: Number(b.dataset.test), mm: 3.0 }); };
+        });
+        box.querySelectorAll('[data-flip]').forEach((b) => {
+          b.onclick = (e) => { e.currentTarget.blur(); api('/api/motor/flip-dir', { motorId: Number(b.dataset.flip) }); };
+        });
+      }
 
-      <div class="card">
-        <div class="card-head">
-          <h2>Pair-by-Pair Hook-Collision Tensioning</h2>
-          <span id="badgePair" class="badge off">IDLE</span>
-        </div>
-        <p class="hint">Pulls one line pair at a time while showing live 0–100 tension jumps. Press <strong>Enter</strong> (or click <strong>Stop This Cable / Next</strong>) when you want it to stop and advance.</p>
-        <div class="btn-row">
-          <button id="btnPairAll" class="btn primary">Run All 4 Pairs</button>
-          <button id="btnMarkHook" class="btn accent" disabled>✓ Stop This Cable / Next (Enter)</button>
-          <button class="btn sm" data-pair="1">Pair 1 (1↔5)</button>
-          <button class="btn sm" data-pair="2">Pair 2 (2↔6)</button>
-          <button class="btn sm" data-pair="3">Pair 3 (3↔7)</button>
-          <button class="btn sm" data-pair="4">Pair 4 (4↔8)</button>
-          <button id="btnPairStop" class="btn danger sm">Abort</button>
-        </div>
-        <div class="btn-row" style="align-items:center">
-          <select id="selStopMode" class="mini-sel">
-            <option value="manual">Stop: I Tell When (Enter)</option>
-            <option value="auto">Stop: Auto Jump Detect</option>
-          </select>
-          <select id="selPairMode" class="mini-sel">
-            <option value="diagonal">Opposing 3D Pairs</option>
-            <option value="corner">Corner Top↔Bot Pairs</option>
-          </select>
-          <select id="selPairOther" class="mini-sel">
-            <option value="release">Other 6: Release (Freewheel)</option>
-            <option value="hold">Other 6: Hold Locked</option>
-          </select>
-          <span class="dim sm-txt">Jump ≥ <strong id="valJumpThr" style="color:#fbbf24">+20</strong></span>
-          <input id="rngJumpThr" type="range" min="8" max="42" step="2" value="20" style="width:95px" />
-        </div>
-        <div id="pairStatusLine" class="mono sm-txt dim">Ready — select Run All 4 Pairs or Pair 1–4.</div>
-      </div>
+      for (const m of motors) {
+        const row = document.getElementById(`mr-${m.id}`);
+        const moving = Math.abs(m.lastMm || 0) >= 0.05 || (m.manualDir || 0) !== 0;
+        row.classList.toggle('moving', moving);
 
-      <div class="card log-card">
-        <div class="card-head">
-          <h2>Control Log</h2>
-          <span id="valUniform" class="mono dim sm-txt">—</span>
-        </div>
-        <div id="logBox" class="log-box"></div>
-      </div>
-    </section>
+        const pct = m.tensionPct;
+        const css = tensionColorCss(pct);
+        const tv = document.getElementById(`mtv-${m.id}`);
+        tv.textContent = pct == null ? '— / 100' : `${pct} / 100`;
+        tv.style.color = css;
 
-    <!-- BOTTOM: All 8 Live Motors + Direction Check / Flip -->
-    <section class="card motors-card">
-      <div class="card-head">
-        <h2>All 8 TMC2209 Motors · Live Tension &amp; Direction Verification</h2>
-        <span class="dim sm-txt">Keys 1–8 = Reel IN · Shift+1–8 = Let OUT · Test +3mm IN &amp; Flip Dir save live to boards.json</span>
-      </div>
-      <div id="motorGrid" class="motor-grid"></div>
-    </section>
-  </main>
+        const fill = document.getElementById(`mbf-${m.id}`);
+        fill.style.width = `${pct == null ? 0 : pct}%`;
+        fill.style.background = css;
+        document.getElementById(`mbt-${m.id}`).style.left = `${tgtPct}%`;
 
-  <script src="app.js"></script>
+        const dStr = (m.lastMm || 0) !== 0 ? ` Δ${m.lastMm > 0 ? '+' : ''}${m.lastMm.toFixed(1)}` : '';
+        document.getElementById(`mmt-${m.id}`).textContent =
+          `SG ${m.sgResult ?? '—'} · dir=${m.reelDir > 0 ? '+1' : '-1'}${dStr}`;
+      }
+    }
+
+    // View presets
+    document.getElementById('vIso').onclick = () => { camera.position.set(0.54, 0.30, 0.58); controls.target.set(0, 0, 0); };
+    document.getElementById('vTop').onclick = () => { camera.position.set(0, 0.72, 0.02); controls.target.set(0, 0, 0); };
+    document.getElementById('vFront').onclick = () => { camera.position.set(0, 0.06, 0.74); controls.target.set(0, 0, 0); };
+    document.getElementById('vSide').onclick = () => { camera.position.set(0.74, 0.06, 0); controls.target.set(0, 0, 0); };
+
+    // Top controls
+    document.getElementById('btnLive').onclick = (e) => { e.currentTarget.blur(); api('/api/rig/connect', { mode: 'LIVE' }); };
+    document.getElementById('btnSim').onclick = (e) => { e.currentTarget.blur(); api('/api/rig/connect', { mode: 'SIM' }); };
+    document.getElementById('btnProbe').onclick = (e) => { e.currentTarget.blur(); api('/api/tension/probe', {}); };
+    document.getElementById('btnEqualize').onclick = (e) => { e.currentTarget.blur(); api('/api/tension/equalize', {}); };
+    document.getElementById('btnLevelOnce').onclick = (e) => { e.currentTarget.blur(); api('/api/level/once', {}); };
+    document.getElementById('btnLevelCont').onclick = (e) => { e.currentTarget.blur(); api('/api/level/toggle', {}); };
+    document.getElementById('btnStop').onclick = (e) => { e.currentTarget.blur(); heldKeys.clear(); heldMotors.clear(); sendTeleop(); api('/api/rig/stop', {}); };
+    document.getElementById('btnRelease').onclick = (e) => { e.currentTarget.blur(); heldKeys.clear(); heldMotors.clear(); sendTeleop(); api('/api/rig/release', {}); };
+    document.getElementById('selAdAxis').onchange = (e) => api('/api/config', { adAxis: e.target.value });
+    document.getElementById('chkActT').onchange = (e) => api('/api/config', { activeTensionOn: e.target.checked });
+    document.getElementById('rngTgt').oninput = (e) => { document.getElementById('lblTgt').textContent = e.target.value; };
+    document.getElementById('rngTgt').onchange = (e) => api('/api/config', { targetTensionPct: Number(e.target.value) });
+
+    // Pair tensioner buttons
+    function pairOpts() {
+      const jt = Number(document.getElementById('rngJumpThr').value);
+      return {
+        stopMode: document.getElementById('selStopMode').value,
+        mode: 'diagonal',
+        otherMotors: document.getElementById('selPairOther').value,
+        jumpThreshold: jt,
+        sgDropRatio: Math.max(0.20, Math.min(0.50, jt / 56)),
+      };
+    }
+    document.getElementById('btnPairAll').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...pairOpts(), pairIndices: [1, 2, 3, 4] }); };
+    document.getElementById('btnPairStop').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/stop', {}); };
+    document.getElementById('btnMarkHook').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/mark-stop', {}); };
+    document.querySelectorAll('[data-pair]').forEach((b) => {
+      b.onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...pairOpts(), pairIndices: [Number(b.dataset.pair)] }); };
+    });
+    document.getElementById('selStopMode').onchange = () => api('/api/pair/config', pairOpts());
+    document.getElementById('selPairOther').onchange = () => api('/api/pair/config', pairOpts());
+    document.getElementById('rngJumpThr').oninput = (e) => {
+      const v = Number(e.target.value);
+      document.getElementById('lblJumpThr').textContent = v;
+      document.getElementById('lblSgDrop').textContent = Math.round(Math.max(20, Math.min(50, (v / 56) * 100)));
+    };
+    document.getElementById('rngJumpThr').onchange = () => api('/api/pair/config', pairOpts());
+
+    // Keyboard & clickable pad teleop
+    const heldKeys = new Set();
+    const heldMotors = new Map();
+    let teleopHb = null;
+    let manualHb = null;
+    const TELEOP_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'a', 'w', 'd', 's', 'q', 'e', 'r', 'f']);
+
+    function normKey(e) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'].includes(e.key)) return e.key;
+      return e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    }
+
+    function sendTeleop() {
+      let vx = 0, vy = 0, vz = 0, vRoll = 0, vPitch = 0, vYaw = 0;
+      if (heldKeys.has('ArrowRight')) vx += 1;
+      if (heldKeys.has('ArrowLeft')) vx -= 1;
+      if (heldKeys.has('ArrowUp')) vy += 1;
+      if (heldKeys.has('ArrowDown')) vy -= 1;
+      if (heldKeys.has('r') || heldKeys.has('PageUp')) vz += 1;
+      if (heldKeys.has('f') || heldKeys.has('PageDown')) vz -= 1;
+      const adAxis = latestState?.config?.adAxis || 'yaw';
+      if (heldKeys.has('w')) vPitch += 1;
+      if (heldKeys.has('s')) vPitch -= 1;
+      if (adAxis === 'yaw') {
+        if (heldKeys.has('a')) vYaw -= 1; if (heldKeys.has('d')) vYaw += 1;
+        if (heldKeys.has('q')) vRoll -= 1; if (heldKeys.has('e')) vRoll += 1;
+      } else {
+        if (heldKeys.has('a')) vRoll -= 1; if (heldKeys.has('d')) vRoll += 1;
+        if (heldKeys.has('q')) vYaw -= 1; if (heldKeys.has('e')) vYaw += 1;
+      }
+      document.querySelectorAll('.kcap[data-key]').forEach((el) => {
+        el.classList.toggle('pressed', heldKeys.has(el.dataset.key));
+      });
+      const active = Boolean(vx || vy || vz || vRoll || vPitch || vYaw);
+      api('/api/teleop/input', { vx, vy, vz, vRoll, vPitch, vYaw, keys: Array.from(heldKeys) }).catch(() => {});
+      if (active && !teleopHb) {
+        teleopHb = setInterval(() => {
+          if (heldKeys.size === 0) { clearInterval(teleopHb); teleopHb = null; return; }
+          sendTeleop();
+        }, 130);
+      } else if (!active && teleopHb) {
+        clearInterval(teleopHb); teleopHb = null;
+      }
+    }
+
+    function sendManual() {
+      const dirs = {};
+      for (const [id, d] of heldMotors.entries()) dirs[id] = d;
+      api('/api/manual', { dirs }).catch(() => {});
+      if (heldMotors.size > 0 && !manualHb) {
+        manualHb = setInterval(() => {
+          if (heldMotors.size === 0) { clearInterval(manualHb); manualHb = null; return; }
+          sendManual();
+        }, 140);
+      } else if (heldMotors.size === 0 && manualHb) {
+        clearInterval(manualHb); manualHb = null;
+      }
+    }
+
+    document.querySelectorAll('.kcap[data-key]').forEach((btn) => {
+      const k = btn.dataset.key;
+      const down = (ev) => { ev.preventDefault(); heldKeys.add(k); sendTeleop(); };
+      const up = () => { if (heldKeys.delete(k)) sendTeleop(); };
+      btn.addEventListener('pointerdown', down);
+      btn.addEventListener('pointerup', up);
+      btn.addEventListener('pointerleave', up);
+      btn.addEventListener('pointercancel', up);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (e.code === 'Space') { e.preventDefault(); heldKeys.clear(); heldMotors.clear(); sendTeleop(); api('/api/rig/stop', {}); return; }
+      if (e.code === 'Enter' && latestState?.pairCal?.running && !e.repeat) { e.preventDefault(); api('/api/pair/mark-stop', {}); return; }
+      const k = normKey(e);
+      if (k === 'l' && !e.repeat) { e.preventDefault(); api('/api/level/once', {}); return; }
+      if (k === 't' && !e.repeat) { e.preventDefault(); api('/api/tension/equalize', {}); return; }
+      if (k === 'w' && e.shiftKey) { e.preventDefault(); if (!heldKeys.has('s')) { heldKeys.add('s'); sendTeleop(); } return; }
+      if (TELEOP_KEYS.has(k)) { e.preventDefault(); if (!heldKeys.has(k)) { heldKeys.add(k); sendTeleop(); } return; }
+      if (/^Digit[1-8]$/.test(e.code)) {
+        e.preventDefault();
+        const id = Number(e.code.slice(5));
+        const dir = e.shiftKey ? -1 : 1;
+        if (heldMotors.get(id) !== dir) { heldMotors.set(id, dir); sendManual(); }
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      const k = normKey(e);
+      let ch = false;
+      if (heldKeys.delete(k)) ch = true;
+      if (k === 'w' && heldKeys.delete('s')) ch = true;
+      if (ch) sendTeleop();
+      if (/^Digit[1-8]$/.test(e.code)) {
+        if (heldMotors.delete(Number(e.code.slice(5)))) sendManual();
+      }
+    });
+    window.addEventListener('blur', () => {
+      if (heldKeys.size) { heldKeys.clear(); sendTeleop(); }
+      if (heldMotors.size) { heldMotors.clear(); sendManual(); }
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    api('/api/kinematics').then((cfg) => {
+      buildKinematicsScene(cfg);
+      return api('/api/state');
+    }).then((st) => {
+      if (st && st.motors) updateFromState(st);
+    }).catch(() => {});
+
+    function connectEvents() {
+      const es = new EventSource('/api/events');
+      es.addEventListener('state', (ev) => { try { updateFromState(JSON.parse(ev.data)); } catch {} });
+      es.onerror = () => { es.close(); setTimeout(connectEvents, 1200); };
+    }
+    connectEvents();
+
+    setInterval(() => {
+      document.getElementById('miniCam').src = `/api/cam/frame.jpg?t=${Date.now()}`;
+    }, 220);
+  </script>
 </body>
 </html>
