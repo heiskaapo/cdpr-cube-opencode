@@ -169,14 +169,15 @@ class HookJumpDetector {
 function createInitialPairState() {
   return {
     running: false,
+    stopMode: 'manual',      // 'manual' (user presses Enter / Mark Hook) | 'auto' (auto-stop on tension jump)
     mode: 'diagonal',        // 'diagonal' | 'corner'
     otherMotors: 'release',  // 'release' (freewheel other 6) | 'hold' (keep other 6 locked)
-    jumpThreshold: 20,       // +ΔT on 0-100 scale to declare hook collision
-    hardCeiling: 84,         // Absolute 0-100 ceiling
+    jumpThreshold: 20,       // +ΔT on 0-100 scale to notice/flag hook collision
+    hardCeiling: 84,         // Absolute 0-100 ceiling (auto mode only)
     stepMm: 2.5,             // Pull increment per sample step
-    feedMmS: 22,             // Smooth steady pull speed for clean StallGuard4
+    feedMmS: 20,             // Smooth steady pull speed for clean StallGuard4 & easy visual stopping
     backoffMm: 3.0,          // Gentle backoff right after hook contact
-    maxTravelMm: 160,        // Safety travel limit per cable
+    maxTravelMm: 600,        // Generous travel cap in manual-stop mode
     centerAfterPair: true,   // Move pair to midpoint & tension both after both hooks hit
     activePairIndex: null,   // 1..4
     activePairName: '',
@@ -187,6 +188,8 @@ function createInitialPairState() {
     baselineT: null,
     currentT: null,
     deltaT: 0,
+    jumpNoticed: false,      // True as soon as StallGuard4 notices a hook-collision tension jump
+    jumpNoticeInfo: null,    // { baselineT, peakT, deltaT, travelMm, reason }
     travelMm: 0,
     lastHit: null,           // { motorId, corner, baselineT, peakT, deltaT, travelMm, reason, at }
     trace: [],               // Live recent tension samples [{ mm, tension, baseline }] for sparkline
@@ -195,7 +198,8 @@ function createInitialPairState() {
   };
 }
 
-// Execute a single cable pull until StallGuard4 detects the tension jump on hook collision
+// Execute a single cable pull: tracks live tension jump and stops either when the user
+// commands stop (stopMode === 'manual') OR automatically on jump (stopMode === 'auto').
 async function pullCableToHook({
   rig,
   mode,
@@ -205,13 +209,19 @@ async function pullCableToHook({
   payOutPartner,
   opts,
   pairState,
+  isUserStopRequested,
+  clearUserStop,
   onProgress,
+  onLog,
   signal,
 }) {
+  const manualStop = (opts.stopMode || 'manual') === 'manual';
   const stepMm = clamp(Number(opts.stepMm ?? 2.5), 0.8, 6.0);
-  const feedMmS = clamp(Number(opts.feedMmS ?? 22), 10, 40);
-  const maxTravelMm = clamp(Number(opts.maxTravelMm ?? 160), 15, 320);
+  const feedMmS = clamp(Number(opts.feedMmS ?? 20), 8, 40);
+  const maxTravelMm = clamp(Number(opts.maxTravelMm ?? (manualStop ? 600 : 160)), 15, 800);
   const backoffMm = clamp(Number(opts.backoffMm ?? 3.0), 0, 12);
+
+  if (clearUserStop) clearUserStop();
 
   const detector = new HookJumpDetector({
     jumpThreshold: opts.jumpThreshold,
@@ -225,6 +235,8 @@ async function pullCableToHook({
   pairState.baselineT = null;
   pairState.currentT = null;
   pairState.deltaT = 0;
+  pairState.jumpNoticed = false;
+  pairState.jumpNoticeInfo = null;
   pairState.travelMm = 0;
   pairState.trace = [];
 
@@ -235,9 +247,29 @@ async function pullCableToHook({
   let traveled = 0;
   let stepIdx = 0;
   let hitResult = null;
+  let peakT = 0;
 
   while (traveled < maxTravelMm) {
     if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+    if (isUserStopRequested && isUserStopRequested()) {
+      if (clearUserStop) clearUserStop();
+      hitResult = {
+        hit: true,
+        stoppedBy: 'user',
+        motorId: pullId,
+        corner: pullCorner,
+        baselineT: pairState.baselineT,
+        peakT: Math.max(peakT, pairState.currentT ?? 0),
+        deltaT: pairState.jumpNoticeInfo?.deltaT ?? pairState.deltaT,
+        travelMm: Number(traveled.toFixed(1)),
+        reason: pairState.jumpNoticed
+          ? `user_stop (jump noticed +${Math.round(pairState.jumpNoticeInfo?.deltaT ?? pairState.deltaT)})`
+          : 'user_stop',
+        at: new Date().toISOString(),
+      };
+      break;
+    }
+
     stepIdx += 1;
 
     const moves = [{ motorId: pullId, mmSigned: +stepMm }];
@@ -252,7 +284,6 @@ async function pullCableToHook({
     let tension = sgToTensionPct(sg);
 
     if (mode === 'SIM') {
-      // Simulate smooth free travel then sharp tension jump upon colliding with hook!
       const over = traveled - simHookDistMm;
       if (over < 0) {
         tension = Math.round(clamp(simBaseT + Math.sin(stepIdx * 0.7) * 2.5 + (traveled / simHookDistMm) * 4, 10, 45));
@@ -263,6 +294,7 @@ async function pullCableToHook({
     }
 
     const check = detector.push({ step: stepIdx, mm: traveled, sg, tension });
+    if (check.tension != null && check.tension > peakT) peakT = check.tension;
     pairState.baselineT = check.baseline;
     pairState.currentT = check.tension;
     pairState.deltaT = check.deltaT;
@@ -274,12 +306,50 @@ async function pullCableToHook({
     });
     if (pairState.trace.length > 90) pairState.trace.shift();
 
+    // Always notice & flag when tension jumps (even in manual-stop mode!)
+    if (check.hit && !pairState.jumpNoticed) {
+      pairState.jumpNoticed = true;
+      pairState.jumpNoticeInfo = {
+        baselineT: check.baseline,
+        peakT: check.tension,
+        deltaT: check.deltaT,
+        travelMm: Number(traveled.toFixed(1)),
+        reason: check.reason,
+      };
+      if (manualStop && onLog) {
+        onLog('warn', `Tension JUMP noticed on M${pullId} ${pullCorner}: ${check.baseline} → ${check.tension} (+${check.deltaT}) @ ${traveled.toFixed(1)} mm — press Enter / "Hook Hit" when ready to stop!`);
+      }
+    }
+
     const sgPatch = sg != null ? { [pullId]: sg } : null;
     if (onProgress) onProgress({ sgPatch, activeMoves: moves });
 
-    if (check.hit) {
+    // Check if user requested stop right after this step
+    if (isUserStopRequested && isUserStopRequested()) {
+      if (clearUserStop) clearUserStop();
       hitResult = {
         hit: true,
+        stoppedBy: 'user',
+        motorId: pullId,
+        corner: pullCorner,
+        baselineT: check.baseline,
+        peakT: Math.max(peakT, check.tension ?? 0),
+        deltaT: pairState.jumpNoticeInfo?.deltaT ?? check.deltaT,
+        travelMm: Number(traveled.toFixed(1)),
+        sgResult: sg,
+        reason: pairState.jumpNoticed
+          ? `user_stop (jump noticed +${Math.round(pairState.jumpNoticeInfo?.deltaT ?? check.deltaT)})`
+          : 'user_stop',
+        at: new Date().toISOString(),
+      };
+      break;
+    }
+
+    // In auto mode, stop automatically when tension jump triggers
+    if (!manualStop && check.hit) {
+      hitResult = {
+        hit: true,
+        stoppedBy: 'auto',
         motorId: pullId,
         corner: pullCorner,
         baselineT: check.baseline,
@@ -297,10 +367,11 @@ async function pullCableToHook({
   if (!hitResult) {
     hitResult = {
       hit: false,
+      stoppedBy: 'limit',
       motorId: pullId,
       corner: pullCorner,
       baselineT: pairState.baselineT,
-      peakT: pairState.currentT,
+      peakT: Math.max(peakT, pairState.currentT ?? 0),
       deltaT: pairState.deltaT,
       travelMm: Number(traveled.toFixed(1)),
       reason: `max_travel (${maxTravelMm} mm)`,
@@ -330,6 +401,8 @@ async function runPairTensionSequence({
   opts = {},
   targetTensionPct = 50,
   pairState,
+  isUserStopRequested,
+  clearUserStop,
   onProgress,
   onLog,
   signal,
@@ -339,14 +412,15 @@ async function runPairTensionSequence({
   if (!selected.length) throw new Error('No valid line pairs selected');
 
   pairState.running = true;
+  pairState.stopMode = (opts.stopMode === 'auto' || opts.stopMode === 'manual') ? opts.stopMode : (pairState.stopMode || 'manual');
   pairState.mode = opts.mode || pairState.mode || 'diagonal';
   pairState.otherMotors = opts.otherMotors || pairState.otherMotors || 'release';
   pairState.jumpThreshold = clamp(Number(opts.jumpThreshold ?? pairState.jumpThreshold ?? 20), 6, 50);
   pairState.hardCeiling = clamp(Number(opts.hardCeiling ?? pairState.hardCeiling ?? 84), 55, 98);
   pairState.stepMm = clamp(Number(opts.stepMm ?? pairState.stepMm ?? 2.5), 0.8, 6.0);
-  pairState.feedMmS = clamp(Number(opts.feedMmS ?? pairState.feedMmS ?? 22), 10, 40);
+  pairState.feedMmS = clamp(Number(opts.feedMmS ?? pairState.feedMmS ?? 20), 8, 40);
   pairState.backoffMm = clamp(Number(opts.backoffMm ?? pairState.backoffMm ?? 3.0), 0, 12);
-  pairState.maxTravelMm = clamp(Number(opts.maxTravelMm ?? pairState.maxTravelMm ?? 160), 15, 320);
+  pairState.maxTravelMm = clamp(Number(opts.maxTravelMm ?? (pairState.stopMode === 'manual' ? 600 : 160)), 15, 800);
   pairState.centerAfterPair = opts.centerAfterPair !== undefined ? Boolean(opts.centerAfterPair) : pairState.centerAfterPair;
 
   const log = (lvl, msg) => { if (onLog) onLog(lvl, msg); };
@@ -370,35 +444,39 @@ async function runPairTensionSequence({
         holdMap[m.id] = pairState.otherMotors === 'hold' ? true : (m.id === pair.aId || m.id === pair.bId);
       }
       await rig.holdMotors(holdMap);
-      log('info', `Starting ${pair.name} (M${pair.aId} ↔ M${pair.bId}, other 6: ${pairState.otherMotors}, jump ≥ +${pairState.jumpThreshold})...`);
+      log('info', `Starting ${pair.name} (M${pair.aId} ↔ M${pair.bId}, stop=${pairState.stopMode.toUpperCase()}, other 6: ${pairState.otherMotors}) — ${pairState.stopMode === 'manual' ? 'press Enter / "Hook Hit" to stop each cable!' : `auto-stop jump ≥ +${pairState.jumpThreshold}`}`);
       notify();
 
-      // 1. Pull Cable A until tension jumps on hook collision
+      // 1. Pull Cable A until user says stop (or auto jump)
       pairState.phase = 'PULL_A';
       notify();
       const hitA = await pullCableToHook({
         rig, mode,
         pullId: pair.aId, pullCorner: pair.aCorner,
         partnerId: pair.bId, payOutPartner: true,
-        opts: pairState, pairState, onProgress: notify, signal,
+        opts: pairState, pairState,
+        isUserStopRequested, clearUserStop,
+        onProgress: notify, onLog: log, signal,
       });
       pairState.pairResults[pair.index].aHit = hitA;
       log(
         hitA.hit ? 'ok' : 'warn',
         hitA.hit
-          ? `HOOK COLLISION on M${pair.aId} ${pair.aCorner}! Tension jumped ${hitA.baselineT} → ${hitA.peakT} (+${hitA.deltaT}) after ${hitA.travelMm} mm [${hitA.reason}]`
-          : `M${pair.aId} ${pair.aCorner} reached ${hitA.reason} without sharp jump (T=${hitA.peakT ?? '—'})`
+          ? `HOOK MARKED on M${pair.aId} ${pair.aCorner} [${hitA.reason}] · base=${hitA.baselineT ?? '—'} peak=${hitA.peakT ?? '—'} (+${hitA.deltaT ?? 0}) @ ${hitA.travelMm} mm`
+          : `M${pair.aId} ${pair.aCorner} reached ${hitA.reason} (T=${hitA.peakT ?? '—'})`
       );
       notify();
 
-      // 2. Pull Cable B until tension jumps on hook collision
+      // 2. Pull Cable B until user says stop (or auto jump)
       pairState.phase = 'PULL_B';
       notify();
       const hitB = await pullCableToHook({
         rig, mode,
         pullId: pair.bId, pullCorner: pair.bCorner,
         partnerId: pair.aId, payOutPartner: true,
-        opts: pairState, pairState, onProgress: notify, signal,
+        opts: pairState, pairState,
+        isUserStopRequested, clearUserStop,
+        onProgress: notify, onLog: log, signal,
       });
       pairState.pairResults[pair.index].bHit = hitB;
       const spanMm = Number(hitB.travelMm.toFixed(1));
@@ -406,12 +484,12 @@ async function runPairTensionSequence({
       log(
         hitB.hit ? 'ok' : 'warn',
         hitB.hit
-          ? `HOOK COLLISION on M${pair.bId} ${pair.bCorner}! Tension jumped ${hitB.baselineT} → ${hitB.peakT} (+${hitB.deltaT}) · pair span = ${spanMm} mm`
+          ? `HOOK MARKED on M${pair.bId} ${pair.bCorner} [${hitB.reason}] · pair span = ${spanMm} mm`
           : `M${pair.bId} ${pair.bCorner} reached ${hitB.reason} (span=${spanMm} mm)`
       );
       notify();
 
-      // 3. Move pair back to midpoint & symmetrically tension both cables to target
+      // 3. Move pair back to midpoint & symmetrically tension both cables
       if (pairState.centerAfterPair && spanMm > 4) {
         pairState.phase = 'CENTER_PAIR';
         notify();
@@ -428,12 +506,14 @@ async function runPairTensionSequence({
           notify({ sgPatch: rC?.sgByMotor, activeMoves: mv });
         }
 
-        // Gentle symmetric preload pull until both reach targetTensionPct
+        // Symmetric preload pull — stops when targetTensionPct reached OR when user presses Enter
         pairState.phase = 'TENSION_PAIR';
+        if (clearUserStop) clearUserStop();
         notify();
         let lastTA = 0, lastTB = 0;
         for (let k = 0; k < 10; k++) {
           if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+          if (isUserStopRequested && isUserStopRequested()) { if (clearUserStop) clearUserStop(); break; }
           const mv = [
             { motorId: pair.aId, mmSigned: lastTA < targetTensionPct ? +1.5 : 0 },
             { motorId: pair.bId, mmSigned: lastTB < targetTensionPct ? +1.5 : 0 },
@@ -461,14 +541,13 @@ async function runPairTensionSequence({
       notify();
     }
 
-    // Re-energize all 8 motors cleanly when finished
     await rig.holdAll(true);
     pairState.phase = 'DONE';
-    log('ok', `Pair hook-collision tensioning finished (${selected.length} pair${selected.length > 1 ? 's' : ''} complete, all 8 motors holding).`);
+    log('ok', `Pair tensioning finished (${selected.length} pair${selected.length > 1 ? 's' : ''} complete, all 8 motors holding).`);
   } catch (err) {
     if (err.aborted || signal?.aborted) {
       pairState.phase = 'STOPPED';
-      log('warn', 'Pair tensioning stopped.');
+      log('warn', 'Pair tensioning aborted.');
     } else {
       pairState.phase = 'ERROR';
       log('error', `Pair tensioning failed: ${err.message}`);
@@ -479,6 +558,7 @@ async function runPairTensionSequence({
     pairState.activeMotorId = null;
     pairState.activeCorner = null;
     pairState.partnerMotorId = null;
+    pairState.jumpNoticed = false;
     notify();
   }
 }

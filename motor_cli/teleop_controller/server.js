@@ -73,6 +73,7 @@ let manualActive = false;
 let controlLoopRunning = false;
 let loopAbort = null;
 let pairAbort = null;
+let pairUserStopRequested = false;
 let lastLiveImuMs = 0;
 let levelSettledTicks = 0;
 let equalizeTicksRemaining = 0;
@@ -824,6 +825,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && p === '/api/pair/config') {
       const body = await readJsonBody(req);
+      if (body.stopMode === 'manual' || body.stopMode === 'auto') state.pairCal.stopMode = body.stopMode;
       if (body.mode === 'diagonal' || body.mode === 'corner') state.pairCal.mode = body.mode;
       if (body.otherMotors === 'release' || body.otherMotors === 'hold') state.pairCal.otherMotors = body.otherMotors;
       if (body.jumpThreshold != null) state.pairCal.jumpThreshold = clamp(Number(body.jumpThreshold) || 20, 6, 50);
@@ -834,7 +836,15 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, pairCal: state.pairCal });
     }
 
+    if (req.method === 'POST' && p === '/api/pair/mark-stop') {
+      if (!state.pairCal.running) return sendJson(res, 200, { ok: true, running: false });
+      pairUserStopRequested = true;
+      addLog('info', `User STOP/MARK received for M${state.pairCal.activeMotorId || ''} ${state.pairCal.activeCorner || ''} (${state.pairCal.phase}).`);
+      return sendJson(res, 200, { ok: true, marked: true });
+    }
+
     if (req.method === 'POST' && p === '/api/pair/stop') {
+      pairUserStopRequested = false;
       if (pairAbort) { try { pairAbort.abort(); } catch {} }
       if (state.rigConnected) rig.stopMotion();
       return sendJson(res, 200, { ok: true });
@@ -848,6 +858,7 @@ const server = http.createServer(async (req, res) => {
       // Pause normal teleop/auto-level loop cleanly
       config.autoLevelMode = 'off';
       equalizeTicksRemaining = 0;
+      pairUserStopRequested = false;
       if (loopAbort) { try { loopAbort.abort(); } catch {} }
       if (!state.rigConnected) await connectRig(state.mode === 'SIM');
 
@@ -866,6 +877,8 @@ const server = http.createServer(async (req, res) => {
         opts: body,
         targetTensionPct: config.targetTensionPct,
         pairState: state.pairCal,
+        isUserStopRequested: () => pairUserStopRequested,
+        clearUserStop: () => { pairUserStopRequested = false; },
         signal: pairAbort.signal,
         onLog: (lvl, msg) => addLog(lvl, msg),
         onProgress: ({ sgPatch, activeMoves } = {}) => {
@@ -882,6 +895,7 @@ const server = http.createServer(async (req, res) => {
         },
       }).finally(() => {
         pairAbort = null;
+        pairUserStopRequested = false;
         for (const m of state.motors) m.lastMm = 0;
         if (state.loopState === 'PAIR_TENSION') state.loopState = 'IDLE';
         emitState();

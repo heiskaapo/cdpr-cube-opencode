@@ -227,7 +227,10 @@
       </div>
       <div class="pair-ctrl-row">
         <button id="btnPairAll" class="btn primary" style="flex:1">Run All 4 Pairs</button>
-        <button id="btnPairStop" class="btn danger">Stop</button>
+        <button id="btnPairStop" class="btn danger">Abort</button>
+      </div>
+      <div class="pair-ctrl-row">
+        <button id="btnMarkHook" class="btn accent" style="flex:1;padding:7px 8px;font-size:12px;font-weight:800" disabled>✓ Stop This Cable / Next (Enter)</button>
       </div>
       <div class="pair-btns">
         <button id="btnP1" data-pair="1">Pair 1</button>
@@ -236,6 +239,10 @@
         <button id="btnP4" data-pair="4">Pair 4</button>
       </div>
       <div class="pair-ctrl-row">
+        <select id="selStopMode" class="pair-sel" title="Who decides when each cable stops">
+          <option value="manual">Stop: I Tell When (Enter)</option>
+          <option value="auto">Stop: Auto Jump Detect</option>
+        </select>
         <select id="selPairMode" class="pair-sel" title="Line pair grouping">
           <option value="diagonal">Opposing 3D Pairs</option>
           <option value="corner">Corner Top↔Bot Pairs</option>
@@ -766,6 +773,7 @@
     // Pair hook-collision tensioner controls & live jump sparkline
     function pairOpts() {
       return {
+        stopMode: document.getElementById('selStopMode').value,
         mode: document.getElementById('selPairMode').value,
         otherMotors: document.getElementById('selPairOther').value,
         jumpThreshold: Number(document.getElementById('rngJumpThr').value),
@@ -773,9 +781,11 @@
     }
     document.getElementById('btnPairAll').onclick = () => api('/api/pair/start', { ...pairOpts(), pairIndices: [1, 2, 3, 4] });
     document.getElementById('btnPairStop').onclick = () => api('/api/pair/stop', {});
+    document.getElementById('btnMarkHook').onclick = () => api('/api/pair/mark-stop', {});
     document.querySelectorAll('[data-pair]').forEach((b) => {
       b.onclick = () => api('/api/pair/start', { ...pairOpts(), pairIndices: [Number(b.dataset.pair)] });
     });
+    document.getElementById('selStopMode').onchange = () => api('/api/pair/config', pairOpts());
     document.getElementById('selPairMode').onchange = () => api('/api/pair/config', pairOpts());
     document.getElementById('selPairOther').onchange = () => api('/api/pair/config', pairOpts());
     document.getElementById('rngJumpThr').oninput = (e) => { document.getElementById('lblJumpThr').textContent = e.target.value; };
@@ -785,6 +795,9 @@
       document.getElementById('lblPairPhase').textContent = pc.running
         ? `${pc.phase} · M${pc.activeMotorId || ''} ${pc.activeCorner || ''}`
         : (pc.phase || 'IDLE');
+      if (pc.stopMode && document.activeElement !== document.getElementById('selStopMode')) {
+        document.getElementById('selStopMode').value = pc.stopMode;
+      }
       if (pc.mode && document.activeElement !== document.getElementById('selPairMode')) {
         document.getElementById('selPairMode').value = pc.mode;
       }
@@ -796,6 +809,18 @@
         document.getElementById('lblJumpThr').textContent = pc.jumpThreshold;
       }
 
+      const btnMark = document.getElementById('btnMarkHook');
+      const canMark = Boolean(pc.running && (pc.phase === 'PULL_A' || pc.phase === 'PULL_B' || pc.phase === 'TENSION_PAIR'));
+      btnMark.disabled = !canMark;
+      btnMark.classList.toggle('on', canMark);
+      if (canMark) {
+        btnMark.textContent = pc.jumpNoticed
+          ? `★ JUMP +${Math.round(pc.jumpNoticeInfo?.deltaT ?? pc.deltaT)}! Stop M${pc.activeMotorId} (Enter)`
+          : `✓ Stop M${pc.activeMotorId} ${pc.activeCorner || ''} / Next (Enter)`;
+      } else {
+        btnMark.textContent = '✓ Stop This Cable / Next (Enter)';
+      }
+
       for (let i = 1; i <= 4; i++) {
         const b = document.getElementById(`btnP${i}`);
         if (!b) continue;
@@ -805,14 +830,15 @@
 
       const banner = document.getElementById('hitBanner');
       if (pc.running) {
-        banner.className = 'hit-banner mono';
-        banner.textContent = `${pc.activePairName}: base=${pc.baselineT ?? '—'} · now=${pc.currentT ?? '—'} · Δ=${pc.deltaT >= 0 ? '+' : ''}${pc.deltaT ?? 0} (${pc.travelMm || 0}mm)`;
+        banner.className = 'hit-banner mono' + (pc.jumpNoticed ? ' hit' : '');
+        const jmp = pc.jumpNoticed ? ` · JUMP +${Math.round(pc.jumpNoticeInfo?.deltaT ?? pc.deltaT)}!` : '';
+        banner.textContent = `${pc.activePairName}: base=${pc.baselineT ?? '—'} · now=${pc.currentT ?? '—'} · Δ=${pc.deltaT >= 0 ? '+' : ''}${pc.deltaT ?? 0} (${pc.travelMm || 0}mm)${jmp}`;
       } else if (pc.lastHit && pc.lastHit.hit) {
         banner.className = 'hit-banner mono hit';
-        banner.textContent = `HOOK HIT M${pc.lastHit.motorId} ${pc.lastHit.corner}: ${pc.lastHit.baselineT}→${pc.lastHit.peakT} (+${pc.lastHit.deltaT}) @ ${pc.lastHit.travelMm}mm`;
+        banner.textContent = `HOOK MARKED M${pc.lastHit.motorId} ${pc.lastHit.corner}: ${pc.lastHit.baselineT}→${pc.lastHit.peakT} (+${pc.lastHit.deltaT}) @ ${pc.lastHit.travelMm}mm`;
       } else {
         banner.className = 'hit-banner mono';
-        banner.textContent = 'Ready · Pulls 1 pair at a time & detects hook collision jump';
+        banner.textContent = 'Ready · Pulls 1 pair at a time — press Enter when it hits hook';
       }
 
       // Draw live 0-100 tension-jump sparkline
@@ -929,6 +955,11 @@
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       if (e.code === 'Space') { e.preventDefault(); heldKeys.clear(); heldMotors.clear(); sendTeleop(); api('/api/rig/stop', {}); return; }
+      if (e.code === 'Enter' && latestState?.pairCal?.running && !e.repeat) {
+        e.preventDefault();
+        api('/api/pair/mark-stop', {});
+        return;
+      }
       const k = normKey(e);
       if (k === 'l' && !e.repeat) { e.preventDefault(); api('/api/level/once', {}); return; }
       if (k === 't' && !e.repeat) { e.preventDefault(); api('/api/tension/equalize', {}); return; }

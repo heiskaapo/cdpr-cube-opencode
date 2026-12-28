@@ -129,6 +129,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (e.code === 'Enter' && latestState?.pairCal?.running && !e.repeat) {
+    e.preventDefault();
+    api('/api/pair/mark-stop', {});
+    return;
+  }
+
   const k = normKey(e);
   if (k === 'l' && !e.repeat) {
     e.preventDefault();
@@ -211,6 +217,7 @@ $('btnProbe').onclick = () => api('/api/tension/probe', {});
 
 function getPairOpts() {
   return {
+    stopMode: $('selStopMode').value,
     mode: $('selPairMode').value,
     otherMotors: $('selPairOther').value,
     jumpThreshold: Number($('rngJumpThr').value),
@@ -218,9 +225,11 @@ function getPairOpts() {
 }
 $('btnPairAll').onclick = () => api('/api/pair/start', { ...getPairOpts(), pairIndices: [1, 2, 3, 4] });
 $('btnPairStop').onclick = () => api('/api/pair/stop', {});
+$('btnMarkHook').onclick = () => api('/api/pair/mark-stop', {});
 document.querySelectorAll('[data-pair]').forEach((b) => {
   b.onclick = () => api('/api/pair/start', { ...getPairOpts(), pairIndices: [Number(b.dataset.pair)] });
 });
+$('selStopMode').onchange = () => api('/api/pair/config', getPairOpts());
 $('selPairMode').onchange = () => api('/api/pair/config', getPairOpts());
 $('selPairOther').onchange = () => api('/api/pair/config', getPairOpts());
 $('rngJumpThr').oninput = () => { $('valJumpThr').textContent = `+${$('rngJumpThr').value}`; };
@@ -419,21 +428,31 @@ function renderState(st) {
   const bPair = $('badgePair');
   bPair.textContent = pc.running ? `${pc.phase} · M${pc.activeMotorId || ''}` : (pc.phase || 'IDLE');
   bPair.className = 'badge ' + (pc.running ? 'active' : (pc.phase === 'DONE' ? 'ok' : (pc.phase === 'ERROR' ? 'err' : '')));
+  if (pc.stopMode && document.activeElement !== $('selStopMode')) $('selStopMode').value = pc.stopMode;
   if (pc.mode && document.activeElement !== $('selPairMode')) $('selPairMode').value = pc.mode;
   if (pc.otherMotors && document.activeElement !== $('selPairOther')) $('selPairOther').value = pc.otherMotors;
   if (pc.jumpThreshold != null && document.activeElement !== $('rngJumpThr')) {
     $('rngJumpThr').value = pc.jumpThreshold;
     $('valJumpThr').textContent = `+${pc.jumpThreshold}`;
   }
+  const btnMark = $('btnMarkHook');
+  const canMark = Boolean(pc.running && (pc.phase === 'PULL_A' || pc.phase === 'PULL_B' || pc.phase === 'TENSION_PAIR'));
+  btnMark.disabled = !canMark;
+  btnMark.classList.toggle('on', canMark);
+  btnMark.textContent = canMark
+    ? (pc.jumpNoticed ? `★ JUMP +${Math.round(pc.jumpNoticeInfo?.deltaT ?? pc.deltaT)}! Stop M${pc.activeMotorId} (Enter)` : `✓ Stop M${pc.activeMotorId} ${pc.activeCorner || ''} / Next (Enter)`)
+    : '✓ Stop This Cable / Next (Enter)';
+
   const pLine = $('pairStatusLine');
   if (pc.running) {
-    pLine.textContent = `${pc.activePairName}: M${pc.activeMotorId} ${pc.activeCorner || ''} · base=${pc.baselineT ?? '—'} → now=${pc.currentT ?? '—'} (Δ=${pc.deltaT >= 0 ? '+' : ''}${pc.deltaT ?? 0}) @ ${pc.travelMm || 0}mm`;
-    pLine.style.color = '#7dd3fc';
+    const jmp = pc.jumpNoticed ? ` · JUMP +${Math.round(pc.jumpNoticeInfo?.deltaT ?? pc.deltaT)}!` : '';
+    pLine.textContent = `${pc.activePairName}: M${pc.activeMotorId} ${pc.activeCorner || ''} · base=${pc.baselineT ?? '—'} → now=${pc.currentT ?? '—'} (Δ=${pc.deltaT >= 0 ? '+' : ''}${pc.deltaT ?? 0}) @ ${pc.travelMm || 0}mm${jmp}`;
+    pLine.style.color = pc.jumpNoticed ? '#fde68a' : '#7dd3fc';
   } else if (pc.lastHit && pc.lastHit.hit) {
-    pLine.textContent = `HOOK HIT M${pc.lastHit.motorId} ${pc.lastHit.corner}: jumped ${pc.lastHit.baselineT} → ${pc.lastHit.peakT} (+${pc.lastHit.deltaT}) @ ${pc.lastHit.travelMm}mm`;
+    pLine.textContent = `HOOK MARKED M${pc.lastHit.motorId} ${pc.lastHit.corner}: ${pc.lastHit.baselineT} → ${pc.lastHit.peakT} (+${pc.lastHit.deltaT}) @ ${pc.lastHit.travelMm}mm`;
     pLine.style.color = '#fde68a';
   } else {
-    pLine.textContent = 'Ready — select Run All 4 Pairs or Pair 1–4.';
+    pLine.textContent = 'Ready — select Run All 4 Pairs or Pair 1–4, then press Enter to stop each cable.';
     pLine.style.color = '';
   }
 
