@@ -432,26 +432,36 @@ function saveKeysToLocalEnv({ openRouterKey, geminiKey }) {
   fs.writeFileSync(LOCAL_ENV_PATH, lines.join('\n') + '\n', 'utf8');
 }
 
-async function connectRig(simMode) {
-  try { await rig.disconnect(); } catch {}
-  rig = new RigProxy({ sim: simMode });
-  state.mode = simMode ? 'SIM' : 'LIVE';
-  state.armed = simMode;
-  state.rigConnected = false;
-  state.rigError = null;
-  emitState();
+let connectInFlight = null;
 
-  try {
-    await rig.connect();
-    state.rigConnected = true;
-    addLog('ok', `Rig connected (${state.mode}): 4 boards / 8 motors ready.`);
-  } catch (err) {
+async function connectRig(simMode) {
+  if (connectInFlight) return connectInFlight;
+  connectInFlight = (async () => {
+    try { await rig.disconnect(); } catch {}
+    rig = new RigProxy({ sim: simMode });
+    state.mode = simMode ? 'SIM' : 'LIVE';
+    state.armed = simMode;
     state.rigConnected = false;
-    state.rigError = err.message;
-    addLog('error', `Rig connect failed (${state.mode}): ${err.message}`);
-    throw err;
-  } finally {
+    state.rigError = null;
     emitState();
+
+    try {
+      await rig.connect();
+      state.rigConnected = true;
+      addLog('ok', `Rig connected (${state.mode}): 4 boards / 8 motors ready.`);
+    } catch (err) {
+      state.rigConnected = false;
+      state.rigError = err.message;
+      addLog('error', `Rig connect failed (${state.mode}): ${err.message}`);
+      throw err;
+    } finally {
+      emitState();
+    }
+  })();
+  try {
+    return await connectInFlight;
+  } finally {
+    connectInFlight = null;
   }
 }
 
