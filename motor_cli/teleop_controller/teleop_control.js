@@ -210,10 +210,12 @@ function computeActiveTensionTrimMm({
   let activeCount = 0;
   let maxErrPct = 0;
 
-  // Map MOTOR_SPECS order (M1..M8) to PULLEY_ORDER (same order: TOP_FL..BOT_BL)
+  // Map PULLEY_ORDER (TOP_FL..BOT_BL) to the actual motor matching that corner
   for (let i = 0; i < 8; i++) {
     const pulley = PULLEY_ORDER[i];
-    const m = motors.find((x) => x.corner === pulley || x.id === i + 1);
+    const m = motors.find((x) => x.corner === pulley)
+      || motors.find((x) => x.pulley === pulley)
+      || motors.find((x) => x.id === i + 1);
     if (!m || m.tensionPct == null || !Number.isFinite(Number(m.tensionPct))) {
       rawErrMm[i] = 0;
       continue;
@@ -252,10 +254,13 @@ function computeActiveTensionTrimMm({
   const byMotorId = {};
   for (let i = 0; i < 8; i++) {
     nullNorm += nullProj[i] * nullProj[i];
+    const pulley = PULLEY_ORDER[i];
+    const spec = MOTOR_SPECS.find((x) => x.corner === pulley);
+    const motorId = spec ? spec.id : (i + 1);
     // Blend pose-preserving null-space preload with bounded per-cable slack/over-tight rescue
     const blended = nullSpaceBlend * nullProj[i] + (1 - nullSpaceBlend) * rawErrMm[i];
     const mm = clamp(blended, -maxTrimMm, maxTrimMm);
-    byMotorId[i + 1] = Math.abs(mm) >= 0.08 ? Number(mm.toFixed(3)) : 0;
+    byMotorId[motorId] = Math.abs(mm) >= 0.08 ? Number(mm.toFixed(3)) : 0;
   }
 
   return {

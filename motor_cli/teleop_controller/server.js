@@ -30,6 +30,7 @@ const PORT = Number(process.env.CDPR_TELEOP_PORT || 8796);
 const HOST = '127.0.0.1';
 const HUB_URL = (process.env.CDPR_HUB_URL || 'http://127.0.0.1:8789').replace(/\/+$/, '');
 const ROOT = __dirname;
+const VENDOR_DIR = path.resolve(ROOT, '..', '..', 'cdpr_sim', 'vendor');
 const BOARDS_CONFIG_PATH = path.resolve(ROOT, '..', 'boards.json');
 const PHONE_HUB_SCRIPT = path.resolve(ROOT, '..', 'phone_hub.js');
 const FALLBACK_FRAME_PATH = path.resolve(ROOT, '..', 'homing_frame.jpg');
@@ -699,6 +700,25 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && p === '/api/state') {
       return sendJson(res, 200, state);
+    }
+
+    if (req.method === 'GET' && p === '/api/kinematics') {
+      return sendJson(res, 200, {
+        ...KIN_CFG,
+        motorSpecs: MOTOR_SPECS,
+      });
+    }
+
+    if (req.method === 'GET' && p.startsWith('/vendor/')) {
+      const vRel = p.slice('/vendor/'.length).replace(/^\/+/, '');
+      const vPath = path.resolve(VENDOR_DIR, vRel);
+      if (vPath.startsWith(VENDOR_DIR) && fs.existsSync(vPath) && fs.statSync(vPath).isFile()) {
+        const ext = path.extname(vPath).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'public, max-age=3600' });
+        return fs.createReadStream(vPath).pipe(res);
+      }
+      res.writeHead(404);
+      return res.end('Vendor asset not found');
     }
 
     if (req.method === 'GET' && p === '/api/cam/frame.jpg') {
