@@ -536,10 +536,13 @@ class Rig {
         if (d.irun != null) m.irun = d.irun;
         if (typeof d.sg_result === 'number' && Number.isFinite(d.sg_result)) {
           const v = clamp(Math.round(d.sg_result), 0, 510);
-          m.sgResult = v;
-          if (m.sgMin === null || v < m.sgMin) m.sgMin = v;
-          if (m.sgMax === null || v > m.sgMax) m.sgMax = v;
-          m.sgUpdatedAt = Date.now();
+          const isStandstillZero = Boolean(d.standstill) && v === 0;
+          if (!isStandstillZero) {
+            m.sgResult = v;
+            if (m.sgMin === null || v < m.sgMin) m.sgMin = v;
+            if (m.sgMax === null || v > m.sgMax) m.sgMax = v;
+            m.sgUpdatedAt = Date.now();
+          }
         }
         if (typeof d.tstep === 'number') m.tstep = d.tstep;
         if (typeof d.cs_actual === 'number') m.csActual = d.cs_actual;
@@ -941,7 +944,7 @@ class Rig {
   // All selected motors share a synchronized ramp-up -> steady cruise -> ramp-down
   // timeline based on real elapsed time, scaled by each motor's steps/mm (so 1/32
   // Board-2 M4 moves at the exact same mm/s as the 1/8 motors).
-  async reelMotorsMm(moves, { signal = null, feedMmS = REEL_FEED_MM_S } = {}) {
+  async reelMotorsMm(moves, { signal = null, feedMmS = REEL_FEED_MM_S, sampleSg = false } = {}) {
     if (!this.connected || !this.sync) throw new Error('Rig not connected');
     const requestedFeed = Number(feedMmS);
     const feed = clamp(
@@ -976,6 +979,7 @@ class Rig {
     const t0Ns = process.hrtime.bigint();
     let prevNs = t0Ns;
     let aborted = false;
+    let sgSampled = false;
 
     try {
       while (true) {
@@ -1016,6 +1020,24 @@ class Rig {
 
         if (elapsedSec >= profile.totalSec && !anyNonZero) break;
         this.sendBoardSpeeds(hzByMotor);
+        // Mid-cruise live StallGuard4 sampling while motors are actively stepping (0 ms blocking overhead!)
+        if (sampleSg && !sgSampled && anyNonZero && u >= 0.42) {
+          sgSampled = true;
+          if (this.sim) {
+            for (const t of targets) {
+              const m = t.motor;
+              const prevSg = Number.isFinite(m.sgResult) && m.sgResult > 0 ? m.sgResult : 145;
+              const nextSg = clamp(Math.round(prevSg - t.mmSigned * 6 + (Math.random() - 0.5) * 6), 45, 220);
+              m.sgResult = nextSg;
+              m.sgUpdatedAt = Date.now();
+            }
+          } else {
+            const activeBoards = new Set(targets.map((t) => t.motor.board));
+            for (const b of activeBoards) {
+              try { b.client.send('TMC_SCAN'); } catch {}
+            }
+          }
+        }
         if (elapsedSec >= profile.totalSec) {
           await sleep(LOOP_MS);
           this._integrateOdometer(Math.max(0.001, Number(process.hrtime.bigint() - prevNs) / 1e9));
@@ -1030,6 +1052,14 @@ class Rig {
       }
       this.sync.zeroRates();
       this.sendBoardSpeeds({});
+      if (sampleSg && sgSampled && !this.sim) {
+        await sleep(35);
+      }
+    }
+
+    const sgByMotor = {};
+    for (const m of Object.values(this.motors)) {
+      sgByMotor[m.id] = m.sgResult ?? null;
     }
 
     const actualMmByMotor = {};
@@ -1055,6 +1085,7 @@ class Rig {
       rampMs: Math.round(profile.tRamp * 1000),
       durationMs: Math.round(profile.totalSec * 1000),
       actualMmByMotor,
+      sgByMotor,
     };
   }
 

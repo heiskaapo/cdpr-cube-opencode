@@ -58,8 +58,10 @@ function resolveDualGeminiKey(overrideKey = '') {
   return String(overrideKey || readLocalEnvVar('GEMINI_API_KEY') || resolveGeminiKey() || '').trim();
 }
 const {
+  tensionPctToTargetSg,
+  sgToTensionPct,
   callSystem2Decision2,
-  evaluateLocalFastDecision,
+  evaluateMockSystem2,
 } = require('./decision_runner');
 
 const PORT = Number(process.env.CDPR_DUAL_PORT || 8794);
@@ -93,14 +95,14 @@ const sseClients = new Set();
 const config = {
   system1Engine: resolveOpenRouterKey() ? 'muse-ember-openrouter' : 'muse-ember-sim',
   system1Model: resolveOpenRouterModel(),
-  // Default System 2 to Local Fast Decision (<2 ms/tick, $0/tick, 5x-15x faster than cloud ticks!)
-  // Cloud `gemini-decision-2` (Turbo) remains 1-click selectable in the UI.
-  system2Engine: 'local-fast-decision',
+  // Always default System 2 to Google Gemini Decisions 2 AI (5x fast settings)
+  system2Engine: 'gemini-decision-2',
   system2Model: 'gemini-decision-2',
+  targetTensionPct: 50,      // User-selectable slider 0..100% (50% = SG 130 snug)
   maxStepMm: 4.5,
   feedMmS: 30,
   settleMs: 120,
-  minConfidence: 0.55,
+  minConfidence: 0.52,
   maxTotalTicks: 120,
   requireLiveImuInLiveMode: true,
   centerPosMm: (KIN_CFG.homePos || [0, 0, 132.5]).slice(),
@@ -177,11 +179,25 @@ const state = {
     confidence: 0,
     choiceProb: 0,
     desiredReelInMm: 0,
+    tensionBiasMm: 0,
+    combinedReelInMm: 0,
+    sgResult: null,
+    tensionPct: null,
     probabilities: { reel_in: 0, hold: 1, let_out: 0 },
     lastMm: 0,
     held: false,
     manualDir: 0,
   })),
+  tensionSummary: {
+    targetPct: 50,
+    targetSg: 130,
+    avgPct: null,
+    minPct: null,
+    maxPct: null,
+    spreadPct: null,
+    probedCount: 0,
+    balanced: false,
+  },
   manualFeedMmS: 18,
   keys: {
     openRouterSet: Boolean(resolveOpenRouterKey()),
@@ -254,6 +270,65 @@ function recordModelUsage({ system, model, label, latencyMs, costInfo }) {
     pricingNote: ci.pricingNote || '',
   });
   if (state.usage.timeline.length > 150) state.usage.timeline.shift();
+}
+
+function updateTensionSummaryFromRig(sgByMotor = null) {
+  if (sgByMotor && typeof sgByMotor === 'object') {
+    for (const m of state.motors) {
+      const v = sgByMotor[m.id] ?? sgByMotor[String(m.id)];
+      if (v != null && Number.isFinite(Number(v)) && Number(v) > 0) {
+        m.sgResult = Math.round(Number(v));
+        m.tensionPct = sgToTensionPct(m.sgResult);
+      }
+    }
+  } else if (state.rigConnected) {
+    const rSt = rig.status();
+    if (Array.isArray(rSt?.motors)) {
+      for (const rm of rSt.motors) {
+        const m = state.motors.find((x) => x.id === Number(rm.id));
+        if (m && rm.sgResult != null && Number(rm.sgResult) > 0) {
+          m.sgResult = Math.round(Number(rm.sgResult));
+          m.tensionPct = sgToTensionPct(m.sgResult);
+        }
+      }
+    }
+  }
+  const targetPct = Math.round(config.targetTensionPct);
+  const targetSg = tensionPctToTargetSg(targetPct);
+  const vals = state.motors.map((m) => m.tensionPct).filter((v) => v != null);
+  const avgPct = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+  const minPct = vals.length ? Math.min(...vals) : null;
+  const maxPct = vals.length ? Math.max(...vals) : null;
+  const spreadPct = vals.length ? (maxPct - minPct) : null;
+  const balanced = vals.length >= 6 && spreadPct <= 22 && Math.abs(avgPct - targetPct) <= 15;
+  state.tensionSummary = {
+    targetPct,
+    targetSg,
+    avgPct,
+    minPct,
+    maxPct,
+    spreadPct,
+    probedCount: vals.length,
+    balanced,
+  };
+  return state.tensionSummary;
+}
+
+// Fast zero-net-motion StallGuard4 tension probe across all 8 motors (+/-1.5 mm sniff)
+async function probeAllTensions(signal = null) {
+  if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+  await rig.holdAll(true);
+  const allIn = MOTOR_SPECS.map((m) => ({ motorId: m.id, mmSigned: +1.5 }));
+  const allOut = MOTOR_SPECS.map((m) => ({ motorId: m.id, mmSigned: -1.5 }));
+  const r1 = await rig.reelCables({ moves: allIn, feedMmS: 26, sampleSg: true }, { signal });
+  await rig.reelCables({ moves: allOut, feedMmS: 26, sampleSg: false }, { signal });
+  const sum = updateTensionSummaryFromRig(r1?.sgByMotor);
+  addLog(
+    'info',
+    `StallGuard4 probe (8/8): avg=${sum.avgPct ?? '—'}% (spread=${sum.spreadPct ?? '—'}%, target=${sum.targetPct}% / SG=${sum.targetSg})`
+  );
+  emitState();
+  return sum;
 }
 
 function broadcast(event, payload) {
@@ -534,12 +609,15 @@ async function runSystem1Plan(replanReason = 'initial_plan', signal = null) {
   addLog('info', `[System 1 · ${useLiveOpenRouter ? config.system1Model : 'muse-ember-sim'}] Planning (${replanReason}) for goal: "${state.userGoal}"...`);
 
   const frameForS1 = await fetchCameraFrameBase64();
+  updateTensionSummaryFromRig();
   const params = {
     userGoal: state.userGoal,
     startAnchor: state.startAnchor,
     poseMm: state.poseMm,
     imu: state.phone.imu,
     cableLengthsMm: state.cableLengthsMm,
+    tensionSummary: state.tensionSummary,
+    targetTensionPct: config.targetTensionPct,
     imageBase64: frameForS1.data,
     previousPlan: state.system1.activePlan,
     completedSubgoals: state.system1.completedSubgoals,
@@ -593,21 +671,22 @@ function computeMovesFromSystem2(decision, plan) {
     Math.abs(decision.rotErrDeg?.[0] ?? 0),
     Math.abs(decision.rotErrDeg?.[1] ?? 0)
   );
-  const sensorReached = posErrNorm <= tolMm && maxRotErr <= tolDeg;
+  const tensionOk = state.tensionSummary.probedCount < 4 || state.tensionSummary.balanced || (decision.tensionBalanced?.prob ?? 1) >= 0.65;
+  const sensorReached = posErrNorm <= tolMm && maxRotErr <= tolDeg && tensionOk;
 
-  if (decision.goalReached.prob >= 0.72 || sensorReached) {
+  if ((decision.goalReached.prob >= 0.72 && tensionOk) || sensorReached) {
     return {
       moves: [],
       safe: true,
       reached: true,
       reason: sensorReached
-        ? `Subgoal reached (rotErr=${maxRotErr.toFixed(1)}°, posErr=${posErrNorm.toFixed(1)}mm)`
+        ? `Subgoal reached (rotErr=${maxRotErr.toFixed(1)}°, posErr=${posErrNorm.toFixed(1)}mm, tension=${state.tensionSummary.avgPct ?? '—'}%)`
         : `Subgoal reached (prob=${decision.goalReached.prob.toFixed(2)})`,
     };
   }
 
-  // Per-motor proportional step sizing guided by System 2's discrete choice (`reel_in`/`let_out`/`hold`):
-  // Takes brisk full steps (up to maxStep, e.g. 4.5 mm) when far and smoothly tapers near target -> 5x faster & zero overshoot!
+  // Strictly obey Gemini Decisions 2's chosen motor actions (`reel_in` / `let_out` / `hold`),
+  // with brisk proportional magnitude up to maxStep (4.5 mm) tapering smoothly near 0!
   const scoreFrac = clamp(Number(decision.stepScale.score) / 3.0, 0.35, 1.0);
   const tickCapMm = clamp(Number((maxStep * scoreFrac).toFixed(2)), 0.6, maxStep);
   const moves = [];
@@ -617,8 +696,8 @@ function computeMovesFromSystem2(decision, plan) {
     if (m.choiceProb < config.minConfidence) continue;
     const sign = m.choice === 'reel_in' ? 1 : m.choice === 'let_out' ? -1 : 0;
     if (!sign) continue;
-    const rawDes = Math.abs(Number(m.desiredReelInMm) || 0);
-    const propMm = rawDes > 0 ? clamp(rawDes * 0.72, 0.45, tickCapMm) : tickCapMm;
+    const rawComb = Math.abs(Number(m.combinedReelInMm ?? m.desiredReelInMm) || 0);
+    const propMm = rawComb > 0 ? clamp(rawComb * 0.72, 0.5, tickCapMm) : tickCapMm;
     const mm = Number((sign * propMm * clamp(m.choiceProb, 0.7, 1.0)).toFixed(2));
     if (Math.abs(mm) >= 0.3) {
       moves.push({ motorId: m.id, corner: m.corner, mmSigned: mm, choice: m.choice, prob: m.choiceProb });
@@ -659,6 +738,7 @@ async function runSystem2Tick(signal = null) {
   // during pure IMU leveling, text-only Decisions 2 cuts API latency ~2x! (System 1 ALWAYS gets the full photo.)
   const needImgForS2 = useCloudS2 && Math.max(Math.abs(state.phone.imu.roll), Math.abs(state.phone.imu.pitch)) <= 3.0;
   const frame = needImgForS2 ? await fetchCameraFrameBase64() : { data: null };
+  const sgByMotor = Object.fromEntries(state.motors.map((m) => [m.id, m.sgResult]));
   const s2Params = {
     plan,
     poseMm: state.poseMm,
@@ -666,6 +746,8 @@ async function runSystem2Tick(signal = null) {
     vision: state.phone.vision,
     imageBase64: frame.data,
     includeImage: needImgForS2,
+    sgByMotor,
+    targetTensionPct: config.targetTensionPct,
     recentTicks: recentTickHistory,
     apiKey: resolveDualGeminiKey(runtimeGeminiKey),
     model: config.system2Model,
@@ -674,7 +756,7 @@ async function runSystem2Tick(signal = null) {
 
   const decision = useCloudS2
     ? await callSystem2Decision2(s2Params)
-    : evaluateLocalFastDecision(s2Params);
+    : evaluateMockSystem2(s2Params);
 
   state.system2.tickCount += 1;
   state.system2.subgoalTicks += 1;
@@ -702,6 +784,8 @@ async function runSystem2Tick(signal = null) {
       row.confidence = m.confidence;
       row.choiceProb = m.choiceProb;
       row.desiredReelInMm = m.desiredReelInMm;
+      row.tensionBiasMm = m.tensionBiasMm ?? 0;
+      row.combinedReelInMm = m.combinedReelInMm ?? m.desiredReelInMm;
       row.probabilities = m.probabilities;
       row.lastMm = mv ? mv.mmSigned : 0;
     }
@@ -710,15 +794,17 @@ async function runSystem2Tick(signal = null) {
   if (action.moves.length > 0) {
     state.phase = 'MOVING';
     emitState();
-    await rig.reelCables(
+    const moveRes = await rig.reelCables(
       {
         moves: action.moves.map((mv) => ({ motorId: mv.motorId, mmSigned: mv.mmSigned })),
         feedMmS: config.feedMmS,
+        sampleSg: true,
       },
       { signal }
     );
+    updateTensionSummaryFromRig(moveRes?.sgByMotor);
     updatePoseEstimateFromMoves(action.moves);
-    await sleep(state.mode === 'SIM' ? 80 : config.settleMs);
+    await sleep(state.mode === 'SIM' ? 60 : config.settleMs);
     await pollPhoneHub();
   }
 
@@ -769,6 +855,8 @@ async function runDualSystemLoop() {
   const signal = loopAbort.signal;
 
   try {
+    // Capture initial live StallGuard4 tensions across all 8 motors before System 1 plans!
+    await probeAllTensions(signal).catch(() => {});
     let plan = await runSystem1Plan('initial_plan', signal);
     while (state.running && !signal.aborted && state.system2.tickCount < config.maxTotalTicks) {
       if (plan.taskComplete) {
@@ -899,6 +987,10 @@ const server = http.createServer(async (req, res) => {
       if (b.system1Engine) config.system1Engine = String(b.system1Engine);
       if (b.system1Model) config.system1Model = String(b.system1Model).trim();
       if (b.system2Engine) config.system2Engine = String(b.system2Engine);
+      if (b.targetTensionPct != null) {
+        config.targetTensionPct = clamp(Math.round(Number(b.targetTensionPct)), 0, 100);
+        updateTensionSummaryFromRig();
+      }
       if (b.maxStepMm != null) config.maxStepMm = clamp(Number(b.maxStepMm) || 4.5, 0.6, 8.0);
       if (b.feedMmS != null) config.feedMmS = clamp(Number(b.feedMmS) || 30, 6, 55);
       if (b.settleMs != null) config.settleMs = clamp(Number(b.settleMs) || 120, 40, 1000);
@@ -1020,6 +1112,12 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/run/stop' && req.method === 'POST') {
       stopLoop();
       return sendJson(res, 200, { ok: true, state });
+    }
+
+    if (p === '/api/tension/probe' && req.method === 'POST') {
+      if (state.running) return sendJson(res, 409, { ok: false, error: 'Stop loop before manual tension probe' });
+      const sum = await probeAllTensions();
+      return sendJson(res, 200, { ok: true, tensionSummary: sum, state });
     }
 
     if (p === '/api/usage/reset' && req.method === 'POST') {

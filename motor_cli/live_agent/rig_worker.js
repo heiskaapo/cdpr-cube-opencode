@@ -160,6 +160,7 @@ async function handleRequest(method, params = {}) {
       try {
         const res = await rig.reelMotorsMm(params.moves || [], {
           feedMmS: params.feedMmS != null ? Number(params.feedMmS) : undefined,
+          sampleSg: Boolean(params.sampleSg),
           signal: ctrl.signal,
         });
         pushStatus();

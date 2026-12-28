@@ -65,8 +65,8 @@
         </label>
         <label>System 2 Engine
           <select id="selS2">
-            <option value="local-fast-decision" selected>Local Fast Decision (&lt;2ms · $0/tick · 10×)</option>
-            <option value="gemini-decision-2">Gemini Decisions 2 (Cloud Turbo · 5×)</option>
+            <option value="gemini-decision-2" selected>Gemini Decisions 2 (Live AI · 5× Fast)</option>
+            <option value="mock-dry-run">Offline Dry-Run (SIM only)</option>
           </select>
         </label>
         <label>Max Step / Tick
@@ -77,6 +77,16 @@
             <option value="6.5">6.5 mm (turbo)</option>
           </select>
         </label>
+      </div>
+
+      <div class="tension-slider-box">
+        <div class="ts-head">
+          <span>Target Cable Tension (StallGuard4 Equalization)</span>
+          <b id="tensionTargetLabel" class="mono">50% · SG 130 (Snug)</b>
+          <button id="btnProbeTension" class="btn btn-ghost btn-sm" title="Tiny ±1.5mm zero-net sniff to read live StallGuard4 SG on all 8 motors">Probe All 8 Tensions</button>
+        </div>
+        <input id="sldTension" type="range" min="0" max="100" step="5" value="50" />
+        <div class="ts-scale"><span>0% Soft (SG 200)</span><span>50% Snug (SG 130)</span><span>100% Tight (SG 60)</span></div>
       </div>
 
       <div class="run-buttons">
@@ -116,12 +126,12 @@
 
       <div class="gauges">
         <div class="gauge">
-          <div class="g-label">goal_reached (noul)</div>
+          <div class="g-label">goal_reached</div>
           <div class="g-val" id="gGoal">—</div>
         </div>
         <div class="gauge">
-          <div class="g-label">is_safe (noul)</div>
-          <div class="g-val" id="gSafe">—</div>
+          <div class="g-label">Tension Balance</div>
+          <div class="g-val" id="gTension">—</div>
         </div>
         <div class="gauge">
           <div class="g-label">step_scale (0–3)</div>

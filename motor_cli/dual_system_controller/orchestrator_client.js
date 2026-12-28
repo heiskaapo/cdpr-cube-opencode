@@ -51,41 +51,49 @@ function resolveOpenRouterModel(overrideModel = '') {
   ).trim();
 }
 
-// Build clean default Decisions 2 questions tailored to any 6-DOF subgoal (targetPos, targetRot)
-// Used both as schema repair fallback for System 1 outputs and by the offline Muse Ember simulator.
+function tensionPctToTargetSg(pct) {
+  const p = clamp(Number(pct ?? 50), 0, 100);
+  // TMC2209 StallGuard4 is inverse to load: 0% (soft/loose) = SG 200, 50% (snug) = SG 130, 100% (firm tight) = SG 60
+  return Math.round(200 - (p / 100) * 140);
+}
+
+// Build clean default Decisions 2 questions tailored to any 6-DOF subgoal (targetPos, targetRot) + target cable tension
 function buildSubgoalDecisionQuestions({
   subgoalDescription,
   targetPoseMm = [0, 0, 132.5],
   targetRotDeg = [0, 0, 0],
   toleranceDeg = 1.5,
   toleranceMm = 4.0,
+  targetTensionPct = 50,
   topOnly = false,
 }) {
   const [tx, ty, tz] = targetPoseMm.map((v) => Number(v) || 0);
   const [tr, tp, tyw] = targetRotDeg.map((v) => Number(v) || 0);
+  const targetSg = tensionPctToTargetSg(targetTensionPct);
 
   const questions = {
     goal_reached: {
       type: 'noul',
       instructions:
         `Subgoal: "${subgoalDescription}". Target pose=[${tx.toFixed(1)}, ${ty.toFixed(1)}, ${tz.toFixed(1)}] mm (tol ±${toleranceMm.toFixed(1)} mm), ` +
-        `target rot=[roll=${tr.toFixed(1)}°, pitch=${tp.toFixed(1)}°, yaw=${tyw.toFixed(1)}°] (tol ±${toleranceDeg.toFixed(1)}°). ` +
-        `Based on the live IMU telemetry, tracked pose/cable errors, and downward camera image, is this subgoal currently reached?`,
+        `target rot=[roll=${tr.toFixed(1)}°, pitch=${tp.toFixed(1)}°, yaw=${tyw.toFixed(1)}°] (tol ±${toleranceDeg.toFixed(1)}°), ` +
+        `target cable tension=${Math.round(targetTensionPct)}% (SG≈${targetSg}, equal across all 8 motors within ±15%). ` +
+        `Is this subgoal currently reached with balanced cable tension?`,
     },
-    is_safe: {
+    tension_balanced: {
       type: 'noul',
       instructions:
-        'Based on the IMU gravity vector (gz positive, not flipped/falling, no violent gyro spin) and workspace bounds, ' +
-        'is it safe to execute a small coordinated motor step right now?',
+        `Inspect the live StallGuard4 tension readings for all 8 motors vs target ${Math.round(targetTensionPct)}% (SG≈${targetSg}; remember lower SG = tighter). ` +
+        `Are all 8 cables reasonably equalized near the target tension (spread <= 20% and no cable slack)?`,
     },
     step_scale: {
       type: 'score',
-      instructions: 'Rate how large the corrective motor step should be on this tick to reach the subgoal smoothly without overshoot.',
+      instructions: 'Rate how large the corrective motor step should be on this tick to level and equalize cable tensions quickly without overshoot.',
       criteria: [
-        '0 = subgoal already reached or unsafe, do not move (0 mm)',
-        '1 = tiny fine trim needed (small tilt < 3 deg or pos error < 6 mm)',
-        '2 = medium corrective step needed (tilt 3 to 7 deg or pos error 6 to 18 mm)',
-        '3 = coarse step needed (tilt > 7 deg or pos error > 18 mm)',
+        '0 = subgoal reached and tensions balanced, do not move (0 mm)',
+        '1 = tiny fine trim needed (tilt < 2.5 deg and small tension difference)',
+        '2 = medium corrective step needed (tilt 2.5 to 7 deg or moderate tension mismatch)',
+        '3 = coarse brisk step needed (tilt > 7 deg or large slack/tension mismatch)',
       ],
     },
   };
@@ -98,16 +106,14 @@ function buildSubgoalDecisionQuestions({
     questions[`motor_M${m.id}_${m.corner}`] = {
       type: 'choice',
       instructions:
-        `For subgoal "${subgoalDescription}", inspect the live telemetry for Motor M${m.id} (${m.corner}, ${m.label}) ` +
-        `including its computed cable length delta (desired_reel_in_mm) and corner height/position error. ` +
-        (isTop
-          ? `TOP cable: reel_in shortens cable / pulls corner UP & toward ${m.corner} anchor; let_out lengthens cable.`
-          : `BOT cable: reel_in shortens cable / pulls corner DOWN & toward ${m.corner} anchor; let_out lengthens cable.`) +
+        `For subgoal "${subgoalDescription}" + target tension ${Math.round(targetTensionPct)}% (SG≈${targetSg}), inspect Motor M${m.id} (${m.corner}, ${m.label}) ` +
+        `telemetry: its kinematic leveling delta (desired_reel_in_mm), live StallGuard4 tension (liveTension% / SG), and combined_reel_in_mm. ` +
+        `Equalize tension across all 8 motors while leveling: loose cables (tension < target, SG > ${targetSg}) favor reel_in; overly tight cables (tension > target, SG < ${targetSg}) favor let_out.` +
         disabledNote,
       criteria: {
-        reel_in: `Run M${m.id} (${m.corner}) reeling IN (shortening cable) because desired_reel_in_mm > +0.8 mm to move toward the subgoal.`,
-        hold: `Do NOT run M${m.id} (${m.corner}) on this tick (within deadband, subgoal reached, or disabled).`,
-        let_out: `Run M${m.id} (${m.corner}) letting OUT (lengthening cable) because desired_reel_in_mm < -0.8 mm to move toward the subgoal.`,
+        reel_in: `Run M${m.id} (${m.corner}) reeling IN (shortening/tightening cable) because combined_reel_in_mm > +0.5 mm (needs lift/pull or is looser than target ${Math.round(targetTensionPct)}%).`,
+        hold: `Do NOT run M${m.id} (${m.corner}) on this tick (within deadband, subgoal reached and tension matched, or disabled).`,
+        let_out: `Run M${m.id} (${m.corner}) letting OUT (lengthening/loosening cable) because combined_reel_in_mm < -0.5 mm (needs lowering/release or is tighter than target ${Math.round(targetTensionPct)}%).`,
       },
     };
   }
@@ -128,7 +134,7 @@ function extractJsonObject(text) {
 }
 
 // Validate & strictly enforce Google Gemini Decisions 2 API question schema so System 2 never faults.
-function validateAndRepairPlan(rawPlan, fallbackCenter = [0, 0, 132.5]) {
+function validateAndRepairPlan(rawPlan, fallbackCenter = [0, 0, 132.5], targetTensionPct = 50) {
   const p = (rawPlan && typeof rawPlan === 'object') ? rawPlan : {};
   const targetPoseMm = Array.isArray(p.targetPoseMm) && p.targetPoseMm.length === 3
     ? [
@@ -154,13 +160,14 @@ function validateAndRepairPlan(rawPlan, fallbackCenter = [0, 0, 132.5]) {
     topOnly: Boolean(cp.topOnly),
   };
 
-  const subgoalDescription = String(p.subgoalDescription || 'Center and level cradle smoothly').trim();
+  const subgoalDescription = String(p.subgoalDescription || 'Center, level, and equalize cable tensions').trim();
   const defaults = buildSubgoalDecisionQuestions({
     subgoalDescription,
     targetPoseMm,
     targetRotDeg,
     toleranceDeg: controlParams.toleranceDeg,
     toleranceMm: controlParams.toleranceMm,
+    targetTensionPct,
     topOnly: controlParams.topOnly,
   });
 
@@ -172,10 +179,10 @@ function validateAndRepairPlan(rawPlan, fallbackCenter = [0, 0, 132.5]) {
     ? { type: 'noul', instructions: rawQ.goal_reached.instructions.slice(0, 600) }
     : defaults.goal_reached;
 
-  // 2. is_safe (noul)
-  cleanQ.is_safe = (rawQ.is_safe && rawQ.is_safe.type === 'noul' && typeof rawQ.is_safe.instructions === 'string' && rawQ.is_safe.instructions.length > 10)
-    ? { type: 'noul', instructions: rawQ.is_safe.instructions.slice(0, 600) }
-    : defaults.is_safe;
+  // 2. tension_balanced (noul)
+  cleanQ.tension_balanced = (rawQ.tension_balanced && rawQ.tension_balanced.type === 'noul' && typeof rawQ.tension_balanced.instructions === 'string' && rawQ.tension_balanced.instructions.length > 10)
+    ? { type: 'noul', instructions: rawQ.tension_balanced.instructions.slice(0, 600) }
+    : defaults.tension_balanced;
 
   // 3. step_scale (score with array criteria)
   cleanQ.step_scale = (
@@ -240,6 +247,8 @@ function buildMuseEmberMessages({
   poseMm,
   imu,
   cableLengthsMm,
+  tensionSummary = null,
+  targetTensionPct = 50,
   imageBase64 = null,
   previousPlan,
   completedSubgoals = [],
@@ -271,7 +280,11 @@ function buildMuseEmberMessages({
     '  * motor_M3_BOT_BL (-X,+Y,BOT), motor_M4_TOP_BL (-X,+Y,TOP)',
     '  * motor_M5_BOT_FR (+X,-Y,BOT), motor_M6_TOP_FR (+X,-Y,TOP)',
     '  * motor_M7_BOT_FL (-X,-Y,BOT), motor_M8_TOP_FL (-X,-Y,TOP)',
-    '- For each motor, System 2 will receive live IMU, downward phone photo, and exact `desired_reel_in_mm` computed from your `targetPoseMm` & `targetRotDeg` (+mm means shorten cable = `reel_in`, -mm means lengthen cable = `let_out`).',
+    '- TMC2209 STALLGUARD4 TENSION EQUALIZATION (ALL 8 MOTORS HAVE LIVE UART TENSION SENSING):',
+    '  * Lower SG_RESULT = HIGHER cable tension; Higher SG_RESULT = LOOSER cable.',
+    `  * Operator Target Tension Slider = ${Math.round(targetTensionPct)}% (target SG ≈ ${tensionPctToTargetSg(targetTensionPct)}).`,
+    '  * Every motor choice question you author for System 2 MUST weigh BOTH leveling/pose (desired_reel_in_mm) AND equalizing cable tension toward the operator target (combined_reel_in_mm): pull loose cables IN, ease overly tight cables OUT, so all 8 cables finish equally taut at the target tension.',
+    '- For each motor, System 2 will receive live IMU, live StallGuard4 tension %, desired_reel_in_mm, and combined_reel_in_mm (+ means reel_in, - means let_out).',
     '',
     'REQUIRED JSON OUTPUT FORMAT (respond with ONLY compact valid JSON; keep each instruction & criterion concise, 1 short sentence):',
     '{',
@@ -284,7 +297,7 @@ function buildMuseEmberMessages({
     '  "controlParams": { "maxStepMm": 4.5, "toleranceDeg": 1.5, "toleranceMm": 4.0, "maxTicksBeforeReplan": 14, "topOnly": false },',
     '  "decisionQuestions": {',
     '    "goal_reached": { "type": "noul", "instructions": "..." },',
-    '    "is_safe": { "type": "noul", "instructions": "..." },',
+    '    "tension_balanced": { "type": "noul", "instructions": "..." },',
     '    "step_scale": { "type": "score", "instructions": "...", "criteria": ["0 = ...", "1 = ...", "2 = ...", "3 = ..."] },',
     '    "motor_M1_TOP_BR": { "type": "choice", "instructions": "...", "criteria": { "reel_in": "...", "hold": "...", "let_out": "..." } },',
     '    "motor_M2_BOT_BR": { "type": "choice", "instructions": "...", "criteria": { "reel_in": "...", "hold": "...", "let_out": "..." } },',
@@ -312,6 +325,9 @@ function buildMuseEmberMessages({
         gz: Number(imu?.gz ?? 9.81),
       },
       cableLengthsMm: cableLengthsMm || {},
+      targetTensionPct: Math.round(targetTensionPct),
+      targetSg: tensionPctToTargetSg(targetTensionPct),
+      tensionSummary: tensionSummary || null,
     },
     completedSubgoals,
     previousSubgoal: previousPlan
@@ -403,7 +419,7 @@ async function callMuseEmberOrchestrator(params) {
 
   const content = json?.choices?.[0]?.message?.content || '';
   const parsed = extractJsonObject(content);
-  const plan = validateAndRepairPlan(parsed, params.startAnchor?.poseMm || [0, 0, 132.5]);
+  const plan = validateAndRepairPlan(parsed, params.startAnchor?.poseMm || [0, 0, 132.5], params.targetTensionPct ?? 50);
   const u = json?.usage || {};
   const promptTokens = Number(u.prompt_tokens || 0);
   const completionTokens = Number(u.completion_tokens || 0);

@@ -35,6 +35,16 @@ function computeSubgoalCableDeltas(curPoseMm, curRotDeg, targetPoseMm, targetRot
   return out;
 }
 
+function tensionPctToTargetSg(pct) {
+  const p = clamp(Number(pct ?? 50), 0, 100);
+  return Math.round(200 - (p / 100) * 140);
+}
+
+function sgToTensionPct(sg) {
+  if (sg == null || !Number.isFinite(Number(sg)) || Number(sg) <= 0) return null;
+  return clamp(Math.round(((200 - Number(sg)) / 140) * 100), 0, 100);
+}
+
 function buildFastDecisionInput(params) {
   const {
     plan,
@@ -44,6 +54,8 @@ function buildFastDecisionInput(params) {
     imageBase64,
     imageMimeType = 'image/jpeg',
     recentTicks = [],
+    sgByMotor = {},
+    targetTensionPct = 50,
   } = params;
   const roll = Number(imu?.roll ?? 0);
   const pitch = Number(imu?.pitch ?? 0);
@@ -78,10 +90,30 @@ function buildFastDecisionInput(params) {
     Number(((Number(tgtRotImu[2]) || 0) - 0).toFixed(2)),
   ];
 
+  const targetSg = tensionPctToTargetSg(targetTensionPct);
   const motorLines = MOTOR_SPECS.map((m) => {
     const d = deltas[m.corner];
-    const hint = d.desiredReelInMm > 0.6 ? 'wants reel_in' : d.desiredReelInMm < -0.6 ? 'wants let_out' : 'near target -> hold';
-    return `  M${m.id} (${m.corner}, ${m.layer}): cur=${d.curLenMm}mm target=${d.targetLenMm}mm desired_reel_in_mm=${d.desiredReelInMm >= 0 ? '+' : ''}${d.desiredReelInMm}mm (${hint})`;
+    const sgRaw = sgByMotor[m.id] ?? sgByMotor[String(m.id)] ?? null;
+    const hasSg = sgRaw != null && Number.isFinite(Number(sgRaw)) && Number(sgRaw) > 0;
+    const sg = hasSg ? Math.round(Number(sgRaw)) : null;
+    const measPct = sgToTensionPct(sg);
+    // StallGuard4 tension equalization bias:
+    //   sg > targetSg (LOOSE cable) -> positive bias (reel_in to tighten)
+    //   sg < targetSg (TIGHT cable) -> negative bias (let_out to ease)
+    const tensionBiasMm = hasSg && Math.abs(sg - targetSg) > 10
+      ? Number(clamp((sg - targetSg) * 0.032, -2.2, 2.2).toFixed(2))
+      : 0;
+    const combinedReelInMm = Number((d.desiredReelInMm + tensionBiasMm).toFixed(2));
+    d.sg = sg;
+    d.tensionPct = measPct;
+    d.tensionBiasMm = tensionBiasMm;
+    d.combinedReelInMm = combinedReelInMm;
+
+    const tensionTag = hasSg
+      ? `tension=${measPct}% (SG=${sg} vs target ${Math.round(targetTensionPct)}%/SG=${targetSg}, ${sg > targetSg + 12 ? 'LOOSE' : sg < targetSg - 12 ? 'TIGHT' : 'OK'})`
+      : 'tension=unprobed';
+    const hint = combinedReelInMm > 0.5 ? 'wants reel_in' : combinedReelInMm < -0.5 ? 'wants let_out' : 'balanced -> hold';
+    return `  M${m.id} (${m.corner}, ${m.layer}): level_delta=${d.desiredReelInMm >= 0 ? '+' : ''}${d.desiredReelInMm}mm | ${tensionTag} | combined_reel_in_mm=${combinedReelInMm >= 0 ? '+' : ''}${combinedReelInMm}mm (${hint})`;
   }).join('\n');
 
   const hist = recentTicks.slice(-3).map((t) =>
@@ -89,8 +121,8 @@ function buildFastDecisionInput(params) {
   ).join('\n');
 
   const textContext = [
-    'CDPR SYSTEM 2 FAST MOTOR DECISION TICK (executing multiple-choice questions authored by System 1 Muse Ember).',
-    'OBJECTIVE: Keep phone flat (camera facing straight DOWN -Z, roll->0°, pitch->0°) and centered over the blue ring with cross.',
+    'CDPR SYSTEM 2 FAST MOTOR DECISION TICK (Google Gemini Decisions 2 evaluating Muse Ember multiple-choice questions).',
+    `OBJECTIVE: Keep phone flat (camera facing straight DOWN -Z, roll->0°, pitch->0°), centered over the blue ring with cross, AND equalize all 8 cable tensions to target ${Math.round(targetTensionPct)}% (SG≈${targetSg}).`,
     `ACTIVE SUBGOAL (${plan.subgoalId}): ${plan.subgoalDescription}`,
     `TARGET POSE: [${tgtPose.join(', ')}] mm | TARGET IMU ROT: [roll=${tgtRotImu[0]}°, pitch=${tgtRotImu[1]}°, yaw=${tgtRotImu[2]}°]`,
     `CURRENT POSE: [${curPose.map((v) => Number(v).toFixed(1)).join(', ')}] mm`,
@@ -103,9 +135,9 @@ function buildFastDecisionInput(params) {
     `  PHYSICAL corner Z vs center (mm, + = HIGH, - = LOW): FL=${cornerZ.FL >= 0 ? '+' : ''}${cornerZ.FL}, FR=${cornerZ.FR >= 0 ? '+' : ''}${cornerZ.FR}, BL=${cornerZ.BL >= 0 ? '+' : ''}${cornerZ.BL}, BR=${cornerZ.BR >= 0 ? '+' : ''}${cornerZ.BR}`,
     vision && vision.ok
       ? `  downward CV tracker: angleDeg=${Number(vision.angleDeg || 0).toFixed(2)}, centerY=${Number(vision.centerY || 0.5).toFixed(3)}, crossOk=${Boolean(vision.cross?.ok)} crossXY=(${Number(vision.cross?.x ?? 0.5).toFixed(3)},${Number(vision.cross?.y ?? 0.5).toFixed(3)})`
-      : '  downward camera: inspect attached JPEG image for the blue ring with cross.',
+      : '  downward camera: inspect attached JPEG image if present.',
     '',
-    'PER-MOTOR EXACT CABLE DELTAS (+desired_reel_in_mm = reel_in, - = let_out, |val|<=0.6 = hold):',
+    `PER-MOTOR LEVELING + STALLGUARD4 TENSION DELTAS (target ${Math.round(targetTensionPct)}% / SG=${targetSg}; +combined_reel_in_mm = reel_in, - = let_out, |val|<=0.5 = hold):`,
     motorLines,
     hist ? `\nRECENT TICKS:\n${hist}` : '',
   ].filter(Boolean).join('\n');
@@ -125,6 +157,7 @@ function buildFastDecisionInput(params) {
 function parseSystem2Response(raw, { model, latencyMs, engine, meta, inputRatePer1MUsd = 0.15 }) {
   const answers = raw?.answers || {};
   const goalAns = answers.goal_reached || {};
+  const tensionAns = answers.tension_balanced || {};
   const safeAns = answers.is_safe || {};
   const scaleAns = answers.step_scale || {};
 
@@ -134,6 +167,7 @@ function parseSystem2Response(raw, { model, latencyMs, engine, meta, inputRatePe
     const probs = ans.probabilities || {};
     const choice = ans.choice || 'hold';
     const choiceProb = Number(probs[choice] ?? ans.confidence ?? 0);
+    const d = meta.deltas[m.corner] || {};
     return {
       id: m.id,
       corner: m.corner,
@@ -142,7 +176,11 @@ function parseSystem2Response(raw, { model, latencyMs, engine, meta, inputRatePe
       choice,
       confidence: Number(ans.confidence ?? choiceProb ?? 0),
       choiceProb,
-      desiredReelInMm: meta.deltas[m.corner]?.desiredReelInMm ?? 0,
+      desiredReelInMm: d.desiredReelInMm ?? 0,
+      tensionBiasMm: d.tensionBiasMm ?? 0,
+      combinedReelInMm: d.combinedReelInMm ?? d.desiredReelInMm ?? 0,
+      sg: d.sg ?? null,
+      tensionPct: d.tensionPct ?? null,
       probabilities: {
         reel_in: Number(probs.reel_in ?? 0),
         hold: Number(probs.hold ?? 0),
@@ -168,6 +206,10 @@ function parseSystem2Response(raw, { model, latencyMs, engine, meta, inputRatePe
     goalReached: {
       prob: Number(goalAns.noul ?? 0),
       confidence: Number(goalAns.confidence ?? 0),
+    },
+    tensionBalanced: {
+      prob: Number(tensionAns.noul ?? 1),
+      confidence: Number(tensionAns.confidence ?? 0),
     },
     isSafe: {
       prob: Number(safeAns.noul ?? 1),
@@ -300,6 +342,8 @@ function evaluateLocalFastDecision(params) {
 const evaluateMockSystem2 = evaluateLocalFastDecision;
 
 module.exports = {
+  tensionPctToTargetSg,
+  sgToTensionPct,
   computeSubgoalCableDeltas,
   buildFastDecisionInput,
   callSystem2Decision2,

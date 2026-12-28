@@ -69,6 +69,13 @@ function render(st) {
     $('selS1').value = st.config.system1Engine;
     $('selS2').value = st.config.system2Engine;
     if ($('selMaxStep') && st.config.maxStepMm != null) $('selMaxStep').value = String(st.config.maxStepMm);
+    if ($('sldTension') && st.config.targetTensionPct != null && document.activeElement !== $('sldTension')) {
+      $('sldTension').value = String(st.config.targetTensionPct);
+    }
+    const tp = Math.round(st.config.targetTensionPct ?? 50);
+    const tsg = Math.round(200 - (tp / 100) * 140);
+    const tag = tp < 30 ? 'Soft' : tp > 70 ? 'Tight' : 'Snug';
+    if ($('tensionTargetLabel')) $('tensionTargetLabel').textContent = `${tp}% · SG ${tsg} (${tag})`;
   }
 
   // System 1
@@ -98,21 +105,32 @@ function render(st) {
   const s2 = st.system2 || {};
   $('s2Meta').textContent = `${s2.tickCount} ticks · streak ${s2.reachedStreak}/2`;
   const dec = s2.lastDecision;
+  const tSum = st.tensionSummary || {};
   $('gGoal').textContent = dec ? `${Math.round(dec.goalReached.prob * 100)}%` : '—';
-  $('gSafe').textContent = dec ? `${Math.round(dec.isSafe.prob * 100)}%` : '—';
+  $('gTension').textContent = tSum.avgPct != null
+    ? `${tSum.avgPct}% (±${Math.round((tSum.spreadPct || 0) / 2)}%)`
+    : (dec?.tensionBalanced ? `${Math.round(dec.tensionBalanced.prob * 100)}%` : '—');
   $('gScale').textContent = dec ? dec.stepScale.score.toFixed(2) : '—';
   $('gLatency').textContent = dec ? `${dec.latencyMs} ms` : '—';
 
+  const targetPct = Math.round(st.config?.targetTensionPct ?? 50);
   $('motorsGrid').innerHTML = (st.motors || []).map((m) => {
     const mCls = m.manualDir > 0 ? 'manual-in' : m.manualDir < 0 ? 'manual-out' : m.choice;
     const label = m.manualDir > 0 ? 'MANUAL IN' : m.manualDir < 0 ? 'MANUAL OUT' : m.choice;
     const lblCls = m.manualDir > 0 ? 'reel_in' : m.manualDir < 0 ? 'let_out' : m.choice;
+    const tPct = m.tensionPct;
+    const tCls = tPct == null ? '' : (tPct < targetPct - 14 ? 'loose' : tPct > targetPct + 14 ? 'tight' : '');
+    const tTxt = tPct != null ? `T=${tPct}% (SG ${m.sgResult})` : 'T=unprobed';
     return `
     <div class="mcard ${mCls}">
       <div class="m-top"><span>[${m.id}] ${m.corner}</span><span>${m.held ? 'HELD' : 'FREE'}</span></div>
       <div class="m-choice ${lblCls}">${label}</div>
-      <div class="m-sub">Δ=${m.desiredReelInMm >= 0 ? '+' : ''}${(m.desiredReelInMm || 0).toFixed(1)}mm · last=${m.lastMm >= 0 ? '+' : ''}${(m.lastMm || 0).toFixed(1)}mm</div>
-      <div class="pbar"><div style="width:${Math.round((m.choiceProb || 0) * 100)}%"></div></div>
+      <div class="m-sub">Δ=${(m.combinedReelInMm ?? m.desiredReelInMm ?? 0) >= 0 ? '+' : ''}${(m.combinedReelInMm ?? m.desiredReelInMm ?? 0).toFixed(1)}mm · last=${m.lastMm >= 0 ? '+' : ''}${(m.lastMm || 0).toFixed(1)}mm</div>
+      <div class="m-sub">${tTxt}</div>
+      <div class="tbar" title="Cable tension vs target ${targetPct}%">
+        <div class="tbar-fill ${tCls}" style="width:${tPct != null ? tPct : 0}%"></div>
+        <div class="tbar-tgt" style="left:${targetPct}%"></div>
+      </div>
       <div class="m-jog">
         <button class="in" data-jog-id="${m.id}" data-jog-dir="1" title="Hold or press [${m.id}]">IN [${m.id}]</button>
         <button class="out" data-jog-id="${m.id}" data-jog-dir="-1" title="Hold or press [Shift+${m.id}]">OUT [⇧${m.id}]</button>
@@ -158,6 +176,14 @@ document.querySelectorAll('.chip').forEach((btn) => {
 $('selS1').addEventListener('change', () => api('/api/config', { system1Engine: $('selS1').value }).catch((e) => alert(e.message)));
 $('selS2').addEventListener('change', () => api('/api/config', { system2Engine: $('selS2').value }).catch((e) => alert(e.message)));
 $('selMaxStep').addEventListener('change', () => api('/api/config', { maxStepMm: Number($('selMaxStep').value) }).catch((e) => alert(e.message)));
+$('sldTension').addEventListener('input', () => {
+  const tp = Number($('sldTension').value);
+  const tsg = Math.round(200 - (tp / 100) * 140);
+  const tag = tp < 30 ? 'Soft' : tp > 70 ? 'Tight' : 'Snug';
+  $('tensionTargetLabel').textContent = `${tp}% · SG ${tsg} (${tag})`;
+});
+$('sldTension').addEventListener('change', () => api('/api/config', { targetTensionPct: Number($('sldTension').value) }).catch((e) => alert(e.message)));
+$('btnProbeTension').addEventListener('click', () => api('/api/tension/probe', {}).catch((e) => alert(e.message)));
 
 $('btnSim').addEventListener('click', () => api('/api/mode', { mode: 'SIM' }).catch((e) => alert(e.message)));
 $('btnLive').addEventListener('click', () => api('/api/mode', { mode: 'LIVE' }).catch((e) => alert(e.message)));
