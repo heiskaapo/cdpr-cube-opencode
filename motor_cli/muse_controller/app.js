@@ -108,6 +108,7 @@ function render(st) {
 
   if (document.activeElement !== $('goalInput')) $('goalInput').value = st.userGoal || '';
   if (st.config) {
+    if ($('selModel') && st.config.model) $('selModel').value = st.config.model;
     $('selMaxStep').value = String(st.config.maxStepMm);
     $('selFeed').value = String(st.config.feedMmS);
     $('chkCam').checked = Boolean(st.config.sendCamera);
@@ -192,6 +193,7 @@ $('btnProbe').addEventListener('click', () => api('/api/tension/probe', {}).catc
 $('btnEstop').addEventListener('click', () => api('/api/estop', {}).catch(() => {}));
 $('btnResetCost').addEventListener('click', () => api('/api/usage/reset', {}).catch(() => {}));
 
+$('selModel').addEventListener('change', () => api('/api/config', { model: $('selModel').value }).catch((e) => alert(e.message)));
 $('selMaxStep').addEventListener('change', () => api('/api/config', { maxStepMm: Number($('selMaxStep').value) }).catch((e) => alert(e.message)));
 $('selFeed').addEventListener('change', () => api('/api/config', { feedMmS: Number($('selFeed').value) }).catch((e) => alert(e.message)));
 $('chkCam').addEventListener('change', () => api('/api/config', { sendCamera: $('chkCam').checked }).catch((e) => alert(e.message)));

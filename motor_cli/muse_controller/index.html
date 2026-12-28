@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>CDPR Muse Ember 1.1 Direct Robot Controller</title>
+  <title>CDPR GPT-6.2 Sol Direct Robot Controller</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -11,8 +11,8 @@
     <div class="brand">
       <div class="dot" id="statusDot"></div>
       <div>
-        <h1>CDPR Muse Ember 1.1 Direct Controller</h1>
-        <p class="sub">Single-model autonomous control (`meta/muse-ember-1.1`) · Live Camera + IMU + 8× TMC2209 Drivers &amp; StallGuard4 Tension</p>
+        <h1>CDPR GPT-6.2 Sol Direct Controller</h1>
+        <p class="sub">Single-model autonomous control (<code>openai/gpt-6.2-sol</code>) · Live Camera + IMU + 8× TMC2209 Drivers &amp; StallGuard4 Tension</p>
       </div>
     </div>
     <div class="actions">
@@ -38,22 +38,29 @@
     <!-- LEFT: MUSE EMBER 1.1 CONTROL & CAMERA -->
     <section class="card">
       <div class="card-head">
-        <h2>Muse Ember 1.1 Control Loop</h2>
+        <h2>Direct Model Control Loop</h2>
         <span id="agentMeta" class="badge">0 steps</span>
       </div>
 
       <label class="field-label">Robot Goal
-        <textarea id="goalInput" rows="2">Level the phone flat facing straight down, center the camera on the blue ring with cross, and equalize all 8 cable tensions to the target slider</textarea>
+        <textarea id="goalInput" rows="2">If the blue ring with crossmark is not immediately visible, first reel the cradle higher and level the phone flat facing straight down to locate it; then center the camera over the blue ring with crossmark and equalize all 8 cable tensions to the target slider</textarea>
       </label>
 
       <div class="presets">
-        <button class="chip" data-goal="Level the phone flat facing straight down, center the camera on the blue ring with cross, and equalize all 8 cable tensions to the target slider">Level + Blue Cross + Tension</button>
+        <button class="chip" data-goal="If the blue ring with crossmark is not immediately visible, first reel the cradle higher and level the phone flat facing straight down to locate it; then center the camera over the blue ring with crossmark and equalize all 8 cable tensions to the target slider">Lift &amp; Find Crossmark + Level + Tension</button>
         <button class="chip" data-goal="Level the phone flat facing straight down (roll 0, pitch 0) and equalize all 8 cable tensions">Level + Tension</button>
         <button class="chip" data-goal="Equalize all 8 cable tensions to the target slider while holding level">Equalize Tension Only</button>
         <button class="chip" data-goal="Tilt +8 deg roll then return flat while keeping balanced tension">Tilt +8° → Flat</button>
       </div>
 
       <div class="ctrl-row">
+        <label>Model (OpenRouter)
+          <select id="selModel">
+            <option value="openai/gpt-6.2-sol" selected>GPT-6.2 Sol (openai/gpt-6.2-sol)</option>
+            <option value="openai/gpt-6.2-sol-pro">GPT-6.2 Sol Pro</option>
+            <option value="meta/muse-ember-1.1">Muse Ember 1.1</option>
+          </select>
+        </label>
         <label>Max Step / Turn
           <select id="selMaxStep">
             <option value="2.0">2.0 mm (gentle)</option>
@@ -69,7 +76,7 @@
             <option value="40">40 mm/s</option>
           </select>
         </label>
-        <label class="chk-wrap"><input id="chkCam" type="checkbox" checked /> Send live camera JPEG</label>
+        <label class="chk-wrap"><input id="chkCam" type="checkbox" checked /> Live camera</label>
       </div>
 
       <div class="tension-box">
@@ -83,7 +90,7 @@
       </div>
 
       <div class="run-row">
-        <button id="btnStart" class="btn btn-primary">Start Muse Ember Loop</button>
+        <button id="btnStart" class="btn btn-primary">Start GPT-6.2 Sol Loop</button>
         <button id="btnStep" class="btn btn-secondary">1 Step</button>
         <button id="btnStop" class="btn btn-ghost" disabled>Stop</button>
       </div>
@@ -124,7 +131,7 @@
       <div class="gauges">
         <div class="gauge"><div class="g-label">Avg Tension</div><div class="g-val" id="gAvgT">—</div></div>
         <div class="gauge"><div class="g-label">Tension Spread</div><div class="g-val" id="gSpread">—</div></div>
-        <div class="gauge"><div class="g-label">Muse Latency</div><div class="g-val" id="gLat">—</div></div>
+        <div class="gauge"><div class="g-label">Model Latency</div><div class="g-val" id="gLat">—</div></div>
         <div class="gauge"><div class="g-label">Camera Sent</div><div class="g-val" id="gCam">—</div></div>
       </div>
 
@@ -134,7 +141,7 @@
     <!-- SESSION COST TIMELINE -->
     <section class="card full">
       <div class="card-head">
-        <h2>Session Model Usage &amp; Cost Timeline (`meta/muse-ember-1.1`)</h2>
+        <h2>Session Model Usage &amp; Cost Timeline (<code>openai/gpt-6.2-sol</code>)</h2>
         <div class="cost-actions">
           <span id="costTotals" class="mono muted">0 calls · 0 tok · $0.00000</span>
           <button id="btnResetCost" class="btn btn-ghost btn-sm">Reset Session Cost</button>

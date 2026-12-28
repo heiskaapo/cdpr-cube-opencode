@@ -11,7 +11,7 @@ const { loadKinematicsConfig, inverseKinematics, clamp } = require('../cdpr_kine
 const { MOTOR_SPECS } = require('../decision_leveler/decision_client');
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const DEFAULT_MODEL = process.env.OPENROUTER_DEFAULT_MODEL || 'meta/muse-ember-1.1';
+const DEFAULT_MODEL = 'openai/gpt-6.2-sol';
 const KIN_CFG = loadKinematicsConfig();
 
 const ENV_SEARCH_PATHS = [
@@ -48,12 +48,7 @@ function resolveOpenRouterKey(overrideKey = '') {
 }
 
 function resolveOpenRouterModel(overrideModel = '') {
-  return String(
-    overrideModel ||
-    process.env.OPENROUTER_DEFAULT_MODEL ||
-    readEnvVar(['OPENROUTER_DEFAULT_MODEL']) ||
-    DEFAULT_MODEL
-  ).trim();
+  return String(overrideModel || DEFAULT_MODEL).trim();
 }
 
 function tensionPctToTargetSg(pct) {
@@ -152,8 +147,15 @@ function buildMessages({
   });
 
   const systemPrompt = [
-    'You are Meta Muse Ember 1.1, the DIRECT autonomous controller for an 8-cable CDPR (Cable-Driven Parallel Robot) holding a OnePlus 8 phone cradle.',
+    'You are OpenAI GPT-6.2 Sol, the DIRECT autonomous controller for an 8-cable CDPR (Cable-Driven Parallel Robot) holding a OnePlus 8 phone cradle.',
     'You directly read the live downward phone camera image, live IMU telemetry, and all 8 TMC2209 motor drivers (including live StallGuard4 tension sensors), and you directly issue motor commands each turn to achieve the user goal.',
+    '',
+    'REQUIRED TASK PROCEDURE (CROSSMARK SEARCH, LEVELING, CENTERING & TENSION):',
+    '1. LOCATE CROSSMARK FIRST: Inspect the attached downward camera image for the blue ring with a crossmark on the bottom beam.',
+    '   * If the blue ring with the crossmark is NOT immediately visible (e.g. cradle is too low / narrow field of view or tilted away), FIRST reel the cradle HIGHER (+Z, e.g. `move_pose_delta` with `deltaPoseMm: [0, 0, +18]` and `deltaRotDeg: [-roll, -pitch, 0]`, or reel TOP motors M1,M4,M6,M8 IN while letting BOT motors M2,M3,M5,M7 OUT) AND level the phone flat (`roll → 0°, pitch → 0°`) until the camera widens its view and spots the blue ring with the crossmark (safe Z ceiling: 215 mm).',
+    '2. LEVEL FLAT: Keep the phone flat facing straight down (`|rollDeg| <= 1.5°`, `|pitchDeg| <= 1.5°`, `gz ≈ +9.81`).',
+    '3. CENTER ON CROSSMARK: Once visible and level, shift X/Y so the blue ring with crossmark is centered in the downward camera view.',
+    '4. EQUALIZE TENSION: Keep all 8 cables evenly tensioned near the operator target tension slider.',
     '',
     'HARDWARE-VERIFIED GEOMETRY & SIGN CONVENTIONS (ALL 8 MOTORS HAVE IDENTICAL SETTINGS: 1/8 microstep, intpol=1, StealthChop2, IRUN=16, IHOLD=16, sgThresh=80):',
     '- Anchor box: X in [-112.5, +112.5] mm, Y in [-160, +160] mm, Z=0 (BOT hooks) to Z=270 (TOP hooks). Center: [0, 0, 132.5] mm.',
@@ -313,7 +315,6 @@ async function callMuseEmberStep(params) {
       body: JSON.stringify({
         model,
         messages,
-        temperature: 0.15,
         max_tokens: 4000,
         response_format: { type: 'json_object' },
         reasoning: { effort: 'low' },

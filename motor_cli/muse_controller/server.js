@@ -91,7 +91,7 @@ const state = {
   uniformSummary: 'Not connected',
   running: false,
   phase: 'IDLE', // IDLE | THINKING | ACTING | DONE | STOPPED | ERROR
-  userGoal: 'Level the phone flat facing straight down, center the camera on the blue ring with cross, and equalize all 8 cable tensions to the target slider',
+  userGoal: 'If the blue ring with crossmark is not immediately visible, first reel the cradle higher and level the phone flat facing straight down to locate it; then center the camera over the blue ring with crossmark and equalize all 8 cable tensions to the target slider',
   startAnchor: {
     marked: false,
     markedAt: null,
@@ -611,7 +611,7 @@ async function runSingleMuseStep(signal = null) {
 
   addLog(
     'info',
-    `[Muse #${nextStep} · ${res.latencyMs}ms · $${res.costInfo.usd.toFixed(5)}] ${summary} | ` +
+    `[${res.model} #${nextStep} · ${res.latencyMs}ms · $${res.costInfo.usd.toFixed(5)}] ${summary} | ` +
     `IMU ${beforeImu.roll.toFixed(1)}°/${beforeImu.pitch.toFixed(1)}° → ${afterImu.roll.toFixed(1)}°/${afterImu.pitch.toFixed(1)}° | ` +
     `T=${state.tensionSummary.avgPct ?? '—'}% (spread ${state.tensionSummary.spreadPct ?? '—'}%)`
   );
