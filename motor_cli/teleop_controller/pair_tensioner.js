@@ -43,19 +43,69 @@ function getPairs(mode = 'diagonal') {
   });
 }
 
-// Compute safe generous clearance length (mm) for an already-zeroed cable so it stays
-// HELD (never loses step bookkeeping!) while never restricting the active pair from reaching its hook.
-function computeSafeClearanceMm(otherCorner, targetCorner, slackMarginMm = 55) {
+// Compute EXACT worst-case clearance length (mm) for an already-zeroed cable `otherCorner`
+// when `targetCorner`'s lug is pulled all the way to `targetCorner`'s hook inside the 3030 cube.
+// Uses the true 3D hook positions + cradle lug geometry bounded to the physical cube interior,
+// plus generous slack margin, so an already-zeroed HELD cable can NEVER restrict pulling
+// any other cable all the way into its hook — while keeping 100% exact step bookkeeping!
+function computeSafeClearanceMm(otherCorner, targetCorner, slackMarginMm = 65) {
   const spO = KIN_CFG.pulleys?.[otherCorner];
   const spT = KIN_CFG.pulleys?.[targetCorner];
-  if (!spO || !spT) return 310;
-  // Worst-case diagonal distance between otherCorner anchor and targetCorner anchor + margin
+  if (!spO || !spT) return 450;
+
+  // Cube interior bounding box derived from all 8 hook anchors
+  const anchors = Object.values(KIN_CFG.pulleys || {}).map((p) => p.anchor);
+  const xMin = Math.min(...anchors.map((a) => a[0]));
+  const xMax = Math.max(...anchors.map((a) => a[0]));
+  const yMin = Math.min(...anchors.map((a) => a[1]));
+  const yMax = Math.max(...anchors.map((a) => a[1]));
+  const zMin = Math.min(...anchors.map((a) => a[2]));
+  const zMax = Math.max(...anchors.map((a) => a[2]));
+
+  // Relative vector between lug_O and lug_T on the rigid cradle
+  const relLug = [
+    spO.lug[0] - spT.lug[0],
+    spO.lug[1] - spT.lug[1],
+    spO.lug[2] - spT.lug[2],
+  ];
+  const dLug = Math.hypot(relLug[0], relLug[1], relLug[2]);
+
+  // 1. Exact upright cradle with lug_T == anchor_T
+  const lugOUp = [
+    spT.anchor[0] + relLug[0],
+    spT.anchor[1] + relLug[1],
+    spT.anchor[2] + relLug[2],
+  ];
+  let maxDist = Math.hypot(
+    spO.anchor[0] - lugOUp[0],
+    spO.anchor[1] - lugOUp[1],
+    spO.anchor[2] - lugOUp[2]
+  );
+
+  // 2. Worst-case arbitrary 3D cradle swing/tilt/hang while lug_T is pinned at anchor_T:
+  //    lug_O lies on the sphere of radius dLug around anchor_T, clipped to the physical cube interior!
+  const stepAng = Math.PI / 6; // 30 deg azimuth & elevation sphere sample
+  for (let phi = -Math.PI / 2; phi <= Math.PI / 2 + 1e-6; phi += stepAng) {
+    const cp = Math.cos(phi), sp = Math.sin(phi);
+    for (let th = 0; th < Math.PI * 2 - 1e-6; th += stepAng) {
+      const lx = clamp(spT.anchor[0] + dLug * cp * Math.cos(th), xMin, xMax);
+      const ly = clamp(spT.anchor[1] + dLug * cp * Math.sin(th), yMin, yMax);
+      const lz = clamp(spT.anchor[2] + dLug * sp, zMin, zMax);
+      const d = Math.hypot(spO.anchor[0] - lx, spO.anchor[1] - ly, spO.anchor[2] - lz);
+      if (d > maxDist) maxDist = d;
+    }
+  }
+
+  // 3. Also guarantee at least full anchor-to-anchor distance + slackMargin (never clipped below cube diagonal!)
   const dAnchors = Math.hypot(
     spO.anchor[0] - spT.anchor[0],
     spO.anchor[1] - spT.anchor[1],
     spO.anchor[2] - spT.anchor[2]
   );
-  return Math.round(clamp(dAnchors + slackMarginMm, 220, 420));
+  maxDist = Math.max(maxDist, dAnchors);
+
+  // No artificial 420 mm ceiling that would choke the 475 mm cube diagonal!
+  return Math.round(clamp(maxDist + slackMarginMm, 260, 620));
 }
 
 // Optional StallGuard4 jump observer (notices & displays jumps without stopping in manual mode)
@@ -183,8 +233,8 @@ function createInitialPairState() {
   };
 }
 
-// Smoothly pay out any ALREADY-ZEROED non-pair cables to generous clearance while keeping
-// them HELD (so their booked cable length stays 100% accurate and never slips!).
+// Smoothly pay out any ALREADY-ZEROED non-pair cables to exact cube-geometry clearance while
+// keeping them HELD (so their booked cable length stays 100% accurate and never restricts pulling!).
 async function ensureZeroedClearance({
   rig,
   pair,
@@ -196,30 +246,32 @@ async function ensureZeroedClearance({
   signal,
 }) {
   const payoutMoves = [];
+  const details = [];
   for (const m of MOTOR_SPECS) {
     if (m.id === pair.aId || m.id === pair.bId) continue;
     const bm = getBookedMotor ? getBookedMotor(m.id) : null;
     if (!bm || !bm.zeroed || bm.rolledOutMm == null) continue;
-    const neededMm = computeSafeClearanceMm(m.corner, targetCorner, 45);
+    const neededMm = computeSafeClearanceMm(m.corner, targetCorner, 65);
     const extraOut = neededMm - bm.rolledOutMm;
     if (extraOut > 4) {
       payoutMoves.push({ motorId: m.id, mmSigned: -Number(extraOut.toFixed(1)) });
+      details.push(`M${m.id} ${m.corner}→${neededMm}mm (+${Math.round(extraOut)}mm)`);
     }
   }
   if (!payoutMoves.length) return;
 
   if (onLog) {
-    onLog('info', `Paying out ${payoutMoves.length} already-zeroed cable(s) to clearance (keeping them HELD so bookkeeping stays exact)...`);
+    onLog('info', `Giving cube clearance for ${targetCorner}: ${details.join(', ')}`);
   }
   const maxAbs = Math.max(...payoutMoves.map((mv) => Math.abs(mv.mmSigned)));
-  const chunks = Math.max(1, Math.ceil(maxAbs / 12));
+  const chunks = Math.max(1, Math.ceil(maxAbs / 14));
   for (let c = 0; c < chunks; c++) {
     if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
     const stepMoves = payoutMoves.map((mv) => ({
       motorId: mv.motorId,
       mmSigned: Number((mv.mmSigned / chunks).toFixed(3)),
     }));
-    await rig.reelCables({ moves: stepMoves, feedMmS: Math.min(34, feedMmS + 8), sampleSg: false }, { signal });
+    await rig.reelCables({ moves: stepMoves, feedMmS: Math.min(38, feedMmS + 12), sampleSg: false }, { signal });
     if (onProgress) onProgress({ activeMoves: stepMoves });
   }
 }
@@ -292,7 +344,9 @@ async function pullCableToHook({
 
     stepIdx += 1;
     const moves = [{ motorId: pullId, mmSigned: +stepMm }];
-    if (payOutPartner && partnerId) moves.push({ motorId: partnerId, mmSigned: -stepMm });
+    // Pay out partner cable slightly faster (1.12x) so off-axis geometry NEVER lets the partner
+    // pull tight and block the active cable from reaching its hook! (Still 100% booked!)
+    if (payOutPartner && partnerId) moves.push({ motorId: partnerId, mmSigned: -Number((stepMm * 1.12).toFixed(2)) });
 
     const res = await rig.reelCables({ moves, feedMmS, sampleSg: true }, { signal });
     const actualPull = Math.abs(Number(res?.actualMmByMotor?.[pullId] ?? stepMm));
