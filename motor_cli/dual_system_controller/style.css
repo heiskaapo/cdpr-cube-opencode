@@ -139,6 +139,20 @@ textarea, select, input {
 }
 .mcard.reel_in { border-color: rgba(34,197,94,0.65); }
 .mcard.let_out { border-color: rgba(245,158,11,0.65); }
+.mcard.manual-in { border-color: var(--ok); box-shadow: 0 0 12px rgba(34,197,94,0.45); background: rgba(34,197,94,0.12); }
+.mcard.manual-out { border-color: var(--warn); box-shadow: 0 0 12px rgba(245,158,11,0.45); background: rgba(245,158,11,0.12); }
+.manual-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.kbd-hint { font-size: 11.5px; color: var(--muted); }
+#selManualFeed { padding: 3px 6px; font-size: 11.5px; }
+.m-jog { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }
+.m-jog button {
+  border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+  border-radius: 5px; padding: 3px 0; font-size: 10.5px; font-weight: 700; cursor: pointer;
+  user-select: none;
+}
+.m-jog button:hover { border-color: var(--accent); }
+.m-jog button.in:active { background: var(--ok); color: #04130a; }
+.m-jog button.out:active { background: var(--warn); color: #1a1000; }
 .m-top { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; }
 .m-choice {
   margin: 4px 0; font-size: 12px; font-weight: 800; text-transform: uppercase;

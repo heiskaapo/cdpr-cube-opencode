@@ -38,6 +38,25 @@ const {
   callMuseEmberOrchestrator,
   runMockMuseEmberOrchestrator,
 } = require('./orchestrator_client');
+
+function readLocalEnvVar(name) {
+  try {
+    const txt = fs.readFileSync(path.join(__dirname, '.env'), 'utf8');
+    for (const line of txt.split(/\r?\n/)) {
+      if (!line.trim() || line.trim().startsWith('#')) continue;
+      const m = new RegExp(`^\\s*${name}\\s*=\\s*(.*)\\s*$`).exec(line);
+      if (m) {
+        const val = m[1].replace(/^["']|["']$/g, '').trim();
+        if (val) return val;
+      }
+    }
+  } catch {}
+  return '';
+}
+
+function resolveDualGeminiKey(overrideKey = '') {
+  return String(overrideKey || readLocalEnvVar('GEMINI_API_KEY') || resolveGeminiKey() || '').trim();
+}
 const {
   callSystem2Decision2,
   evaluateMockSystem2,
@@ -74,7 +93,7 @@ const sseClients = new Set();
 const config = {
   system1Engine: resolveOpenRouterKey() ? 'muse-ember-openrouter' : 'muse-ember-sim',
   system1Model: resolveOpenRouterModel(),
-  system2Engine: 'mock-dry-run', // 'gemini-decision-2' | 'mock-dry-run'
+  system2Engine: readLocalEnvVar('GEMINI_API_KEY') ? 'gemini-decision-2' : 'mock-dry-run',
   system2Model: 'gemini-decision-2',
   feedMmS: 16,
   settleMs: 300,
@@ -158,10 +177,12 @@ const state = {
     probabilities: { reel_in: 0, hold: 1, let_out: 0 },
     lastMm: 0,
     held: false,
+    manualDir: 0,
   })),
+  manualFeedMmS: 18,
   keys: {
     openRouterSet: Boolean(resolveOpenRouterKey()),
-    geminiSet: Boolean(resolveGeminiKey()),
+    geminiSet: Boolean(resolveDualGeminiKey()),
   },
   logs: [],
   config,
@@ -241,7 +262,7 @@ function broadcast(event, payload) {
 
 function emitState() {
   state.keys.openRouterSet = Boolean(resolveOpenRouterKey(runtimeOpenRouterKey));
-  state.keys.geminiSet = Boolean(resolveGeminiKey(runtimeGeminiKey));
+  state.keys.geminiSet = Boolean(resolveDualGeminiKey(runtimeGeminiKey));
   broadcast('state', state);
 }
 
@@ -586,7 +607,7 @@ async function runSystem2Tick(signal = null) {
     vision: state.phone.vision,
     imageBase64: frame.data,
     recentTicks: recentTickHistory,
-    apiKey: runtimeGeminiKey,
+    apiKey: resolveDualGeminiKey(runtimeGeminiKey),
     model: config.system2Model,
     signal,
   };
@@ -736,9 +757,22 @@ async function runDualSystemLoop() {
   }
 }
 
+let manualWatchdog = null;
+let manualActive = false;
+
+function clearManualDirs(silent = false) {
+  if (manualWatchdog) { clearTimeout(manualWatchdog); manualWatchdog = null; }
+  const wasActive = manualActive;
+  manualActive = false;
+  for (const m of state.motors) m.manualDir = 0;
+  try { rig.setManualDirs({}, state.manualFeedMmS); } catch {}
+  if (wasActive && !silent) emitState();
+}
+
 function stopLoop() {
   if (loopAbort) loopAbort.abort();
   state.running = false;
+  clearManualDirs(true);
   try { rig.stopMotion(); } catch {}
   state.phase = 'STOPPED';
   emitState();
@@ -857,6 +891,42 @@ const server = http.createServer(async (req, res) => {
       addLog('info', on ? 'All 8 motors LOCKED (HOLD ON).' : 'All 8 motors FREE (ready for hand tensioning in center).');
       emitState();
       return sendJson(res, 200, { ok: true, held: on });
+    }
+
+    if (p === '/api/manual/dirs' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (state.running) return sendJson(res, 409, { ok: false, error: 'Stop autonomous loop before manual key jogging' });
+      if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+      if (b.feedMmS != null && Number.isFinite(Number(b.feedMmS))) {
+        state.manualFeedMmS = clamp(Number(b.feedMmS), 4, 40);
+      }
+      const rawDirs = (b.dirs && typeof b.dirs === 'object') ? b.dirs : {};
+      const cleanDirs = {};
+      let any = false;
+      for (const m of state.motors) {
+        const v = Number(rawDirs[m.id] ?? rawDirs[String(m.id)] ?? 0);
+        const d = v > 0 ? 1 : (v < 0 ? -1 : 0);
+        m.manualDir = d;
+        if (d !== 0) {
+          cleanDirs[m.id] = d;
+          any = true;
+        }
+      }
+      if (any && !manualActive) {
+        // Ensure all 8 motors are held so unselected cables never drop during manual center tensioning
+        try {
+          await rig.holdAll(true);
+          for (const m of state.motors) m.held = true;
+        } catch {}
+      }
+      manualActive = any;
+      rig.setManualDirs(cleanDirs, state.manualFeedMmS);
+      if (manualWatchdog) { clearTimeout(manualWatchdog); manualWatchdog = null; }
+      if (any) {
+        manualWatchdog = setTimeout(() => clearManualDirs(false), 650);
+      }
+      emitState();
+      return sendJson(res, 200, { ok: true, active: any, dirs: cleanDirs, feedMmS: state.manualFeedMmS });
     }
 
     if (p === '/api/mark-center' && req.method === 'POST') {

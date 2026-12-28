@@ -102,14 +102,34 @@ function render(st) {
   $('gScale').textContent = dec ? dec.stepScale.score.toFixed(2) : '—';
   $('gLatency').textContent = dec ? `${dec.latencyMs} ms` : '—';
 
-  $('motorsGrid').innerHTML = (st.motors || []).map((m) => `
-    <div class="mcard ${m.choice}">
-      <div class="m-top"><span>M${m.id} ${m.corner}</span><span>${m.held ? 'HELD' : 'FREE'}</span></div>
-      <div class="m-choice ${m.choice}">${m.choice}</div>
+  $('motorsGrid').innerHTML = (st.motors || []).map((m) => {
+    const mCls = m.manualDir > 0 ? 'manual-in' : m.manualDir < 0 ? 'manual-out' : m.choice;
+    const label = m.manualDir > 0 ? 'MANUAL IN' : m.manualDir < 0 ? 'MANUAL OUT' : m.choice;
+    const lblCls = m.manualDir > 0 ? 'reel_in' : m.manualDir < 0 ? 'let_out' : m.choice;
+    return `
+    <div class="mcard ${mCls}">
+      <div class="m-top"><span>[${m.id}] ${m.corner}</span><span>${m.held ? 'HELD' : 'FREE'}</span></div>
+      <div class="m-choice ${lblCls}">${label}</div>
       <div class="m-sub">Δ=${m.desiredReelInMm >= 0 ? '+' : ''}${(m.desiredReelInMm || 0).toFixed(1)}mm · last=${m.lastMm >= 0 ? '+' : ''}${(m.lastMm || 0).toFixed(1)}mm</div>
       <div class="pbar"><div style="width:${Math.round((m.choiceProb || 0) * 100)}%"></div></div>
+      <div class="m-jog">
+        <button class="in" data-jog-id="${m.id}" data-jog-dir="1" title="Hold or press [${m.id}]">IN [${m.id}]</button>
+        <button class="out" data-jog-id="${m.id}" data-jog-dir="-1" title="Hold or press [Shift+${m.id}]">OUT [⇧${m.id}]</button>
+      </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
+
+  $('motorsGrid').querySelectorAll('[data-jog-id]').forEach((btn) => {
+    const id = Number(btn.dataset.jogId);
+    const dir = Number(btn.dataset.jogDir);
+    const startBtn = (e) => { e.preventDefault(); pointerJogDirs[id] = dir; syncManualDirs(true); };
+    const stopBtn = () => { if (pointerJogDirs[id]) { delete pointerJogDirs[id]; syncManualDirs(true); } };
+    btn.addEventListener('pointerdown', startBtn);
+    btn.addEventListener('pointerup', stopBtn);
+    btn.addEventListener('pointerleave', stopBtn);
+    btn.addEventListener('pointercancel', stopBtn);
+  });
 
   $('camCap').textContent = `Camera: ${st.phone?.camSource || 'none'} (${st.phone?.camFps || 0} fps)`;
 
@@ -262,10 +282,113 @@ $('btnSimPerturb').addEventListener('click', () =>
   api('/api/config', { simTilt: { roll: 8.2, pitch: -6.1 } }).catch((e) => alert(e.message))
 );
 
+// Keyboard manual motor control:
+//   Hold 1..8        -> Reel IN  (tighten) M1..M8
+//   Hold Shift+1..8  -> Let OUT  (loosen)  M1..M8
+// Uses e.code (Digit1..Digit8 / Numpad1..Numpad8) so Shift+1..8 works identically on Finnish & US layouts!
+const heldDigits = new Set();
+const pointerJogDirs = {};
+let shiftHeld = false;
+let manualHeartbeat = null;
+let lastSentSig = '';
+
+function motorIdFromKeyCode(code) {
+  if (/^Digit[1-8]$/.test(code)) return Number(code.slice(5));
+  if (/^Numpad[1-8]$/.test(code)) return Number(code.slice(6));
+  return null;
+}
+
+function buildActiveManualDirs() {
+  const dirs = {};
+  const keyDir = shiftHeld ? -1 : 1;
+  for (const id of heldDigits) dirs[id] = keyDir;
+  for (const [id, d] of Object.entries(pointerJogDirs)) {
+    if (d) dirs[id] = d;
+  }
+  return dirs;
+}
+
+function syncManualDirs(force = false) {
+  if (curState && curState.running) return;
+  const dirs = buildActiveManualDirs();
+  const keys = Object.keys(dirs);
+  const feedMmS = Number($('selManualFeed')?.value || 18);
+  const sig = JSON.stringify(dirs) + '@' + feedMmS;
+  if (!force && sig === lastSentSig) return;
+  lastSentSig = sig;
+
+  api('/api/manual/dirs', { dirs, feedMmS }).catch(() => {});
+
+  if (keys.length > 0 && !manualHeartbeat) {
+    manualHeartbeat = setInterval(() => {
+      const curDirs = buildActiveManualDirs();
+      if (Object.keys(curDirs).length === 0) {
+        clearInterval(manualHeartbeat);
+        manualHeartbeat = null;
+        return;
+      }
+      api('/api/manual/dirs', { dirs: curDirs, feedMmS: Number($('selManualFeed')?.value || 18) }).catch(() => {});
+    }, 240);
+  } else if (keys.length === 0 && manualHeartbeat) {
+    clearInterval(manualHeartbeat);
+    manualHeartbeat = null;
+  }
+}
+
+function isTypingTarget(el) {
+  return Boolean(el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+}
+
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+  if (isTypingTarget(document.activeElement)) return;
+  if (e.code === 'Space') {
     e.preventDefault();
+    heldDigits.clear();
+    for (const k of Object.keys(pointerJogDirs)) delete pointerJogDirs[k];
+    lastSentSig = '';
     api('/api/estop', {}).catch(() => {});
+    return;
+  }
+  if (e.key === 'Shift') {
+    if (!shiftHeld) {
+      shiftHeld = true;
+      if (heldDigits.size > 0) syncManualDirs(true);
+    }
+    return;
+  }
+  const mid = motorIdFromKeyCode(e.code);
+  if (mid != null) {
+    e.preventDefault();
+    shiftHeld = e.shiftKey;
+    if (!heldDigits.has(mid)) {
+      heldDigits.add(mid);
+      syncManualDirs(true);
+    }
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'Shift') {
+    if (shiftHeld) {
+      shiftHeld = false;
+      if (heldDigits.size > 0) syncManualDirs(true);
+    }
+    return;
+  }
+  const mid = motorIdFromKeyCode(e.code);
+  if (mid != null && heldDigits.has(mid)) {
+    e.preventDefault();
+    heldDigits.delete(mid);
+    syncManualDirs(true);
+  }
+});
+
+window.addEventListener('blur', () => {
+  if (heldDigits.size > 0 || Object.keys(pointerJogDirs).length > 0) {
+    heldDigits.clear();
+    for (const k of Object.keys(pointerJogDirs)) delete pointerJogDirs[k];
+    shiftHeld = false;
+    syncManualDirs(true);
   }
 });
 

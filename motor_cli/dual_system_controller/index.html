@@ -95,7 +95,15 @@
     <section class="card sys2-card">
       <div class="card-head">
         <h2>System 2 — Gemini Decisions 2 (High-Frequency Motor Loop)</h2>
-        <span id="s2Meta" class="badge">0 ticks</span>
+        <div class="manual-bar">
+          <span class="kbd-hint">Keys: <b>1–8</b> Reel IN · <b>Shift+1–8</b> Let OUT</span>
+          <select id="selManualFeed" title="Manual key jog speed">
+            <option value="10">10 mm/s</option>
+            <option value="18" selected>18 mm/s</option>
+            <option value="28">28 mm/s</option>
+          </select>
+          <span id="s2Meta" class="badge">0 ticks</span>
+        </div>
       </div>
 
       <div class="gauges">
@@ -163,7 +171,7 @@
     <section class="card log-card">
       <div class="card-head">
         <h2>Dual-System Execution Trace</h2>
-        <span class="muted">Spacebar = Emergency Stop · Tension cradle manually in center → Mark Tensioned Center → Start</span>
+        <span class="muted">Keys: 1–8 = Reel IN · Shift+1–8 = Let OUT · Spacebar = Emergency Stop</span>
       </div>
       <div id="logBox" class="log-box"></div>
     </section>
