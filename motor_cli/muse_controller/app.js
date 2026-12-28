@@ -147,7 +147,7 @@ function render(st) {
       <div class="mcard ${mCls}">
         <div class="m-top"><span>[${m.id}] ${m.corner}</span><span>${m.held ? 'HELD' : 'FREE'}</span></div>
         <div class="m-last ${lastCls}">${lastTxt}</div>
-        <div class="m-sub">${m.uart} · 1/${m.mres} · I=${m.irun}/${m.ihold}${faults.length ? ' · ⚠' + faults.join(',') : ''}</div>
+        <div class="m-sub">${m.uart} · 1/${m.mres} · I=${m.irun}/${m.ihold} · dir=${m.reelDir > 0 ? '+1' : '-1'}${faults.length ? ' · ⚠' + faults.join(',') : ''}</div>
         <div class="m-sub">${tPct != null ? `T=${tPct}% (SG ${m.sgResult})` : 'T=unprobed'}</div>
         <div class="tbar">
           <div class="tbar-fill ${tCls}" style="width:${tPct != null ? tPct : 0}%"></div>
@@ -156,6 +156,10 @@ function render(st) {
         <div class="m-jog">
           <button data-jog-id="${m.id}" data-jog-dir="1">IN [${m.id}]</button>
           <button data-jog-id="${m.id}" data-jog-dir="-1">OUT [⇧${m.id}]</button>
+        </div>
+        <div class="m-dir-row">
+          <button data-test-in="${m.id}" title="Gentle +3 mm IN test pulse to verify spool winds IN">Test +3mm IN</button>
+          <button data-flip-dir="${m.id}" title="Flip reelDir in boards.json and apply live immediately">Flip Dir (${m.reelDir > 0 ? '+1' : '-1'})</button>
         </div>
       </div>
     `;
@@ -170,6 +174,14 @@ function render(st) {
     btn.addEventListener('pointerup', stopB);
     btn.addEventListener('pointerleave', stopB);
     btn.addEventListener('pointercancel', stopB);
+  });
+
+  $('motorsGrid').querySelectorAll('[data-test-in]').forEach((btn) => {
+    btn.addEventListener('click', () => api('/api/motor/test-in', { motorId: Number(btn.dataset.testIn), mm: 3.0 }).catch((e) => alert(e.message)));
+  });
+
+  $('motorsGrid').querySelectorAll('[data-flip-dir]').forEach((btn) => {
+    btn.addEventListener('click', () => api('/api/motor/flip-dir', { motorId: Number(btn.dataset.flipDir) }).catch((e) => alert(e.message)));
   });
 
   renderUsage(st.usage);

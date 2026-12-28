@@ -30,6 +30,7 @@ const HOST = '127.0.0.1';
 const HUB_URL = (process.env.CDPR_HUB_URL || 'http://127.0.0.1:8789').replace(/\/+$/, '');
 const ROOT = __dirname;
 const LOCAL_ENV_PATH = path.join(ROOT, '.env');
+const BOARDS_CONFIG_PATH = path.resolve(ROOT, '..', 'boards.json');
 const PHONE_HUB_SCRIPT = path.resolve(ROOT, '..', 'phone_hub.js');
 const FALLBACK_FRAME_PATH = path.resolve(ROOT, '..', 'homing_frame.jpg');
 const HISTORY_PATH = path.join(ROOT, 'history.jsonl');
@@ -120,6 +121,7 @@ const state = {
     port: '',
     uart: 'OFF',
     mres: 8,
+    reelDir: 1,
     intpol: true,
     irun: 16,
     ihold: 16,
@@ -242,6 +244,7 @@ function syncMotorDriversFromRig(sgOverride = null) {
         m.port = rm.port;
         m.uart = rm.uart;
         m.mres = rm.mres;
+        m.reelDir = Number(rm.reelDir) === -1 ? -1 : 1;
         m.intpol = rm.intpol !== false;
         m.irun = rm.irun ?? 16;
         m.ihold = rm.ihold ?? 16;
@@ -796,6 +799,48 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/mark-center' && req.method === 'POST') {
       const anchor = await markTensionedCenter();
       return sendJson(res, 200, { ok: true, startAnchor: anchor, state });
+    }
+
+    if (p === '/api/motor/test-in' && req.method === 'POST') {
+      if (state.running) return sendJson(res, 409, { ok: false, error: 'Stop loop before testing motor direction' });
+      const b = await readBody(req);
+      const id = Math.round(Number(b.motorId));
+      const mm = clamp(Number(b.mm ?? 3.0), -15, 15);
+      if (id < 1 || id > 8) return sendJson(res, 400, { ok: false, error: 'Invalid motorId (1..8)' });
+      if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+      await rig.holdAll(true);
+      const r = await rig.reelCables({ moves: [{ motorId: id, mmSigned: mm }], feedMmS: 14, sampleSg: true });
+      await rig.freshStatus().catch(() => {});
+      syncMotorDriversFromRig(r?.sgByMotor);
+      const m = state.motors.find((x) => x.id === id);
+      if (m) m.lastMm = mm;
+      addLog('info', `Direction test: M${id} (${m?.corner}) commanded ${mm > 0 ? `+${mm}mm REEL IN` : `${mm}mm LET OUT`} (reelDir=${m?.reelDir > 0 ? '+1' : '-1'}). If spool went the wrong way, click Flip Dir.`);
+      emitState();
+      return sendJson(res, 200, { ok: true, motorId: id, mm, state });
+    }
+
+    if (p === '/api/motor/flip-dir' && req.method === 'POST') {
+      if (state.running) return sendJson(res, 409, { ok: false, error: 'Stop loop before flipping direction' });
+      const b = await readBody(req);
+      const id = Math.round(Number(b.motorId));
+      if (id < 1 || id > 8) return sendJson(res, 400, { ok: false, error: 'Invalid motorId (1..8)' });
+      const cfg = JSON.parse(fs.readFileSync(BOARDS_CONFIG_PATH, 'utf8'));
+      const boardNum = Math.ceil(id / 2);
+      const ch = id % 2 === 1 ? 1 : 2;
+      const bEntry = (cfg.boards || []).find((x) => Number(x.board) === boardNum);
+      const mEntry = bEntry && (bEntry.motors || []).find((x) => Number(x.ch) === ch);
+      if (!mEntry) return sendJson(res, 404, { ok: false, error: `Motor M${id} not found in boards.json` });
+      mEntry.reelDir = Number(mEntry.reelDir) === -1 ? 1 : -1;
+      mEntry.dirVerified = true;
+      fs.writeFileSync(BOARDS_CONFIG_PATH, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+      if (state.rigConnected) {
+        await rig.reloadConfig();
+        await rig.freshStatus().catch(() => {});
+      }
+      syncMotorDriversFromRig();
+      addLog('ok', `✓ Flipped M${id} (${mEntry.corner}) reelDir -> ${mEntry.reelDir > 0 ? '+1' : '-1'} (saved to boards.json & applied LIVE).`);
+      emitState();
+      return sendJson(res, 200, { ok: true, motorId: id, corner: mEntry.corner, reelDir: mEntry.reelDir, state });
     }
 
     if (p === '/api/tension/probe' && req.method === 'POST') {
