@@ -32,6 +32,7 @@
     <span id="anchorPill" class="pill muted-pill">Start: not anchored yet</span>
     <span id="imuPill" class="pill">IMU: Roll 0.0° · Pitch 0.0°</span>
     <span id="posePill" class="pill mono">Pose: [0.0, 0.0, 132.5] mm</span>
+    <span id="costPill" class="pill mono cost-pill">Session Cost: $0.0000</span>
     <span id="phoneLink" class="phone-link"></span>
   </section>
 
@@ -137,6 +138,25 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- SESSION MODEL USAGE & COST TIMELINE -->
+    <section class="card cost-card">
+      <div class="card-head">
+        <h2>Session Model Usage &amp; Cost Timeline</h2>
+        <div class="cost-actions">
+          <span class="legend"><i class="sw s1"></i>System 1 (Muse Ember) &nbsp;<i class="sw s2"></i>System 2 (Decisions 2) &nbsp;<i class="sw cum"></i>Cumulative USD</span>
+          <button id="btnResetCost" class="btn btn-ghost btn-sm">Reset Session Cost</button>
+        </div>
+      </div>
+      <div class="cost-kpis">
+        <div class="ckpi"><span class="k">Total Session Cost</span><b id="cTotal">$0.00000</b><small id="cCalls">0 calls</small></div>
+        <div class="ckpi"><span class="k">System 1 (Muse Ember)</span><b id="cS1" class="s1-txt">$0.00000</b><small id="cS1Tok">0 tok · 0 plans</small></div>
+        <div class="ckpi"><span class="k">System 2 (Decisions 2)</span><b id="cS2" class="s2-txt">$0.00000</b><small id="cS2Tok">0 tok · 0 ticks</small></div>
+        <div class="ckpi"><span class="k">Avg Cost / Step</span><b id="cAvg">$0.00000</b><small id="cRate">live exact / token-est</small></div>
+      </div>
+      <canvas id="costChart" width="1200" height="125"></canvas>
+      <div id="costTimeline" class="cost-timeline"></div>
     </section>
 
     <!-- EVENT LOG -->

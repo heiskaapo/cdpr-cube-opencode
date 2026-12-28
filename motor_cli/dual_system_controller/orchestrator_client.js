@@ -352,6 +352,7 @@ async function callMuseEmberOrchestrator(params) {
       messages,
       temperature: 0.2,
       max_tokens: 2400,
+      usage: { include: true },
     }),
     signal: params.signal || AbortSignal.timeout(35000),
   });
@@ -370,11 +371,30 @@ async function callMuseEmberOrchestrator(params) {
   const content = json?.choices?.[0]?.message?.content || '';
   const parsed = extractJsonObject(content);
   const plan = validateAndRepairPlan(parsed, params.startAnchor?.poseMm || [0, 0, 132.5]);
+  const u = json?.usage || {};
+  const promptTokens = Number(u.prompt_tokens || 0);
+  const completionTokens = Number(u.completion_tokens || 0);
+  const totalTokens = Number(u.total_tokens || (promptTokens + completionTokens));
+  const isFreeModel = /:free$/i.test(model);
+  const hasExactCost = typeof u.cost === 'number' && Number.isFinite(u.cost);
+  // OpenRouter returns exact USD in usage.cost when usage.include=true; fallback est for paid muse-ember
+  const costUsd = hasExactCost
+    ? u.cost
+    : (isFreeModel ? 0 : (promptTokens * 0.20 + completionTokens * 0.60) / 1e6);
+
   return {
     engine: 'muse-ember-openrouter',
     model,
     latencyMs,
     usage: json?.usage || null,
+    costInfo: {
+      usd: Number(costUsd.toFixed(6)),
+      exact: hasExactCost || isFreeModel,
+      tokensIn: promptTokens,
+      tokensOut: completionTokens,
+      totalTokens,
+      pricingNote: hasExactCost ? 'openrouter-exact' : (isFreeModel ? 'free-tier' : 'est'),
+    },
     plan,
   };
 }
@@ -438,6 +458,7 @@ function runMockMuseEmberOrchestrator(params) {
       model: `${DEFAULT_OPENROUTER_MODEL} (sim)`,
       latencyMs: Math.max(2, Date.now() - t0),
       usage: null,
+      costInfo: { usd: 0, exact: true, tokensIn: 0, tokensOut: 0, totalTokens: 0, pricingNote: 'sim' },
       plan,
     };
   }
@@ -470,6 +491,7 @@ function runMockMuseEmberOrchestrator(params) {
     model: `${DEFAULT_OPENROUTER_MODEL} (sim)`,
     latencyMs: Math.max(2, Date.now() - t0),
     usage: null,
+    costInfo: { usd: 0, exact: true, tokensIn: 0, tokensOut: 0, totalTokens: 0, pricingNote: 'sim' },
     plan,
   };
 }

@@ -60,7 +60,38 @@ body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: va
   display: grid; grid-template-columns: 1fr 1.1fr; gap: 14px;
   padding: 14px 18px 24px; max-width: 1560px; margin: 0 auto;
 }
-.log-card { grid-column: 1 / -1; }
+.log-card, .cost-card { grid-column: 1 / -1; }
+.cost-pill { background: rgba(167,139,250,0.18); color: #ddd6fe; }
+.cost-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.legend { font-size: 11.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.sw.s1 { background: var(--purple); }
+.sw.s2 { background: var(--accent); }
+.sw.cum { background: var(--ok); }
+.cost-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+.ckpi {
+  background: #0b111e; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.ckpi .k { font-size: 11px; color: var(--muted); }
+.ckpi b { font-size: 16px; font-family: ui-monospace, Consolas, monospace; }
+.ckpi small { font-size: 11px; color: var(--muted); }
+.s1-txt { color: var(--purple); }
+.s2-txt { color: var(--accent); }
+#costChart {
+  width: 100%; height: 120px; display: block;
+  background: #0b111e; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px;
+}
+.cost-timeline {
+  display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px;
+}
+.ct-chip {
+  flex: 0 0 auto; background: #0b111e; border: 1px solid var(--border); border-radius: 7px;
+  padding: 5px 8px; font-size: 11px; font-family: ui-monospace, Consolas, monospace; line-height: 1.35;
+}
+.ct-chip.S1 { border-left: 3px solid var(--purple); }
+.ct-chip.S2 { border-left: 3px solid var(--accent); }
+.ct-chip .ct-cost { color: var(--ok); font-weight: 700; }
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: 11px; padding: 13px 15px; }
 .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
 .card-head h2 { margin: 0; font-size: 14.5px; }

@@ -9,9 +9,25 @@
 //     "Mark Tensioned Center (Start Here)" -> locks all 8 motors & anchors starting pose from IMU!
 
 const fs = require('node:fs');
+const os = require('node:os');
 const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+
+function getLiveWlanIp() {
+  const ifaces = os.networkInterfaces();
+  const candidates = [];
+  for (const [name, list] of Object.entries(ifaces)) {
+    for (const a of list || []) {
+      if (a.family !== 'IPv4' || a.internal) continue;
+      if (a.address.startsWith('169.254.')) continue;
+      const wifiScore = /wi-?fi|wlan|wireless/i.test(name) ? 2 : (/192\.168\.|10\./.test(a.address) ? 1 : 0);
+      candidates.push({ ip: a.address, score: wifiScore });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0]?.ip || '127.0.0.1';
+}
 const { RigProxy, sleep, clamp } = require('../live_agent/rig_proxy');
 const { loadKinematicsConfig, inverseKinematics } = require('../cdpr_kinematics');
 const { MOTOR_SPECS, resolveApiKey: resolveGeminiKey } = require('../decision_leveler/decision_client');
@@ -97,12 +113,24 @@ const state = {
     camOnline: false,
     camFps: 0,
     sampleRateHz: 0,
+    wlanUrl: `http://${getLiveWlanIp()}:8789/phone`,
     tunnelUrl: null,
     localUrl: null,
     imuSource: 'sim',
     camSource: 'none',
     imu: { roll: 6.8, pitch: -5.4, yaw: 0, gx: 1.16, gy: -0.92, gz: 9.70, rx: 0, ry: 0, rz: 0 },
     vision: null,
+  },
+  usage: {
+    sessionStartedAt: new Date().toISOString(),
+    totalUsd: 0,
+    system1Usd: 0,
+    system2Usd: 0,
+    system1Calls: 0,
+    system2Calls: 0,
+    system1Tokens: { in: 0, out: 0, total: 0 },
+    system2Tokens: { in: 0, out: 0, total: 0 },
+    timeline: [],
   },
   system1: {
     replanCount: 0,
@@ -148,6 +176,61 @@ function initCableLengthsFromPose(pos, rot) {
   state.cableLengthsMm = map;
 }
 initCableLengthsFromPose(state.poseMm, [state.simState.roll, state.simState.pitch, 0]);
+
+function resetSessionUsage() {
+  state.usage = {
+    sessionStartedAt: new Date().toISOString(),
+    totalUsd: 0,
+    system1Usd: 0,
+    system2Usd: 0,
+    system1Calls: 0,
+    system2Calls: 0,
+    system1Tokens: { in: 0, out: 0, total: 0 },
+    system2Tokens: { in: 0, out: 0, total: 0 },
+    timeline: [],
+  };
+}
+
+function recordModelUsage({ system, model, label, latencyMs, costInfo }) {
+  const ci = costInfo || { usd: 0, exact: true, tokensIn: 0, tokensOut: 0, totalTokens: 0, pricingNote: 'sim' };
+  const usd = Number(ci.usd) || 0;
+  const tIn = Number(ci.tokensIn) || 0;
+  const tOut = Number(ci.tokensOut) || 0;
+  const tTot = Number(ci.totalTokens) || (tIn + tOut);
+
+  if (system === 'S1') {
+    state.usage.system1Calls += 1;
+    state.usage.system1Usd = Number((state.usage.system1Usd + usd).toFixed(6));
+    state.usage.system1Tokens.in += tIn;
+    state.usage.system1Tokens.out += tOut;
+    state.usage.system1Tokens.total += tTot;
+  } else {
+    state.usage.system2Calls += 1;
+    state.usage.system2Usd = Number((state.usage.system2Usd + usd).toFixed(6));
+    state.usage.system2Tokens.in += tIn;
+    state.usage.system2Tokens.out += tOut;
+    state.usage.system2Tokens.total += tTot;
+  }
+  state.usage.totalUsd = Number((state.usage.system1Usd + state.usage.system2Usd).toFixed(6));
+
+  const seq = state.usage.timeline.length + 1;
+  state.usage.timeline.push({
+    seq,
+    at: new Date().toISOString(),
+    system,
+    model,
+    label,
+    latencyMs: Number(latencyMs) || 0,
+    tokensIn: tIn,
+    tokensOut: tOut,
+    totalTokens: tTot,
+    costUsd: Number(usd.toFixed(6)),
+    cumUsd: state.usage.totalUsd,
+    exact: Boolean(ci.exact),
+    pricingNote: ci.pricingNote || '',
+  });
+  if (state.usage.timeline.length > 150) state.usage.timeline.shift();
+}
 
 function broadcast(event, payload) {
   const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
@@ -215,7 +298,7 @@ async function ensurePhoneHubRunning() {
   } catch {}
   if (NO_AUTO_HUB || !fs.existsSync(PHONE_HUB_SCRIPT)) return false;
   try {
-    hubProc = spawn(process.execPath, [PHONE_HUB_SCRIPT], {
+    hubProc = spawn(process.execPath, [PHONE_HUB_SCRIPT, '--no-tunnel'], {
       cwd: path.dirname(PHONE_HUB_SCRIPT),
       windowsHide: true,
       stdio: 'ignore',
@@ -239,6 +322,9 @@ async function pollPhoneHub() {
     if (r.ok) hubData = await r.json();
   } catch {}
 
+  const liveWlanUrl = `http://${getLiveWlanIp()}:8789/phone`;
+  state.phone.wlanUrl = liveWlanUrl;
+
   if (hubData) {
     state.phone.hubOnline = true;
     state.phone.imuOnline = Boolean(hubData.online);
@@ -246,7 +332,7 @@ async function pollPhoneHub() {
     state.phone.camFps = Number(hubData.camFps || 0);
     state.phone.sampleRateHz = Number(hubData.sampleRateHz || 0);
     state.phone.tunnelUrl = hubData.tunnelUrl || null;
-    state.phone.localUrl = hubData.localUrl || null;
+    state.phone.localUrl = liveWlanUrl;
     state.phone.vision = hubData.vision || null;
 
     if (hubData.online && hubData.latest) {
@@ -421,9 +507,17 @@ async function runSystem1Plan(replanReason = 'initial_plan', signal = null) {
   state.system2.subgoalTicks = 0;
   state.system2.reachedStreak = 0;
 
+  recordModelUsage({
+    system: 'S1',
+    model: res.model,
+    label: res.plan.taskComplete ? 'task_complete' : res.plan.subgoalId,
+    latencyMs: res.latencyMs,
+    costInfo: res.costInfo,
+  });
+
   addLog(
     'ok',
-    `[System 1] Ready in ${res.latencyMs} ms -> ${res.plan.taskComplete ? 'TASK COMPLETE' : res.plan.subgoalId}: ` +
+    `[System 1] Ready in ${res.latencyMs} ms ($${(res.costInfo?.usd || 0).toFixed(5)}) -> ${res.plan.taskComplete ? 'TASK COMPLETE' : res.plan.subgoalId}: ` +
     `${res.plan.subgoalDescription} (${res.plan.questionStats.totalQuestions} Decisions 2 questions compiled)`
   );
   emitState();
@@ -507,6 +601,14 @@ async function runSystem2Tick(signal = null) {
   state.system2.lastDecision = decision;
   state.system2.lastError = null;
 
+  recordModelUsage({
+    system: 'S2',
+    model: decision.model,
+    label: `tick #${state.system2.tickCount}`,
+    latencyMs: decision.latencyMs,
+    costInfo: decision.costInfo,
+  });
+
   const action = computeMovesFromSystem2(decision, plan);
   if (action.reached) state.system2.reachedStreak += 1;
   else state.system2.reachedStreak = 0;
@@ -574,6 +676,7 @@ async function runDualSystemLoop() {
   }
 
   state.running = true;
+  resetSessionUsage();
   state.system1.completedSubgoals = [];
   state.system1.replanCount = 0;
   state.system1.activePlan = null;
@@ -791,6 +894,12 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/run/stop' && req.method === 'POST') {
       stopLoop();
       return sendJson(res, 200, { ok: true, state });
+    }
+
+    if (p === '/api/usage/reset' && req.method === 'POST') {
+      resetSessionUsage();
+      emitState();
+      return sendJson(res, 200, { ok: true, usage: state.usage });
     }
 
     if (p === '/api/estop' && req.method === 'POST') {

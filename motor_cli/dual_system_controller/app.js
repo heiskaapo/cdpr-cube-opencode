@@ -54,12 +54,15 @@ function render(st) {
   const pose = st.poseMm || [0, 0, 132.5];
   $('posePill').textContent = `Pose: [${pose[0].toFixed(1)}, ${pose[1].toFixed(1)}, ${pose[2].toFixed(1)}] mm`;
 
-  if (st.phone?.tunnelUrl || st.phone?.localUrl) {
-    const url = st.phone.tunnelUrl || st.phone.localUrl;
-    $('phoneLink').innerHTML = `Phone Hub: <a href="${url}" target="_blank">${url}</a>`;
+  const wlanUrl = st.phone?.wlanUrl || st.phone?.localUrl;
+  if (wlanUrl) {
+    const fallback = st.phone?.tunnelUrl ? ` · <a href="${st.phone.tunnelUrl}" target="_blank" title="HTTPS fallback if phone blocks HTTP camera">HTTPS</a>` : '';
+    $('phoneLink').innerHTML = `WLAN Phone: <a href="${wlanUrl}" target="_blank"><b>${wlanUrl}</b></a>${fallback}`;
   } else {
     $('phoneLink').textContent = st.phone?.hubOnline ? 'Phone Hub :8789 online' : 'Phone Hub offline';
   }
+
+  renderUsageCost(st.usage);
 
   if (document.activeElement !== $('goalInput')) $('goalInput').value = st.userGoal || '';
   if (st.config) {
@@ -164,6 +167,96 @@ $('btnSaveKeys').addEventListener('click', async () => {
     $('inpGemKey').value = '';
   } catch (e) { alert(e.message); }
 });
+
+function fmtUsd(v) {
+  const n = Number(v) || 0;
+  if (n === 0) return '$0.00000';
+  if (n < 0.01) return `$${n.toFixed(5)}`;
+  return `$${n.toFixed(4)}`;
+}
+
+function renderUsageCost(u) {
+  if (!u) return;
+  const totalCalls = (u.system1Calls || 0) + (u.system2Calls || 0);
+  $('costPill').textContent = `Session: ${fmtUsd(u.totalUsd)} (S1 ${fmtUsd(u.system1Usd)} · S2 ${fmtUsd(u.system2Usd)})`;
+  $('cTotal').textContent = fmtUsd(u.totalUsd);
+  $('cCalls').textContent = `${totalCalls} call(s) since ${(u.sessionStartedAt || '').slice(11, 19)}`;
+  $('cS1').textContent = fmtUsd(u.system1Usd);
+  $('cS1Tok').textContent = `${u.system1Tokens?.total || 0} tok · ${u.system1Calls || 0} plan(s)`;
+  $('cS2').textContent = fmtUsd(u.system2Usd);
+  $('cS2Tok').textContent = `${u.system2Tokens?.total || 0} tok · ${u.system2Calls || 0} tick(s)`;
+  $('cAvg').textContent = totalCalls ? fmtUsd(u.totalUsd / totalCalls) : '$0.00000';
+
+  const tl = Array.isArray(u.timeline) ? u.timeline : [];
+  $('costTimeline').innerHTML = tl.length
+    ? tl.slice(-24).map((e) => `
+        <div class="ct-chip ${e.system}">
+          <div><b>#${e.seq} ${e.system}</b> ${e.label}</div>
+          <div><span class="ct-cost">${fmtUsd(e.costUsd)}</span> (Σ ${fmtUsd(e.cumUsd)})</div>
+          <div class="muted">${e.totalTokens}t · ${e.latencyMs}ms · ${e.pricingNote || (e.exact ? 'exact' : 'est')}</div>
+        </div>
+      `).join('')
+    : '<span class="muted">No model calls recorded yet in this session.</span>';
+
+  const canvas = $('costChart');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 62, padR = 16, padT = 16, padB = 22;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+
+  const maxCum = Math.max(0.0001, ...tl.map((e) => e.cumUsd || 0));
+  const maxStep = Math.max(0.0001, ...tl.map((e) => e.costUsd || 0));
+
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 3; i++) {
+    const y = padT + (i / 3) * plotH;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    ctx.fillStyle = '#64748b';
+    ctx.font = '11px Consolas, monospace';
+    ctx.fillText(fmtUsd(maxCum * (1 - i / 3)), 4, y + 4);
+  }
+
+  if (!tl.length) {
+    ctx.fillStyle = '#64748b';
+    ctx.font = '12px Segoe UI, sans-serif';
+    ctx.fillText('Session timeline will plot System 1 (purple) & System 2 (cyan) step costs and cumulative USD here.', padL + 12, H / 2);
+    return;
+  }
+
+  const n = tl.length;
+  const barW = Math.max(6, Math.min(28, (plotW / Math.max(1, n)) * 0.6));
+  const xAt = (idx) => padL + (n === 1 ? plotW * 0.5 : (idx / (n - 1)) * plotW);
+
+  // Per-step bars (even $0 free/sim calls show a slim 3px baseline tick so timeline events stay visible!)
+  tl.forEach((e, idx) => {
+    const x = xAt(idx);
+    const bh = e.costUsd > 0 ? Math.max(5, (e.costUsd / maxStep) * (plotH * 0.85)) : 4;
+    ctx.fillStyle = e.system === 'S1' ? 'rgba(167,139,250,0.75)' : 'rgba(56,189,248,0.75)';
+    ctx.fillRect(x - barW / 2, padT + plotH - bh, barW, bh);
+    if (n <= 24 || idx % Math.ceil(n / 16) === 0 || idx === n - 1) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '10px Consolas, monospace';
+      ctx.fillText(`#${e.seq}`, x - 8, H - 6);
+    }
+  });
+
+  // Cumulative USD line
+  ctx.strokeStyle = '#22c55e';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  tl.forEach((e, idx) => {
+    const x = xAt(idx);
+    const y = padT + plotH - (e.cumUsd / maxCum) * plotH;
+    if (idx === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
+$('btnResetCost').addEventListener('click', () => api('/api/usage/reset', {}).catch(() => {}));
 
 $('btnSimPerturb').addEventListener('click', () =>
   api('/api/config', { simTilt: { roll: 8.2, pitch: -6.1 } }).catch((e) => alert(e.message))

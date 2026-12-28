@@ -115,7 +115,7 @@ function buildFastDecisionInput({
   };
 }
 
-function parseSystem2Response(raw, { model, latencyMs, engine, meta }) {
+function parseSystem2Response(raw, { model, latencyMs, engine, meta, inputRatePer1MUsd = 0.15 }) {
   const answers = raw?.answers || {};
   const goalAns = answers.goal_reached || {};
   const safeAns = answers.is_safe || {};
@@ -144,6 +144,13 @@ function parseSystem2Response(raw, { model, latencyMs, engine, meta }) {
     };
   });
 
+  const u = raw?.usage || {};
+  const tokensIn = Number(u.total_input_tokens ?? u.prompt_token_count ?? u.total_tokens ?? 0);
+  const tokensOut = Number(u.total_output_tokens ?? 0);
+  const totalTokens = Number(u.total_tokens ?? (tokensIn + tokensOut));
+  const isMock = engine === 'mock-dry-run';
+  const costUsd = isMock ? 0 : (tokensIn * inputRatePer1MUsd) / 1e6;
+
   return {
     engine,
     model,
@@ -165,6 +172,14 @@ function parseSystem2Response(raw, { model, latencyMs, engine, meta }) {
     },
     motors,
     usage: raw?.usage || null,
+    costInfo: {
+      usd: Number(costUsd.toFixed(6)),
+      exact: isMock,
+      tokensIn,
+      tokensOut,
+      totalTokens,
+      pricingNote: isMock ? 'sim' : `est@$${inputRatePer1MUsd}/1M`,
+    },
   };
 }
 
