@@ -540,10 +540,11 @@ async function runSingleMuseStep(signal = null) {
   let summary = act.type;
   for (const m of state.motors) m.lastMm = 0;
 
-  if (res.decision.done || act.type === 'done') {
-    addLog('ok', `[Muse Ember #${nextStep} · ${res.latencyMs}ms · $${res.costInfo.usd.toFixed(5)}] DONE — ${res.decision.thought}`);
+  if (res.decision.done || act.type === 'done' || act.type === 'wait') {
+    addLog('ok', `[${res.model} #${nextStep} · ${res.latencyMs}ms · $${res.costInfo.usd.toFixed(5)}] HOLD/OBSERVE — ${res.decision.thought}`);
+    await sleep(state.mode === 'SIM' ? 120 : 450);
     emitState();
-    return { done: true, res };
+    return { done: false, res };
   }
 
   state.phase = 'ACTING';
@@ -635,18 +636,23 @@ async function runAgentLoop() {
 
   try {
     await probeAllTensions(signal).catch(() => {});
-    while (state.running && !signal.aborted && state.agent.stepCount < config.maxSteps) {
-      const r = await runSingleMuseStep(signal);
-      if (r.done) {
-        state.phase = 'DONE';
-        break;
+    // Continuous never-stopping optimization loop: runs & improvises forever until user clicks Stop or Spacebar E-Stop!
+    while (state.running && !signal.aborted) {
+      try {
+        await runSingleMuseStep(signal);
+      } catch (stepErr) {
+        if (signal.aborted || stepErr.name === 'AbortError' || stepErr.aborted) throw stepErr;
+        state.agent.lastError = stepErr.message;
+        addLog('warn', `Transient step error (${stepErr.message}) — retrying automatically in 1.5s...`);
+        emitState();
+        await sleep(1500);
       }
     }
-    if (state.phase !== 'DONE') state.phase = signal.aborted ? 'STOPPED' : 'DONE';
+    state.phase = 'STOPPED';
   } catch (err) {
     if (signal.aborted || err.name === 'AbortError' || err.aborted) {
       state.phase = 'STOPPED';
-      addLog('warn', 'Muse Ember loop stopped.');
+      addLog('warn', 'Continuous control loop stopped by user.');
     } else {
       state.phase = 'ERROR';
       state.agent.lastError = err.message;
