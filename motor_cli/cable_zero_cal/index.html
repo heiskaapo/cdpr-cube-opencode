@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CDPR 8-Cable StallGuard4 Zeroing & Centering Calibrator</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot" id="statusDot"></div>
+      <div>
+        <h1>CDPR 8-Cable StallGuard4 Auto-Calibrator</h1>
+        <p class="subtitle">Zero each cable at its hook (unrestricted) → Center &amp; Level → Tighten all 8</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div class="mode-switch" title="Switch between LIVE hardware and Physics Simulator (disconnect first)">
+        <button id="btnModeLive" class="seg-btn active">LIVE</button>
+        <button id="btnModeSim" class="seg-btn">SIM</button>
+      </div>
+      <button id="btnConnect" class="btn btn-secondary">Connect Boards</button>
+      <button id="btnDisconnect" class="btn btn-ghost" disabled>Release &amp; Disconnect</button>
+      <button id="btnEstop" class="btn btn-estop" title="Shortcut: Spacebar">EMERGENCY STOP</button>
+    </div>
+  </header>
+
+  <section class="status-banner" id="statusBanner">
+    <span class="phase-pill" id="phasePill">IDLE</span>
+    <span class="status-msg" id="statusMsg">Connecting to server...</span>
+    <span class="imu-pill" id="imuPill">IMU: checking...</span>
+  </section>
+
+  <main class="grid">
+    <!-- Left Column: Visual Box + Live StallGuard Chart -->
+    <section class="card visual-card">
+      <div class="card-head">
+        <h2>Box &amp; Cradle Live Schematic</h2>
+        <span class="pose-readout" id="poseReadout">Pose: [0.0, 0.0, 132.5] mm · Rot: [0.0°, 0.0°, 0.0°]</span>
+      </div>
+      <div class="svg-split">
+        <div class="svg-box">
+          <div class="svg-label">Top View (X / Y)</div>
+          <svg id="svgTop" viewBox="-155 -200 310 400"></svg>
+        </div>
+        <div class="svg-box">
+          <div class="svg-label">Front Elevation (X / Z)</div>
+          <svg id="svgSide" viewBox="-155 -30 310 330"></svg>
+        </div>
+      </div>
+
+      <div class="sg-panel">
+        <div class="sg-head">
+          <h3>Live TMC2209 StallGuard4 Telemetry</h3>
+          <span id="sgMeta" class="muted">Idle — start zeroing to stream SG_RESULT</span>
+        </div>
+        <canvas id="sgChart" width="640" height="140"></canvas>
+      </div>
+    </section>
+
+    <!-- Right Column: Controls + Tuning -->
+    <section class="card controls-card">
+      <div class="card-head">
+        <h2>Calibration Controls</h2>
+        <span class="muted">Order: BOT ring → TOP ring → Center → Tighten</span>
+      </div>
+
+      <div class="primary-actions">
+        <button id="btnStartFull" class="btn btn-primary btn-lg">Start Full 8-Cable Calibration</button>
+        <div class="secondary-row">
+          <button id="btnCenterOnly" class="btn btn-secondary">Center &amp; Level</button>
+          <button id="btnTightenOnly" class="btn btn-secondary">Tighten All 8</button>
+          <button id="btnHoldAll" class="btn btn-ghost">Lock All</button>
+          <button id="btnFreeAll" class="btn btn-ghost">Free All</button>
+        </div>
+      </div>
+
+      <div class="params-grid">
+        <label>Pull Speed (Hz)
+          <input id="cfgPullRate" type="number" min="300" max="1800" step="50" value="650" />
+        </label>
+        <label>Pull IRUN (6–22)
+          <input id="cfgPullIrun" type="number" min="6" max="22" step="1" value="12" />
+        </label>
+        <label>Hold IHOLD (8–24)
+          <input id="cfgIhold" type="number" min="8" max="24" step="1" value="16" />
+        </label>
+        <label>Hook Length (mm)
+          <input id="cfgHookOffset" type="number" min="0" max="25" step="1" value="0" />
+        </label>
+        <label>Slack Margin (mm)
+          <input id="cfgSlackMargin" type="number" min="20" max="120" step="5" value="65" />
+        </label>
+        <label>Center Z (mm)
+          <input id="cfgCenterZ" type="number" min="40" max="230" step="2.5" value="132.5" />
+        </label>
+        <label>Tighten Rounds
+          <input id="cfgTightenRounds" type="number" min="0" max="3" step="1" value="2" />
+        </label>
+        <label>Adaptive SG Drop
+          <input id="cfgAdaptiveRatio" type="number" min="0.35" max="0.80" step="0.05" value="0.55" />
+        </label>
+      </div>
+
+      <div class="toggles-row">
+        <label class="chk"><input id="cfgAdaptiveSg" type="checkbox" checked /> Adaptive SG drop guard</label>
+        <label class="chk"><input id="cfgImuLevel" type="checkbox" checked /> Phone IMU level check (:8789)</label>
+        <button id="btnApplyCfg" class="btn btn-ghost btn-sm">Apply Settings</button>
+      </div>
+
+      <div class="safety-note">
+        <strong>Unrestricted-motion policy:</strong> Already-zeroed cables stay <b>HOLD ON</b> and pre-pay-out to exact geometric clearance before every pull; unzeroed cables co-pay-out synchronously (capped) then freewheel so zero cables ever snag or restrict movement. After centering, all 8 motors remain <b>LOCKED</b> until you click <i>Release &amp; Disconnect</i>.
+      </div>
+    </section>
+
+    <!-- Full-Width 8-Cable Table -->
+    <section class="card table-card">
+      <div class="card-head">
+        <h2>8-Cable Zeroing &amp; Tension Status</h2>
+        <span class="muted">Per-motor SG threshold is editable before running</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Motor</th>
+              <th>Corner</th>
+              <th>Board / Port</th>
+              <th>UART</th>
+              <th>SG Thresh</th>
+              <th>Live / Trip SG</th>
+              <th>Pulled to Hook</th>
+              <th>Tracked Length</th>
+              <th>Center Target</th>
+              <th>Tighten Trim</th>
+              <th>State</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="cableTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Full-Width Event Log -->
+    <section class="card log-card">
+      <div class="card-head">
+        <h2>Calibration Event Log</h2>
+        <span class="muted">Press [Space] anywhere for Emergency Stop</span>
+      </div>
+      <div id="logBox" class="log-box"></div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

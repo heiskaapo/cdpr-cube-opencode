@@ -22,3 +22,4 @@ fp-info-cache
 
 /motor_cli/down_camera.local.json
 /motor_cli/decision_leveler/history.jsonl
+/motor_cli/cable_zero_cal/last_calibration.json
