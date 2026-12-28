@@ -9,16 +9,16 @@ const { clamp, sgToTensionPct, tensionPctToTargetSg } = require('./teleop_contro
 
 const PAIR_SETS = {
   diagonal: [
-    { index: 1, name: 'Pair 1 (TOP_FL ↔ BOT_BR)', aCorner: 'TOP_FL', bCorner: 'BOT_BR' },
-    { index: 2, name: 'Pair 2 (TOP_FR ↔ BOT_BL)', aCorner: 'TOP_FR', bCorner: 'BOT_BL' },
-    { index: 3, name: 'Pair 3 (TOP_BR ↔ BOT_FL)', aCorner: 'TOP_BR', bCorner: 'BOT_FL' },
-    { index: 4, name: 'Pair 4 (TOP_BL ↔ BOT_FR)', aCorner: 'TOP_BL', bCorner: 'BOT_FR' },
+    { index: 1, name: 'Pair 1 (M1 TOP_BR ↔ M5 BOT_FL)', aCorner: 'TOP_BR', bCorner: 'BOT_FL' },
+    { index: 2, name: 'Pair 2 (M2 BOT_BR ↔ M6 TOP_FL)', aCorner: 'BOT_BR', bCorner: 'TOP_FL' },
+    { index: 3, name: 'Pair 3 (M3 BOT_BL ↔ M7 TOP_FR)', aCorner: 'BOT_BL', bCorner: 'TOP_FR' },
+    { index: 4, name: 'Pair 4 (M4 TOP_BL ↔ M8 BOT_FR)', aCorner: 'TOP_BL', bCorner: 'BOT_FR' },
   ],
   corner: [
     { index: 1, name: 'Pair 1 BR (TOP_BR ↔ BOT_BR)', aCorner: 'TOP_BR', bCorner: 'BOT_BR' },
     { index: 2, name: 'Pair 2 BL (TOP_BL ↔ BOT_BL)', aCorner: 'TOP_BL', bCorner: 'BOT_BL' },
-    { index: 3, name: 'Pair 3 FR (TOP_FR ↔ BOT_FR)', aCorner: 'TOP_FR', bCorner: 'BOT_FR' },
-    { index: 4, name: 'Pair 4 FL (TOP_FL ↔ BOT_FL)', aCorner: 'TOP_FL', bCorner: 'BOT_FL' },
+    { index: 3, name: 'Pair 3 FL (TOP_FL ↔ BOT_FL)', aCorner: 'TOP_FL', bCorner: 'BOT_FL' },
+    { index: 4, name: 'Pair 4 FR (TOP_FR ↔ BOT_FR)', aCorner: 'TOP_FR', bCorner: 'BOT_FR' },
   ],
 };
 

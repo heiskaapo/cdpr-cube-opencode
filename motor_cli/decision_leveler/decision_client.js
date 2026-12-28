@@ -12,16 +12,52 @@ const path = require('node:path');
 const DECISIONS_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/decisions';
 const DEFAULT_MODEL = 'gemini-decision-2';
 
-const MOTOR_SPECS = [
-  { id: 1, corner: 'TOP_BR', layer: 'TOP', xSign: +1, ySign: +1, label: 'Top Back-Right' },
-  { id: 2, corner: 'BOT_BR', layer: 'BOT', xSign: +1, ySign: +1, label: 'Bottom Back-Right' },
-  { id: 3, corner: 'BOT_BL', layer: 'BOT', xSign: -1, ySign: +1, label: 'Bottom Back-Left' },
-  { id: 4, corner: 'TOP_BL', layer: 'TOP', xSign: -1, ySign: +1, label: 'Top Back-Left' },
-  { id: 5, corner: 'BOT_FR', layer: 'BOT', xSign: +1, ySign: -1, label: 'Bottom Front-Right' },
-  { id: 6, corner: 'TOP_FR', layer: 'TOP', xSign: +1, ySign: -1, label: 'Top Front-Right' },
-  { id: 7, corner: 'BOT_FL', layer: 'BOT', xSign: -1, ySign: -1, label: 'Bottom Front-Left' },
-  { id: 8, corner: 'TOP_FL', layer: 'TOP', xSign: -1, ySign: -1, label: 'Top Front-Left' },
+const CORNER_META = {
+  TOP_FL: { layer: 'TOP', xSign: -1, ySign: -1, label: 'Top Front-Left' },
+  TOP_FR: { layer: 'TOP', xSign: +1, ySign: -1, label: 'Top Front-Right' },
+  TOP_BR: { layer: 'TOP', xSign: +1, ySign: +1, label: 'Top Back-Right' },
+  TOP_BL: { layer: 'TOP', xSign: -1, ySign: +1, label: 'Top Back-Left' },
+  BOT_FL: { layer: 'BOT', xSign: -1, ySign: -1, label: 'Bottom Front-Left' },
+  BOT_FR: { layer: 'BOT', xSign: +1, ySign: -1, label: 'Bottom Front-Right' },
+  BOT_BR: { layer: 'BOT', xSign: +1, ySign: +1, label: 'Bottom Back-Right' },
+  BOT_BL: { layer: 'BOT', xSign: -1, ySign: +1, label: 'Bottom Back-Left' },
+};
+
+const FALLBACK_MOTOR_SPECS = [
+  { id: 1, corner: 'TOP_BR', ...CORNER_META.TOP_BR },
+  { id: 2, corner: 'BOT_BR', ...CORNER_META.BOT_BR },
+  { id: 3, corner: 'BOT_BL', ...CORNER_META.BOT_BL },
+  { id: 4, corner: 'TOP_BL', ...CORNER_META.TOP_BL },
+  { id: 5, corner: 'BOT_FL', ...CORNER_META.BOT_FL },
+  { id: 6, corner: 'TOP_FL', ...CORNER_META.TOP_FL },
+  { id: 7, corner: 'TOP_FR', ...CORNER_META.TOP_FR },
+  { id: 8, corner: 'BOT_FR', ...CORNER_META.BOT_FR },
 ];
+
+function loadMotorSpecsFromBoardsJson() {
+  try {
+    const cfgPath = path.resolve(__dirname, '..', 'boards.json');
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    const list = [];
+    for (const b of raw.boards || []) {
+      const bNum = Number(b.board);
+      for (const m of b.motors || []) {
+        const ch = Number(m.ch);
+        const id = (bNum - 1) * 2 + ch;
+        const corner = String(m.corner || '').toUpperCase();
+        const meta = CORNER_META[corner] || { layer: corner.startsWith('TOP') ? 'TOP' : 'BOT', xSign: 0, ySign: 0, label: corner };
+        list.push({ id, corner, ...meta });
+      }
+    }
+    if (list.length === 8) {
+      list.sort((a, b) => a.id - b.id);
+      return list;
+    }
+  } catch {}
+  return FALLBACK_MOTOR_SPECS.map((m) => ({ ...m }));
+}
+
+const MOTOR_SPECS = loadMotorSpecsFromBoardsJson();
 
 const ENV_PATHS = [
   path.join(__dirname, '.env'),

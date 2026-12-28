@@ -971,11 +971,13 @@ const server = http.createServer(async (req, res) => {
       const raw = JSON.parse(fs.readFileSync(BOARDS_CONFIG_PATH, 'utf8'));
       let found = null;
       for (const b of raw.boards || []) {
+        const bNum = Number(b.board);
         for (const mot of b.motors || []) {
-          if (Number(mot.id) === motorId) {
+          const id = (bNum - 1) * 2 + Number(mot.ch);
+          if (id === motorId) {
             mot.reelDir = Number(mot.reelDir) === -1 ? 1 : -1;
             mot.dirVerified = true;
-            found = { id: mot.id, pulley: mot.pulley, reelDir: mot.reelDir };
+            found = { id, pulley: mot.corner, reelDir: mot.reelDir };
           }
         }
       }
