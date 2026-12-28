@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CDPR Dual-System AI Controller — Muse Ember + Gemini Decisions 2</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="dot" id="statusDot"></div>
+      <div>
+        <h1>CDPR Dual-System Controller</h1>
+        <p class="sub"><b>System 1:</b> Meta Muse Ember (long-horizon orchestrator) → <b>System 2:</b> Gemini Decisions 2 (fast motor choices)</p>
+      </div>
+    </div>
+    <div class="actions">
+      <div class="seg">
+        <button id="btnSim" class="seg-btn active">SIM</button>
+        <button id="btnLive" class="seg-btn">LIVE</button>
+      </div>
+      <button id="btnArm" class="btn btn-warn" hidden>ARM LIVE</button>
+      <button id="btnFree" class="btn btn-ghost" title="Release motors to tension cradle in center by hand">Free (Hand Tension)</button>
+      <button id="btnMarkCenter" class="btn btn-accent" title="Lock all 8 motors & anchor starting pose from live IMU">Mark Tensioned Center</button>
+      <button id="btnEstop" class="btn btn-estop" title="Shortcut: Spacebar">EMERGENCY STOP</button>
+    </div>
+  </header>
+
+  <section class="banner">
+    <span id="phasePill" class="pill">IDLE</span>
+    <span id="anchorPill" class="pill muted-pill">Start: not anchored yet</span>
+    <span id="imuPill" class="pill">IMU: Roll 0.0° · Pitch 0.0°</span>
+    <span id="posePill" class="pill mono">Pose: [0.0, 0.0, 132.5] mm</span>
+    <span id="phoneLink" class="phone-link"></span>
+  </section>
+
+  <main class="grid">
+    <!-- SYSTEM 1: MUSE EMBER ORCHESTRATOR -->
+    <section class="card sys1-card">
+      <div class="card-head">
+        <h2>System 1 — Muse Ember Orchestrator (Long Horizon)</h2>
+        <span id="s1Meta" class="badge">Idle</span>
+      </div>
+
+      <label class="field-label">High-Level Robot Goal
+        <textarea id="goalInput" rows="2">Level the cradle flat and hold center</textarea>
+      </label>
+
+      <div class="presets">
+        <button class="chip" data-goal="Level the cradle flat and hold center">Level Flat</button>
+        <button class="chip" data-goal="Move 25 mm right while keeping level">Move +25mm Right</button>
+        <button class="chip" data-goal="Lift 25 mm up and keep level">Lift +25mm Up</button>
+        <button class="chip" data-goal="Tilt +8 deg roll then return flat">Tilt +8° Roll → Flat</button>
+        <button class="chip" data-goal="Trace a small 20 mm square while keeping level">20mm Square</button>
+      </div>
+
+      <div class="engine-row">
+        <label>System 1 Engine
+          <select id="selS1">
+            <option value="muse-ember-openrouter">Muse Ember 1.1 (OpenRouter Live)</option>
+            <option value="muse-ember-sim">Muse Ember (Offline Sim)</option>
+          </select>
+        </label>
+        <label>System 2 Engine
+          <select id="selS2">
+            <option value="gemini-decision-2">Gemini Decisions 2 (Live API)</option>
+            <option value="mock-dry-run">Gemini Decisions 2 (Dry-Run Sim)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="run-buttons">
+        <button id="btnStart" class="btn btn-primary">Start Dual-System Loop</button>
+        <button id="btnReplan" class="btn btn-secondary">Plan Questions Only</button>
+        <button id="btnStep" class="btn btn-secondary">1 Fast Tick</button>
+        <button id="btnStop" class="btn btn-ghost" disabled>Stop</button>
+      </div>
+
+      <div class="plan-box">
+        <div class="plan-row"><span class="k">Plan:</span> <span id="planSummary">—</span></div>
+        <div class="plan-row"><span class="k">Active Subgoal:</span> <b id="subgoalDesc">—</b></div>
+        <div class="plan-row mono"><span class="k">Target:</span> <span id="subgoalTarget">—</span></div>
+        <div class="plan-row"><span class="k">Completed Phases:</span> <span id="completedList">none</span></div>
+      </div>
+
+      <details class="q-inspector" open>
+        <summary>Multiple-Choice Questions Authored for Gemini Decisions 2 (<span id="qCount">0</span>)</summary>
+        <pre id="questionsPreview" class="q-pre">Click "Plan Questions Only" or "Start Dual-System Loop" to inspect Muse Ember's generated multiple-choice questions.</pre>
+      </details>
+    </section>
+
+    <!-- SYSTEM 2: GEMINI DECISIONS 2 FAST LOOP -->
+    <section class="card sys2-card">
+      <div class="card-head">
+        <h2>System 2 — Gemini Decisions 2 (High-Frequency Motor Loop)</h2>
+        <span id="s2Meta" class="badge">0 ticks</span>
+      </div>
+
+      <div class="gauges">
+        <div class="gauge">
+          <div class="g-label">goal_reached (noul)</div>
+          <div class="g-val" id="gGoal">—</div>
+        </div>
+        <div class="gauge">
+          <div class="g-label">is_safe (noul)</div>
+          <div class="g-val" id="gSafe">—</div>
+        </div>
+        <div class="gauge">
+          <div class="g-label">step_scale (0–3)</div>
+          <div class="g-val" id="gScale">—</div>
+        </div>
+        <div class="gauge">
+          <div class="g-label">Decision Latency</div>
+          <div class="g-val" id="gLatency">—</div>
+        </div>
+      </div>
+
+      <div class="motors-grid" id="motorsGrid"></div>
+
+      <div class="sensor-strip">
+        <div class="cam-box">
+          <img id="camImg" src="/api/frame.jpg" alt="Cradle camera" />
+          <div class="cam-cap" id="camCap">Camera</div>
+        </div>
+        <div class="keys-box">
+          <h3>API Keys &amp; Sim Tilt</h3>
+          <div class="key-status">
+            <span id="kOrBadge" class="kbadge">OpenRouter: —</span>
+            <span id="kGemBadge" class="kbadge">Gemini: —</span>
+          </div>
+          <input id="inpOrKey" type="password" placeholder="OPENROUTER_API_KEY (saved to local .env)" />
+          <input id="inpGemKey" type="password" placeholder="GEMINI_API_KEY (saved to local .env)" />
+          <div class="key-btns">
+            <button id="btnSaveKeys" class="btn btn-secondary btn-sm">Save Keys to .env</button>
+            <button id="btnSimPerturb" class="btn btn-ghost btn-sm" title="SIM only: disturb tilt to test recovery">SIM Tilt +8°/-6°</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- EVENT LOG -->
+    <section class="card log-card">
+      <div class="card-head">
+        <h2>Dual-System Execution Trace</h2>
+        <span class="muted">Spacebar = Emergency Stop · Tension cradle manually in center → Mark Tensioned Center → Start</span>
+      </div>
+      <div id="logBox" class="log-box"></div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

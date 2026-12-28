@@ -1,0 +1,278 @@
+'use strict';
+
+// System 2 (Fast / High-Frequency Motor Decision Loop): Google Gemini Decisions 2 API.
+// Evaluates the dynamic multiple-choice `decisionQuestions` authored by System 1 (Muse Ember)
+// against live multimodal input (downward phone camera JPEG + live IMU + exact cable deltas)
+// in a single prefill pass (0 output tokens) and selects which motors to run (`reel_in` / `let_out` / `hold`).
+
+const {
+  DECISIONS_ENDPOINT,
+  DEFAULT_MODEL,
+  MOTOR_SPECS,
+  resolveApiKey,
+  cornerHeightDeltaMm,
+} = require('../decision_leveler/decision_client');
+const { loadKinematicsConfig, inverseKinematics, clamp } = require('../cdpr_kinematics');
+
+const KIN_CFG = loadKinematicsConfig();
+
+// Compute exact per-motor desired reel-in delta (mm) from current pose/IMU to System 1's subgoal pose/rot.
+// Positive `desiredReelInMm` => shorten cable (`reel_in`); negative => lengthen cable (`let_out`).
+function computeSubgoalCableDeltas(curPoseMm, curRotDeg, targetPoseMm, targetRotDeg) {
+  const ikCur = inverseKinematics({ pos: curPoseMm, rot: curRotDeg }, KIN_CFG);
+  const ikTgt = inverseKinematics({ pos: targetPoseMm, rot: targetRotDeg }, KIN_CFG);
+  const out = {};
+  for (const m of MOTOR_SPECS) {
+    const curL = ikCur[m.corner].lengthMm;
+    const tgtL = ikTgt[m.corner].lengthMm;
+    out[m.corner] = {
+      motorId: m.id,
+      curLenMm: Number(curL.toFixed(2)),
+      targetLenMm: Number(tgtL.toFixed(2)),
+      desiredReelInMm: Number((curL - tgtL).toFixed(2)), // + = reel_in, - = let_out
+    };
+  }
+  return out;
+}
+
+function buildFastDecisionInput({
+  plan,
+  poseMm,
+  imu,
+  vision,
+  imageBase64,
+  imageMimeType = 'image/jpeg',
+  recentTicks = [],
+}) {
+  const roll = Number(imu?.roll ?? 0);
+  const pitch = Number(imu?.pitch ?? 0);
+  const yaw = Number(imu?.yaw ?? 0);
+  const gx = Number(imu?.gx ?? 0);
+  const gy = Number(imu?.gy ?? 0);
+  const gz = Number(imu?.gz ?? 9.81);
+  const rx = Number(imu?.rx ?? 0);
+  const ry = Number(imu?.ry ?? 0);
+  const rz = Number(imu?.rz ?? 0);
+
+  const curPose = poseMm || [0, 0, 132.5];
+  const curRot = [roll, pitch, 0];
+  const tgtPose = plan.targetPoseMm || [0, 0, 132.5];
+  const tgtRot = plan.targetRotDeg || [0, 0, 0];
+  const deltas = computeSubgoalCableDeltas(curPose, curRot, tgtPose, tgtRot);
+  const cornerZ = cornerHeightDeltaMm(roll, pitch);
+
+  const posErrMm = [
+    Number((tgtPose[0] - curPose[0]).toFixed(2)),
+    Number((tgtPose[1] - curPose[1]).toFixed(2)),
+    Number((tgtPose[2] - curPose[2]).toFixed(2)),
+  ];
+  const rotErrDeg = [
+    Number((tgtRot[0] - roll).toFixed(2)),
+    Number((tgtRot[1] - pitch).toFixed(2)),
+    Number((tgtRot[2] - 0).toFixed(2)),
+  ];
+
+  const motorLines = MOTOR_SPECS.map((m) => {
+    const d = deltas[m.corner];
+    const hint = d.desiredReelInMm > 0.8 ? 'wants reel_in' : d.desiredReelInMm < -0.8 ? 'wants let_out' : 'near target -> hold';
+    return `  M${m.id} (${m.corner}, ${m.layer}): cur=${d.curLenMm}mm target=${d.targetLenMm}mm desired_reel_in_mm=${d.desiredReelInMm >= 0 ? '+' : ''}${d.desiredReelInMm}mm (${hint})`;
+  }).join('\n');
+
+  const hist = recentTicks.slice(-3).map((t) =>
+    `  tick#${t.tick}: roll=${t.rollDeg.toFixed(1)}° pitch=${t.pitchDeg.toFixed(1)}° pose=[${t.poseMm.join(',')}] moved=${t.movedSummary || 'none'}`
+  ).join('\n');
+
+  const textContext = [
+    'CDPR SYSTEM 2 FAST MOTOR DECISION TICK (executing multiple-choice questions authored by System 1 Muse Ember).',
+    `ACTIVE SUBGOAL (${plan.subgoalId}): ${plan.subgoalDescription}`,
+    `TARGET POSE: [${tgtPose.join(', ')}] mm | TARGET ROT: [roll=${tgtRot[0]}°, pitch=${tgtRot[1]}°, yaw=${tgtRot[2]}°]`,
+    `CURRENT POSE: [${curPose.map((v) => Number(v).toFixed(1)).join(', ')}] mm`,
+    `POSE ERROR (target - cur): [${posErrMm.join(', ')}] mm (norm=${Math.hypot(...posErrMm).toFixed(2)} mm)`,
+    `ROT ERROR (target - cur): [dRoll=${rotErrDeg[0]}°, dPitch=${rotErrDeg[1]}°]`,
+    '',
+    'LIVE IMU TELEMETRY:',
+    `  rollDeg=${roll.toFixed(2)}°, pitchDeg=${pitch.toFixed(2)}°, yawDeg=${yaw.toFixed(1)}°`,
+    `  gravity=(${gx.toFixed(3)}, ${gy.toFixed(3)}, ${gz.toFixed(3)}) m/s^2 | gyro=(${rx.toFixed(2)}, ${ry.toFixed(2)}, ${rz.toFixed(2)}) deg/s`,
+    `  cornerZ vs center (mm): FL=${cornerZ.FL}, FR=${cornerZ.FR}, BL=${cornerZ.BL}, BR=${cornerZ.BR}`,
+    vision && vision.ok
+      ? `  downward CV tracker: angleDeg=${Number(vision.angleDeg || 0).toFixed(2)}, centerY=${Number(vision.centerY || 0.5).toFixed(3)}, widthPx=${Math.round(vision.widthPx || 0)}`
+      : '  downward camera: inspect attached JPEG image if present.',
+    '',
+    'PER-MOTOR EXACT CABLE DELTAS (+desired_reel_in_mm = reel_in, - = let_out, |val|<=0.8 = hold):',
+    motorLines,
+    hist ? `\nRECENT TICKS:\n${hist}` : '',
+  ].filter(Boolean).join('\n');
+
+  const input = [{ type: 'text', text: textContext }];
+  if (imageBase64) {
+    input.push({ type: 'image', data: imageBase64, mime_type: imageMimeType });
+  }
+
+  return {
+    input,
+    questions: plan.decisionQuestions,
+    meta: { deltas, posErrMm, rotErrDeg, hasImage: Boolean(imageBase64) },
+  };
+}
+
+function parseSystem2Response(raw, { model, latencyMs, engine, meta }) {
+  const answers = raw?.answers || {};
+  const goalAns = answers.goal_reached || {};
+  const safeAns = answers.is_safe || {};
+  const scaleAns = answers.step_scale || {};
+
+  const motors = MOTOR_SPECS.map((m) => {
+    const key = `motor_M${m.id}_${m.corner}`;
+    const ans = answers[key] || {};
+    const probs = ans.probabilities || {};
+    const choice = ans.choice || 'hold';
+    const choiceProb = Number(probs[choice] ?? ans.confidence ?? 0);
+    return {
+      id: m.id,
+      corner: m.corner,
+      layer: m.layer,
+      label: m.label,
+      choice,
+      confidence: Number(ans.confidence ?? choiceProb ?? 0),
+      choiceProb,
+      desiredReelInMm: meta.deltas[m.corner]?.desiredReelInMm ?? 0,
+      probabilities: {
+        reel_in: Number(probs.reel_in ?? 0),
+        hold: Number(probs.hold ?? 0),
+        let_out: Number(probs.let_out ?? 0),
+      },
+    };
+  });
+
+  return {
+    engine,
+    model,
+    latencyMs,
+    hasImage: meta.hasImage,
+    posErrMm: meta.posErrMm,
+    rotErrDeg: meta.rotErrDeg,
+    goalReached: {
+      prob: Number(goalAns.noul ?? 0),
+      confidence: Number(goalAns.confidence ?? 0),
+    },
+    isSafe: {
+      prob: Number(safeAns.noul ?? 1),
+      confidence: Number(safeAns.confidence ?? 0),
+    },
+    stepScale: {
+      score: Number(scaleAns.score ?? 0),
+      confidence: Number(scaleAns.confidence ?? 0),
+    },
+    motors,
+    usage: raw?.usage || null,
+  };
+}
+
+async function callSystem2Decision2(params) {
+  const apiKey = resolveApiKey(params.apiKey);
+  if (!apiKey) {
+    const err = new Error('Missing GEMINI_API_KEY for System 2 (Gemini Decisions 2 API).');
+    err.code = 'missing_gemini_key';
+    throw err;
+  }
+  const model = params.model || DEFAULT_MODEL;
+  const { input, questions, meta } = buildFastDecisionInput(params);
+  const t0 = Date.now();
+  const res = await fetch(DECISIONS_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify({ model, input, questions }),
+    signal: params.signal || AbortSignal.timeout(12000),
+  });
+  const latencyMs = Date.now() - t0;
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+
+  if (!res.ok) {
+    const apiMsg = json?.error?.message || text.slice(0, 300) || `HTTP ${res.status}`;
+    const err = new Error(apiMsg);
+    err.status = res.status;
+    throw err;
+  }
+
+  return parseSystem2Response(json, {
+    model,
+    latencyMs,
+    engine: 'gemini-decision-2',
+    meta,
+  });
+}
+
+// Offline System 2 evaluator returning the exact v1beta/decisions schema for the active Muse Ember questions
+function evaluateMockSystem2(params) {
+  const t0 = Date.now();
+  const { meta } = buildFastDecisionInput(params);
+  const plan = params.plan;
+  const cp = plan.controlParams || {};
+  const tolDeg = Number(cp.toleranceDeg ?? 1.5);
+  const tolMm = Number(cp.toleranceMm ?? 4.0);
+  const topOnly = Boolean(cp.topOnly);
+  const gz = Number(params.imu?.gz ?? 9.81);
+
+  const posErrNorm = Math.hypot(...meta.posErrMm);
+  const maxRotErr = Math.max(Math.abs(meta.rotErrDeg[0]), Math.abs(meta.rotErrDeg[1]));
+  const reached = posErrNorm <= tolMm && maxRotErr <= tolDeg;
+  const safe = gz > 2.0 && maxRotErr < 45;
+
+  const goalProb = reached ? 0.95 : (posErrNorm <= tolMm * 1.4 && maxRotErr <= tolDeg * 1.4) ? 0.42 : 0.04;
+  const safeProb = safe ? 0.98 : 0.05;
+  const maxCableErr = Math.max(...Object.values(meta.deltas).map((d) => Math.abs(d.desiredReelInMm)));
+  const rawScore = reached ? 0.1 : clamp(maxCableErr / 4.5, 0.5, 3.0);
+
+  const answers = {
+    goal_reached: { type: 'noul', noul: Number(goalProb.toFixed(3)), confidence: 0.94 },
+    is_safe: { type: 'noul', noul: Number(safeProb.toFixed(3)), confidence: 0.96 },
+    step_scale: { type: 'score', score: Number(rawScore.toFixed(2)), confidence: 0.91 },
+  };
+
+  for (const m of MOTOR_SPECS) {
+    const dMm = meta.deltas[m.corner].desiredReelInMm;
+    let choice = 'hold';
+    let probs = { reel_in: 0.04, hold: 0.92, let_out: 0.04 };
+
+    if (safe && !reached && !(topOnly && m.layer === 'BOT') && Math.abs(dMm) > 0.7) {
+      const pWin = clamp(0.66 + Math.min(0.31, Math.abs(dMm) / 10), 0.66, 0.97);
+      const pHold = Math.max(0.02, (1 - pWin) * 0.78);
+      const pOpp = Math.max(0.01, 1 - pWin - pHold);
+      if (dMm > 0) {
+        choice = 'reel_in';
+        probs = { reel_in: Number(pWin.toFixed(3)), hold: Number(pHold.toFixed(3)), let_out: Number(pOpp.toFixed(3)) };
+      } else {
+        choice = 'let_out';
+        probs = { reel_in: Number(pOpp.toFixed(3)), hold: Number(pHold.toFixed(3)), let_out: Number(pWin.toFixed(3)) };
+      }
+    }
+    answers[`motor_M${m.id}_${m.corner}`] = {
+      type: 'choice',
+      choice,
+      probabilities: probs,
+      confidence: Number(probs[choice].toFixed(3)),
+    };
+  }
+
+  return parseSystem2Response(
+    { answers, usage: { total_tokens: 0, total_input_tokens: 0, total_output_tokens: 0 } },
+    {
+      model: `${DEFAULT_MODEL} (mock-dry-run)`,
+      latencyMs: Math.max(1, Date.now() - t0),
+      engine: 'mock-dry-run',
+      meta,
+    }
+  );
+}
+
+module.exports = {
+  computeSubgoalCableDeltas,
+  buildFastDecisionInput,
+  callSystem2Decision2,
+  evaluateMockSystem2,
+};

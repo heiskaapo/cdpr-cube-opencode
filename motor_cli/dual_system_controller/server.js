@@ -1,0 +1,843 @@
+'use strict';
+
+// CDPR Dual-System AI Controller Server (:8794)
+//   - System 1 (Slow / Long-Horizon): Meta Muse Ember 1.1 (OpenRouter)
+//     Plans task phases and dynamically authors multiple-choice `decisionQuestions`
+//   - System 2 (Fast / High-Frequency): Google Gemini Decisions 2 API (`gemini-decision-2`)
+//     Runs fast motor-choice loop using System 1's questions + live Phone IMU + Camera
+//   - User-Assisted Start: User manually tensions cradle in center -> clicks
+//     "Mark Tensioned Center (Start Here)" -> locks all 8 motors & anchors starting pose from IMU!
+
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { RigProxy, sleep, clamp } = require('../live_agent/rig_proxy');
+const { loadKinematicsConfig, inverseKinematics } = require('../cdpr_kinematics');
+const { MOTOR_SPECS, resolveApiKey: resolveGeminiKey } = require('../decision_leveler/decision_client');
+const {
+  DEFAULT_OPENROUTER_MODEL,
+  resolveOpenRouterKey,
+  resolveOpenRouterModel,
+  callMuseEmberOrchestrator,
+  runMockMuseEmberOrchestrator,
+} = require('./orchestrator_client');
+const {
+  callSystem2Decision2,
+  evaluateMockSystem2,
+} = require('./decision_runner');
+
+const PORT = Number(process.env.CDPR_DUAL_PORT || 8794);
+const HOST = '127.0.0.1';
+const HUB_URL = (process.env.CDPR_HUB_URL || 'http://127.0.0.1:8789').replace(/\/+$/, '');
+const ROOT = __dirname;
+const LOCAL_ENV_PATH = path.join(ROOT, '.env');
+const PHONE_HUB_SCRIPT = path.resolve(ROOT, '..', 'phone_hub.js');
+const FALLBACK_FRAME_PATH = path.resolve(ROOT, '..', 'homing_frame.jpg');
+const HISTORY_PATH = path.join(ROOT, 'history.jsonl');
+const KIN_CFG = loadKinematicsConfig();
+
+const START_LIVE = process.argv.includes('--live');
+const NO_AUTO_HUB = process.argv.includes('--no-hub');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.jpg': 'image/jpeg',
+};
+
+let rig = new RigProxy({ sim: !START_LIVE });
+let hubProc = null;
+let runtimeOpenRouterKey = '';
+let runtimeGeminiKey = '';
+let loopAbort = null;
+const sseClients = new Set();
+
+const config = {
+  system1Engine: resolveOpenRouterKey() ? 'muse-ember-openrouter' : 'muse-ember-sim',
+  system1Model: resolveOpenRouterModel(),
+  system2Engine: 'mock-dry-run', // 'gemini-decision-2' | 'mock-dry-run'
+  system2Model: 'gemini-decision-2',
+  feedMmS: 16,
+  settleMs: 300,
+  minConfidence: 0.55,
+  maxTotalTicks: 60,
+  requireLiveImuInLiveMode: true,
+  centerPosMm: (KIN_CFG.homePos || [0, 0, 132.5]).slice(),
+};
+
+const state = {
+  mode: START_LIVE ? 'LIVE' : 'SIM',
+  armed: !START_LIVE,
+  rigConnected: false,
+  rigError: null,
+  running: false,
+  phase: 'IDLE', // IDLE | SYSTEM1_PLANNING | SYSTEM2_LOOP | MOVING | DONE | STOPPED | ERROR
+  userGoal: 'Level the cradle flat and hold center',
+  startAnchor: {
+    marked: false,
+    markedAt: null,
+    poseMm: (KIN_CFG.homePos || [0, 0, 132.5]).slice(),
+    startImu: null,
+  },
+  poseMm: (KIN_CFG.homePos || [0, 0, 132.5]).slice(),
+  rotDeg: [0, 0, 0],
+  cableLengthsMm: {},
+  simState: {
+    pos: [0, 0, 132.5],
+    roll: 6.8,
+    pitch: -5.4,
+    yaw: 0,
+  },
+  phone: {
+    hubOnline: false,
+    imuOnline: false,
+    camOnline: false,
+    camFps: 0,
+    sampleRateHz: 0,
+    tunnelUrl: null,
+    localUrl: null,
+    imuSource: 'sim',
+    camSource: 'none',
+    imu: { roll: 6.8, pitch: -5.4, yaw: 0, gx: 1.16, gy: -0.92, gz: 9.70, rx: 0, ry: 0, rz: 0 },
+    vision: null,
+  },
+  system1: {
+    replanCount: 0,
+    lastLatencyMs: null,
+    lastEngine: null,
+    lastModel: null,
+    activePlan: null,
+    completedSubgoals: [],
+    lastError: null,
+  },
+  system2: {
+    tickCount: 0,
+    subgoalTicks: 0,
+    reachedStreak: 0,
+    lastLatencyMs: null,
+    lastDecision: null,
+    lastError: null,
+  },
+  motors: MOTOR_SPECS.map((m) => ({
+    ...m,
+    choice: 'hold',
+    confidence: 0,
+    choiceProb: 0,
+    desiredReelInMm: 0,
+    probabilities: { reel_in: 0, hold: 1, let_out: 0 },
+    lastMm: 0,
+    held: false,
+  })),
+  keys: {
+    openRouterSet: Boolean(resolveOpenRouterKey()),
+    geminiSet: Boolean(resolveGeminiKey()),
+  },
+  logs: [],
+  config,
+};
+
+function initCableLengthsFromPose(pos, rot) {
+  const ik = inverseKinematics({ pos, rot }, KIN_CFG);
+  const map = {};
+  for (const m of MOTOR_SPECS) {
+    map[m.corner] = Number(ik[m.corner].lengthMm.toFixed(2));
+  }
+  state.cableLengthsMm = map;
+}
+initCableLengthsFromPose(state.poseMm, [state.simState.roll, state.simState.pitch, 0]);
+
+function broadcast(event, payload) {
+  const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of sseClients) {
+    try { res.write(frame); } catch { sseClients.delete(res); }
+  }
+}
+
+function emitState() {
+  state.keys.openRouterSet = Boolean(resolveOpenRouterKey(runtimeOpenRouterKey));
+  state.keys.geminiSet = Boolean(resolveGeminiKey(runtimeGeminiKey));
+  broadcast('state', state);
+}
+
+function addLog(level, msg) {
+  const entry = { at: new Date().toISOString(), level, msg };
+  state.logs.push(entry);
+  if (state.logs.length > 200) state.logs.shift();
+  broadcast('log', entry);
+}
+
+function gravityFromRollPitch(rollDeg, pitchDeg) {
+  const r = rollDeg * Math.PI / 180;
+  const p = pitchDeg * Math.PI / 180;
+  const g = 9.81;
+  return {
+    gx: Number((g * Math.sin(r)).toFixed(3)),
+    gy: Number((g * Math.sin(p) * Math.cos(r)).toFixed(3)),
+    gz: Number((g * Math.cos(p) * Math.cos(r)).toFixed(3)),
+  };
+}
+
+function updatePoseEstimateFromMoves(moves) {
+  // Update tracked pose & cable lengths smoothly from executed motor pulses
+  let dx = 0, dy = 0, dz = 0, dRoll = 0, dPitch = 0;
+  for (const mv of moves) {
+    const spec = MOTOR_SPECS.find((m) => m.id === mv.motorId);
+    if (!spec) continue;
+    const prevL = state.cableLengthsMm[spec.corner] ?? 160;
+    state.cableLengthsMm[spec.corner] = Number(Math.max(10, prevL - mv.mmSigned).toFixed(2));
+    const dzSign = spec.layer === 'TOP' ? 1 : -1;
+    // Approximate linearized Jacobian response for SIM & pose tracking
+    dx += spec.xSign * mv.mmSigned * 0.28;
+    dy += spec.ySign * mv.mmSigned * 0.28;
+    dz += dzSign * mv.mmSigned * 0.22;
+    dRoll += spec.xSign * (dzSign * mv.mmSigned) * 0.34;
+    dPitch += spec.ySign * (dzSign * mv.mmSigned) * 0.22;
+  }
+  state.poseMm = [
+    clamp(Number((state.poseMm[0] + dx).toFixed(2)), -50, 50),
+    clamp(Number((state.poseMm[1] + dy).toFixed(2)), -50, 50),
+    clamp(Number((state.poseMm[2] + dz).toFixed(2)), 40, 230),
+  ];
+  if (state.mode === 'SIM') {
+    state.simState.pos = state.poseMm.slice();
+    state.simState.roll = clamp(Number((state.simState.roll + dRoll).toFixed(2)), -30, 30);
+    state.simState.pitch = clamp(Number((state.simState.pitch + dPitch).toFixed(2)), -30, 30);
+  }
+}
+
+async function ensurePhoneHubRunning() {
+  try {
+    const r = await fetch(`${HUB_URL}/api/status`, { signal: AbortSignal.timeout(500) });
+    if (r.ok) return true;
+  } catch {}
+  if (NO_AUTO_HUB || !fs.existsSync(PHONE_HUB_SCRIPT)) return false;
+  try {
+    hubProc = spawn(process.execPath, [PHONE_HUB_SCRIPT], {
+      cwd: path.dirname(PHONE_HUB_SCRIPT),
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    hubProc.on('exit', () => { hubProc = null; });
+    for (let i = 0; i < 12; i++) {
+      await sleep(250);
+      try {
+        const r = await fetch(`${HUB_URL}/api/status`, { signal: AbortSignal.timeout(400) });
+        if (r.ok) return true;
+      } catch {}
+    }
+  } catch {}
+  return false;
+}
+
+async function pollPhoneHub() {
+  let hubData = null;
+  try {
+    const r = await fetch(`${HUB_URL}/api/status`, { signal: AbortSignal.timeout(400) });
+    if (r.ok) hubData = await r.json();
+  } catch {}
+
+  if (hubData) {
+    state.phone.hubOnline = true;
+    state.phone.imuOnline = Boolean(hubData.online);
+    state.phone.camOnline = Boolean(hubData.camOnline);
+    state.phone.camFps = Number(hubData.camFps || 0);
+    state.phone.sampleRateHz = Number(hubData.sampleRateHz || 0);
+    state.phone.tunnelUrl = hubData.tunnelUrl || null;
+    state.phone.localUrl = hubData.localUrl || null;
+    state.phone.vision = hubData.vision || null;
+
+    if (hubData.online && hubData.latest) {
+      const l = hubData.latest;
+      state.phone.imuSource = 'phone';
+      state.phone.imu = {
+        roll: Number((Number(l.roll) || 0).toFixed(2)),
+        pitch: Number((Number(l.pitch) || 0).toFixed(2)),
+        yaw: Number((Number(l.alpha) || 0).toFixed(1)),
+        gx: Number((Number(l.gx) || 0).toFixed(3)),
+        gy: Number((Number(l.gy) || 0).toFixed(3)),
+        gz: Number((Number(l.gz) || 9.81).toFixed(3)),
+        rx: Number((Number(l.rx) || 0).toFixed(2)),
+        ry: Number((Number(l.ry) || 0).toFixed(2)),
+        rz: Number((Number(l.rz) || 0).toFixed(2)),
+      };
+      state.rotDeg = [state.phone.imu.roll, state.phone.imu.pitch, 0];
+    } else {
+      const g = gravityFromRollPitch(state.simState.roll, state.simState.pitch);
+      state.phone.imuSource = 'sim';
+      state.phone.imu = { roll: state.simState.roll, pitch: state.simState.pitch, yaw: state.simState.yaw, ...g, rx: 0, ry: 0, rz: 0 };
+      state.rotDeg = [state.simState.roll, state.simState.pitch, 0];
+    }
+    state.phone.camSource = hubData.camOnline ? 'phone' : (fs.existsSync(FALLBACK_FRAME_PATH) ? 'sim-fallback' : 'none');
+  } else {
+    state.phone.hubOnline = false;
+    state.phone.imuOnline = false;
+    state.phone.camOnline = false;
+    const g = gravityFromRollPitch(state.simState.roll, state.simState.pitch);
+    state.phone.imuSource = 'sim';
+    state.phone.imu = { roll: state.simState.roll, pitch: state.simState.pitch, yaw: state.simState.yaw, ...g, rx: 0, ry: 0, rz: 0 };
+    state.rotDeg = [state.simState.roll, state.simState.pitch, 0];
+    state.phone.camSource = fs.existsSync(FALLBACK_FRAME_PATH) ? 'sim-fallback' : 'none';
+  }
+  return state.phone;
+}
+
+async function fetchCameraFrameBase64() {
+  if (state.phone.hubOnline && state.phone.camOnline) {
+    try {
+      const r = await fetch(`${HUB_URL}/api/cam/frame.jpg`, { signal: AbortSignal.timeout(1200) });
+      if (r.ok) {
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length > 200) return { data: buf.toString('base64'), source: 'phone', bytes: buf.length };
+      }
+    } catch {}
+  }
+  if (state.mode === 'SIM' && fs.existsSync(FALLBACK_FRAME_PATH)) {
+    const buf = fs.readFileSync(FALLBACK_FRAME_PATH);
+    return { data: buf.toString('base64'), source: 'sim-fallback', bytes: buf.length };
+  }
+  return { data: null, source: 'none', bytes: 0 };
+}
+
+function saveKeysToLocalEnv({ openRouterKey, geminiKey }) {
+  const existing = {};
+  try {
+    const raw = fs.readFileSync(LOCAL_ENV_PATH, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+      if (m) existing[m[1]] = m[2].replace(/^["']|["']$/g, '').trim();
+    }
+  } catch {}
+  if (openRouterKey !== undefined && String(openRouterKey).trim()) {
+    existing.OPENROUTER_API_KEY = String(openRouterKey).trim();
+    runtimeOpenRouterKey = existing.OPENROUTER_API_KEY;
+  }
+  if (!existing.OPENROUTER_DEFAULT_MODEL) {
+    existing.OPENROUTER_DEFAULT_MODEL = config.system1Model || DEFAULT_OPENROUTER_MODEL;
+  }
+  if (geminiKey !== undefined && String(geminiKey).trim()) {
+    existing.GEMINI_API_KEY = String(geminiKey).trim();
+    runtimeGeminiKey = existing.GEMINI_API_KEY;
+  }
+  const lines = Object.entries(existing).map(([k, v]) => `${k}=${v}`);
+  fs.writeFileSync(LOCAL_ENV_PATH, lines.join('\n') + '\n', 'utf8');
+}
+
+async function connectRig(simMode) {
+  try { await rig.disconnect(); } catch {}
+  rig = new RigProxy({ sim: simMode });
+  state.mode = simMode ? 'SIM' : 'LIVE';
+  state.armed = simMode;
+  state.rigConnected = false;
+  state.rigError = null;
+  emitState();
+
+  try {
+    await rig.connect();
+    state.rigConnected = true;
+    addLog('ok', `Rig connected (${state.mode}): 4 boards / 8 motors ready.`);
+  } catch (err) {
+    state.rigConnected = false;
+    state.rigError = err.message;
+    addLog('error', `Rig connect failed (${state.mode}): ${err.message}`);
+    throw err;
+  } finally {
+    emitState();
+  }
+}
+
+// User-assisted start: user tensions the cradle in the center by hand, then clicks this!
+// Locks all 8 motors (HOLD ON) and anchors exact starting 6-DOF pose & cable lengths from live IMU.
+async function markTensionedCenter() {
+  if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+  await pollPhoneHub();
+  await rig.holdAll(true);
+  for (const m of state.motors) m.held = true;
+
+  const startPos = config.centerPosMm.slice();
+  const startImu = { ...state.phone.imu };
+  const startRot = [startImu.roll, startImu.pitch, 0];
+
+  state.poseMm = startPos.slice();
+  state.rotDeg = startRot.slice();
+  if (state.mode === 'SIM') state.simState.pos = startPos.slice();
+  initCableLengthsFromPose(startPos, startRot);
+
+  try {
+    await rig.applyCalibratedLengths(state.cableLengthsMm, { markHomed: true });
+  } catch {}
+
+  state.startAnchor = {
+    marked: true,
+    markedAt: new Date().toISOString(),
+    poseMm: startPos.slice(),
+    startImu,
+  };
+  addLog(
+    'ok',
+    `✓ Anchored tensioned center at [${startPos.join(', ')}] mm from ${state.phone.imuSource.toUpperCase()} IMU ` +
+    `(roll=${startImu.roll}°, pitch=${startImu.pitch}°) — all 8 motors LOCKED.`
+  );
+  emitState();
+  return state.startAnchor;
+}
+
+// System 1: Ask Muse Ember to think long-horizon & author the multiple-choice questions for System 2
+async function runSystem1Plan(replanReason = 'initial_plan', signal = null) {
+  await pollPhoneHub();
+  state.phase = 'SYSTEM1_PLANNING';
+  state.system1.lastError = null;
+  emitState();
+
+  const useLiveOpenRouter = config.system1Engine === 'muse-ember-openrouter';
+  addLog('info', `[System 1 · ${useLiveOpenRouter ? config.system1Model : 'muse-ember-sim'}] Planning (${replanReason}) for goal: "${state.userGoal}"...`);
+
+  const params = {
+    userGoal: state.userGoal,
+    startAnchor: state.startAnchor,
+    poseMm: state.poseMm,
+    imu: state.phone.imu,
+    cableLengthsMm: state.cableLengthsMm,
+    previousPlan: state.system1.activePlan,
+    completedSubgoals: state.system1.completedSubgoals,
+    recentTicks: recentTickHistory,
+    replanReason,
+    apiKey: runtimeOpenRouterKey,
+    model: config.system1Model,
+    signal,
+  };
+
+  const res = useLiveOpenRouter
+    ? await callMuseEmberOrchestrator(params)
+    : runMockMuseEmberOrchestrator(params);
+
+  state.system1.replanCount += 1;
+  state.system1.lastLatencyMs = res.latencyMs;
+  state.system1.lastEngine = res.engine;
+  state.system1.lastModel = res.model;
+  state.system1.activePlan = res.plan;
+  state.system2.subgoalTicks = 0;
+  state.system2.reachedStreak = 0;
+
+  addLog(
+    'ok',
+    `[System 1] Ready in ${res.latencyMs} ms -> ${res.plan.taskComplete ? 'TASK COMPLETE' : res.plan.subgoalId}: ` +
+    `${res.plan.subgoalDescription} (${res.plan.questionStats.totalQuestions} Decisions 2 questions compiled)`
+  );
+  emitState();
+  return res.plan;
+}
+
+const recentTickHistory = [];
+
+function computeMovesFromSystem2(decision, plan) {
+  const cp = plan.controlParams || {};
+  const maxStep = clamp(Number(cp.maxStepMm) || 3.5, 0.6, 8.0);
+  const topOnly = Boolean(cp.topOnly);
+
+  if (decision.isSafe.prob < 0.5) {
+    return { moves: [], safe: false, reached: false, reason: `Blocked by is_safe=${decision.isSafe.prob.toFixed(2)}` };
+  }
+  if (decision.goalReached.prob >= 0.72) {
+    return { moves: [], safe: true, reached: true, reason: `Subgoal reached (prob=${decision.goalReached.prob.toFixed(2)})` };
+  }
+
+  const scoreFrac = clamp(Number(decision.stepScale.score) / 3.0, 0.15, 1.0);
+  const baseMm = clamp(Number((maxStep * scoreFrac).toFixed(2)), 0.5, maxStep);
+  const moves = [];
+  for (const m of decision.motors) {
+    if (topOnly && m.layer === 'BOT') continue;
+    if (m.choice === 'hold') continue;
+    if (m.choiceProb < config.minConfidence) continue;
+    const sign = m.choice === 'reel_in' ? 1 : m.choice === 'let_out' ? -1 : 0;
+    if (!sign) continue;
+    const mm = Number((sign * baseMm * clamp(m.choiceProb, 0.5, 1.0)).toFixed(2));
+    if (Math.abs(mm) >= 0.35) {
+      moves.push({ motorId: m.id, corner: m.corner, mmSigned: mm, choice: m.choice, prob: m.choiceProb });
+    }
+  }
+  return {
+    moves,
+    safe: true,
+    reached: false,
+    reason: moves.length ? `Running ${moves.length}/8 motors (base ${baseMm} mm)` : 'All motors held',
+  };
+}
+
+// System 2: Single high-frequency decision & motor execution tick
+async function runSystem2Tick(signal = null) {
+  await pollPhoneHub();
+  if (state.mode === 'LIVE' && !state.armed) {
+    throw new Error('LIVE mode is disarmed. Click ARM LIVE first.');
+  }
+  if (state.mode === 'LIVE' && config.requireLiveImuInLiveMode && !state.phone.imuOnline) {
+    throw new Error('Phone IMU (:8789) is offline. Connect your phone in the cradle or switch to SIM.');
+  }
+  if (!state.system1.activePlan) {
+    await runSystem1Plan('initial_plan', signal);
+  }
+  const plan = state.system1.activePlan;
+  if (plan.taskComplete) return { taskComplete: true, reached: true, moves: [] };
+
+  state.phase = 'SYSTEM2_LOOP';
+  emitState();
+
+  const frame = await fetchCameraFrameBase64();
+  const s2Params = {
+    plan,
+    poseMm: state.poseMm,
+    imu: state.phone.imu,
+    vision: state.phone.vision,
+    imageBase64: frame.data,
+    recentTicks: recentTickHistory,
+    apiKey: runtimeGeminiKey,
+    model: config.system2Model,
+    signal,
+  };
+
+  const decision = config.system2Engine === 'gemini-decision-2'
+    ? await callSystem2Decision2(s2Params)
+    : evaluateMockSystem2(s2Params);
+
+  state.system2.tickCount += 1;
+  state.system2.subgoalTicks += 1;
+  state.system2.lastLatencyMs = decision.latencyMs;
+  state.system2.lastDecision = decision;
+  state.system2.lastError = null;
+
+  const action = computeMovesFromSystem2(decision, plan);
+  if (action.reached) state.system2.reachedStreak += 1;
+  else state.system2.reachedStreak = 0;
+
+  for (const m of decision.motors) {
+    const row = state.motors.find((x) => x.id === m.id);
+    const mv = action.moves.find((x) => x.motorId === m.id);
+    if (row) {
+      row.choice = m.choice;
+      row.confidence = m.confidence;
+      row.choiceProb = m.choiceProb;
+      row.desiredReelInMm = m.desiredReelInMm;
+      row.probabilities = m.probabilities;
+      row.lastMm = mv ? mv.mmSigned : 0;
+    }
+  }
+
+  if (action.moves.length > 0) {
+    state.phase = 'MOVING';
+    emitState();
+    await rig.reelMotorsMm(
+      action.moves.map((mv) => ({ motorId: mv.motorId, mmSigned: mv.mmSigned })),
+      { feedMmS: config.feedMmS, signal }
+    );
+    updatePoseEstimateFromMoves(action.moves);
+    await sleep(state.mode === 'SIM' ? 80 : config.settleMs);
+    await pollPhoneHub();
+  }
+
+  const movedSummary = action.moves.map((mv) => `M${mv.motorId}:${mv.mmSigned > 0 ? '+' : ''}${mv.mmSigned}mm`).join(' ');
+  const rec = {
+    at: new Date().toISOString(),
+    tick: state.system2.tickCount,
+    subgoalId: plan.subgoalId,
+    rollDeg: state.phone.imu.roll,
+    pitchDeg: state.phone.imu.pitch,
+    poseMm: state.poseMm.slice(),
+    goalReachedProb: decision.goalReached.prob,
+    isSafeProb: decision.isSafe.prob,
+    stepScale: decision.stepScale.score,
+    latencyMs: decision.latencyMs,
+    movedSummary: movedSummary || 'hold',
+  };
+  recentTickHistory.push(rec);
+  if (recentTickHistory.length > 40) recentTickHistory.shift();
+  try { fs.appendFileSync(HISTORY_PATH, JSON.stringify(rec) + '\n', 'utf8'); } catch {}
+
+  addLog(
+    action.reached ? 'ok' : 'info',
+    `[System 2 #${rec.tick} · ${decision.latencyMs}ms] roll=${rec.rollDeg.toFixed(1)}° pitch=${rec.pitchDeg.toFixed(1)}° ` +
+    `pose=[${rec.poseMm.map((v) => v.toFixed(1)).join(',')}] goalP=${rec.goalReachedProb.toFixed(2)} -> ${rec.movedSummary}`
+  );
+  emitState();
+  return { taskComplete: false, ...action, decision };
+}
+
+async function runDualSystemLoop() {
+  if (state.running) return;
+  if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+  if (!state.startAnchor.marked) {
+    await markTensionedCenter();
+  }
+
+  state.running = true;
+  state.system1.completedSubgoals = [];
+  state.system1.replanCount = 0;
+  state.system1.activePlan = null;
+  state.system2.tickCount = 0;
+  state.system2.subgoalTicks = 0;
+  state.system2.reachedStreak = 0;
+  recentTickHistory.length = 0;
+  loopAbort = new AbortController();
+  const signal = loopAbort.signal;
+
+  try {
+    let plan = await runSystem1Plan('initial_plan', signal);
+    while (state.running && !signal.aborted && state.system2.tickCount < config.maxTotalTicks) {
+      if (plan.taskComplete) {
+        state.phase = 'DONE';
+        addLog('ok', `=== DUAL-SYSTEM GOAL COMPLETE: ${plan.planSummary} ===`);
+        break;
+      }
+
+      const tickRes = await runSystem2Tick(signal);
+      if (!tickRes.safe) {
+        addLog('warn', `Safety gate triggered: ${tickRes.reason} — stopping loop.`);
+        state.phase = 'STOPPED';
+        break;
+      }
+
+      const maxSubTicks = plan.controlParams?.maxTicksBeforeReplan || 6;
+      const subgoalDone = state.system2.reachedStreak >= 2 || (tickRes.reached && tickRes.moves.length === 0);
+      if (subgoalDone) {
+        state.system1.completedSubgoals.push({
+          subgoalId: plan.subgoalId,
+          subgoalDescription: plan.subgoalDescription,
+          ticks: state.system2.subgoalTicks,
+          at: new Date().toISOString(),
+        });
+        plan = await runSystem1Plan('subgoal_reached', signal);
+      } else if (state.system2.subgoalTicks >= maxSubTicks) {
+        plan = await runSystem1Plan('periodic_long_horizon_replan', signal);
+      }
+    }
+    if (state.phase !== 'DONE' && state.phase !== 'STOPPED') {
+      state.phase = signal.aborted ? 'STOPPED' : 'DONE';
+    }
+  } catch (err) {
+    if (signal.aborted || err.name === 'AbortError' || err.aborted) {
+      state.phase = 'STOPPED';
+      addLog('warn', 'Dual-system loop stopped.');
+    } else {
+      state.phase = 'ERROR';
+      state.system1.lastError = err.message;
+      addLog('error', `Loop error: ${err.message}`);
+    }
+  } finally {
+    state.running = false;
+    loopAbort = null;
+    emitState();
+  }
+}
+
+function stopLoop() {
+  if (loopAbort) loopAbort.abort();
+  state.running = false;
+  try { rig.stopMotion(); } catch {}
+  state.phase = 'STOPPED';
+  emitState();
+}
+
+async function emergencyStop() {
+  stopLoop();
+  try { await rig.estop(); } catch {}
+  for (const m of state.motors) m.held = false;
+  state.armed = state.mode === 'SIM';
+  state.phase = 'STOPPED';
+  addLog('warn', 'EMERGENCY STOP — all 8 motors stopped and released!');
+  emitState();
+}
+
+function sendJson(res, status, obj) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (c) => {
+      raw += c;
+      if (raw.length > 256 * 1024) { req.destroy(); reject(new Error('Body too large')); }
+    });
+    req.on('end', () => {
+      if (!raw.trim()) return resolve({});
+      try { resolve(JSON.parse(raw)); } catch { reject(new Error('Invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, `http://${HOST}:${PORT}`);
+  const p = u.pathname;
+  try {
+    if (p === '/api/events' && req.method === 'GET') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+      res.write(`event: state\ndata: ${JSON.stringify(state)}\n\n`);
+      sseClients.add(res);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
+
+    if (p === '/api/state' && req.method === 'GET') {
+      await pollPhoneHub();
+      return sendJson(res, 200, state);
+    }
+
+    if (p === '/api/frame.jpg' && req.method === 'GET') {
+      const f = await fetchCameraFrameBase64();
+      if (!f.data) return sendJson(res, 404, { error: 'No camera frame available' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+      res.end(Buffer.from(f.data, 'base64'));
+      return;
+    }
+
+    if (p === '/api/config' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (b.userGoal != null) state.userGoal = String(b.userGoal).trim() || state.userGoal;
+      if (b.system1Engine) config.system1Engine = String(b.system1Engine);
+      if (b.system1Model) config.system1Model = String(b.system1Model).trim();
+      if (b.system2Engine) config.system2Engine = String(b.system2Engine);
+      if (b.feedMmS != null) config.feedMmS = clamp(Number(b.feedMmS) || 16, 4, 40);
+      if (b.settleMs != null) config.settleMs = clamp(Number(b.settleMs) || 300, 100, 1500);
+      if (b.minConfidence != null) config.minConfidence = clamp(Number(b.minConfidence) || 0.55, 0.35, 0.95);
+      if (b.simTilt && state.mode === 'SIM') {
+        state.simState.roll = clamp(Number(b.simTilt.roll ?? state.simState.roll), -25, 25);
+        state.simState.pitch = clamp(Number(b.simTilt.pitch ?? state.simState.pitch), -25, 25);
+        await pollPhoneHub();
+      }
+      emitState();
+      return sendJson(res, 200, { ok: true, state });
+    }
+
+    if (p === '/api/keys' && req.method === 'POST') {
+      const b = await readBody(req);
+      saveKeysToLocalEnv({ openRouterKey: b.openRouterKey, geminiKey: b.geminiKey });
+      if (b.openRouterKey) config.system1Engine = 'muse-ember-openrouter';
+      if (b.geminiKey) config.system2Engine = 'gemini-decision-2';
+      addLog('ok', 'API key(s) saved locally to gitignored .env.');
+      emitState();
+      return sendJson(res, 200, { ok: true, keys: state.keys });
+    }
+
+    if (p === '/api/mode' && req.method === 'POST') {
+      if (state.running) return sendJson(res, 409, { ok: false, error: 'Stop loop before switching mode' });
+      const b = await readBody(req);
+      const wantSim = String(b.mode || 'SIM').toUpperCase() !== 'LIVE';
+      await connectRig(wantSim);
+      return sendJson(res, 200, { ok: true, state });
+    }
+
+    if (p === '/api/arm' && req.method === 'POST') {
+      const b = await readBody(req);
+      state.armed = Boolean(b.armed);
+      addLog(state.armed ? 'warn' : 'info', state.armed ? 'LIVE motors ARMED.' : 'LIVE motors DISARMED.');
+      emitState();
+      return sendJson(res, 200, { ok: true, armed: state.armed });
+    }
+
+    if (p === '/api/hold' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+      const on = Boolean(b.on);
+      await rig.holdAll(on);
+      for (const m of state.motors) m.held = on;
+      addLog('info', on ? 'All 8 motors LOCKED (HOLD ON).' : 'All 8 motors FREE (ready for hand tensioning in center).');
+      emitState();
+      return sendJson(res, 200, { ok: true, held: on });
+    }
+
+    if (p === '/api/mark-center' && req.method === 'POST') {
+      const anchor = await markTensionedCenter();
+      return sendJson(res, 200, { ok: true, startAnchor: anchor, state });
+    }
+
+    if (p === '/api/run/plan' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (b.userGoal) state.userGoal = String(b.userGoal).trim();
+      const plan = await runSystem1Plan('manual_replan');
+      state.phase = 'IDLE';
+      emitState();
+      return sendJson(res, 200, { ok: true, plan, state });
+    }
+
+    if (p === '/api/run/step' && req.method === 'POST') {
+      if (state.running) return sendJson(res, 409, { ok: false, error: 'Loop already running' });
+      if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+      const r = await runSystem2Tick();
+      state.phase = 'IDLE';
+      emitState();
+      return sendJson(res, 200, { ok: true, result: r, state });
+    }
+
+    if (p === '/api/run/start' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (b.userGoal) state.userGoal = String(b.userGoal).trim();
+      if (b.system1Engine) config.system1Engine = String(b.system1Engine);
+      if (b.system2Engine) config.system2Engine = String(b.system2Engine);
+      runDualSystemLoop().catch(() => {});
+      return sendJson(res, 200, { ok: true, started: true, state });
+    }
+
+    if (p === '/api/run/stop' && req.method === 'POST') {
+      stopLoop();
+      return sendJson(res, 200, { ok: true, state });
+    }
+
+    if (p === '/api/estop' && req.method === 'POST') {
+      await emergencyStop();
+      return sendJson(res, 200, { ok: true, state });
+    }
+
+    const filePath = path.join(ROOT, p === '/' ? 'index.html' : path.basename(p));
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      const ext = path.extname(filePath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
+
+    sendJson(res, 404, { ok: false, error: 'Not found' });
+  } catch (err) {
+    sendJson(res, 400, { ok: false, error: err.message });
+  }
+});
+
+const hubPollTimer = setInterval(() => {
+  if (!state.running) {
+    pollPhoneHub().then(() => emitState()).catch(() => {});
+  }
+}, 1000);
+
+const ssePingTimer = setInterval(() => {
+  for (const res of sseClients) {
+    try { res.write(': ping\n\n'); } catch { sseClients.delete(res); }
+  }
+}, 15000);
+
+async function shutdown() {
+  clearInterval(hubPollTimer);
+  clearInterval(ssePingTimer);
+  stopLoop();
+  try { await rig.disconnect(); } catch {}
+  if (hubProc) { try { hubProc.kill(); } catch {} }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1000);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+server.listen(PORT, HOST, async () => {
+  console.log(`CDPR Dual-System Controller (Muse Ember + Gemini Decisions 2) at http://${HOST}:${PORT}/ [${state.mode}]`);
+  await ensurePhoneHubRunning();
+  await pollPhoneHub();
+  if (state.mode === 'SIM') {
+    await connectRig(true).catch(() => {});
+  }
+});
