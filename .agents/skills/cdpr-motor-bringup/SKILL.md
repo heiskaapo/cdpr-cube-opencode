@@ -11,16 +11,16 @@ The rig has **4× Seeed XIAO RP2040 boards × 2× TMC2209 = 8 motors**. Identity
 
 - **Access checks command no motion.** Use only `HELLO` / `STOP` / `TMC_SCAN`-class checks (`stepper_cli.js --check`). Never jog/move motors to test access.
 - **Global motor ID = `(board − 1) × 2 + channel`, always.** Never derive IDs from detection order or `--ports` argument order — that silently remaps every motor after a missing board (real bug, fixed 2026-12-19). All apps must use `motor_cli/xiao_boards.js` (`detectXiaoDevices`, `explicitDevices`, `resolveBoardNum`, `motorIdsForBoard`, `motorIdFor`, `missingBoardsMessage`). Do not copy-paste a new detector into an app.
-- **Board 2 is STEP/DIR-only by design** (`fixedMres` 8 and 32 in `boards.json`, `sgThresh: null`). `STEP/DIR,HW=1/8` + `HW=1/32` in checks is healthy — do not chase its TMC UART. Boards 1, 3, 4 should report `UART_OK`.
+- **All 4 boards (8 TMC2209 drivers) are full UART (`v0x21`, 1/8 microstep)** as of 2026-12-28 (Board 2's missing `J4.1–J4.2` & `J5.1–J5.2` `P4↔P5` bridges were soldered and verified online). All 4 boards should report `UART_OK` when 12 V VMOT is ON (`fixedMres: null`, `sgThresh: 70/80` in `boards.json`).
 
-## Expected healthy state (verified 2026-12-19)
+## Expected healthy state (verified 2026-12-28)
 
 | Board | Serial (stable part) | Motors (ch1/ch2) | TMC UART |
 |---|---|---|---|
-| 1 | `4250304B38353816` | TOP_FL / BOT_FL | OK |
-| 2 | `4250304B38353815` | BOT_FR / TOP_FR | STEP/DIR only (expected) |
-| 3 | `4250304B38353817` | BOT_BR / TOP_BR | OK |
-| 4 | hub-path serial, e.g. `6&1A2BE4F&0&2` (changes per hub port!) | BOT_BL / TOP_BL | OK |
+| 1 | `4250304B38353816` | TOP_BR / BOT_BR | OK (`v0x21`) |
+| 2 | `4250304B38353815` | BOT_BL / TOP_BL | OK (`v0x21`) |
+| 3 | `4250304B38353817` | BOT_FR / TOP_FR | OK (`v0x21`) |
+| 4 | hub-path serial, e.g. `6&934B388&0&2` (changes per USB port!) | BOT_FL / TOP_FL | OK (`v0x21`) |
 
 Boards 1–3 have unique USB serials and keep them anywhere. Board 4 has no unique serial: Windows synthesizes `#.&…` instance IDs from the hub path, so its serial **and COM number change whenever it moves hub port** (seen: COM14 `7&1A6ECBB5&0&4` → COM16 `6&1A2BE4F&0&2`).
 
@@ -50,7 +50,7 @@ Interpretation:
 node stepper_cli.js --check
 ```
 
-Sends only `HELLO`, `STOP`, `TMC_SCAN` per board. Healthy output: 4× `BOARD n [COMx]`, M1–M8 with correct corners' boards, Boards 1/3/4 `UART_OK`, Board 2 `STEP/DIR`. A `WARNING: missing XIAO board(s) …` line names exactly which boards are gone. Explicit-open probe for a specific port: `New-Object System.IO.Ports.SerialPort COMx,115200` → Open fails with "Could not find file" when absent.
+Sends only `HELLO`, `STOP`, `TMC_SCAN` per board. Healthy output: 4× `BOARD n [COMx]`, M1–M8 with correct corners' boards, all 4 boards `UART_OK` (`v0x21`). A `WARNING: missing XIAO board(s) …` line names exactly which boards are gone. Explicit-open probe for a specific port: `New-Object System.IO.Ports.SerialPort COMx,115200` → Open fails with "Could not find file" when absent.
 
 ### 3. If a board is missing: physical isolation (ask the user — you can't replug USB)
 
@@ -63,7 +63,7 @@ Give the user this exact sequence, then re-run steps 1–2 after each change ("t
 
 ### 4. If enumeration changed: update `boards.json`, then re-verify
 
-Match devices by serial first, `fallbackPort` second (that's what `xiao_boards.js` does). If exactly **one** unmatched XIAO remains, it is Board 4: update its `serial` + `fallbackPort` in `boards.json` to the live values. If more than one is unmatched, stop and ask the user which physical board is which — never guess. Re-run `node stepper_cli.js --check` and confirm it prints `BOARD 4 [COM…]: M7… M8…`; then `node kinematics_cli.js --check` must show M7=BOT_BL, M8=TOP_BL on that port (wrong fallback corners mean identity is still broken).
+Match devices by serial first, `fallbackPort` second (that's what `xiao_boards.js` does). If exactly **one** unmatched XIAO remains, it is Board 4: update its `serial` + `fallbackPort` in `boards.json` to the live values. If more than one is unmatched, stop and ask the user which physical board is which — never guess. Re-run `node stepper_cli.js --check` and confirm it prints `BOARD 4 [COM…]: M7… M8…`; then `node kinematics_cli.js --check` must show M7=BOT_FL, M8=TOP_FL on that port (wrong fallback corners mean identity is still broken).
 
 ### 5. Verify the other apps (brief, no motion beyond their designed `--check` hold)
 
@@ -80,7 +80,7 @@ $env:NO_TUNNEL='1'; node cdpr_game/server.js    # :8785  POST /api/rig/connect -
 $env:NO_TUNNEL='1'; node spatial_cal/server.js  # :8782  POST /api/rig/connect -> poll GET /api/state (rig.connected, ~8 s) -> POST /api/rig/disconnect
 ```
 
-Healthy: `boardCount=4`, motors M1–M8 on the right boards/ports/corners, 6/8 `online` (Board 2 offline = STEP/DIR expected), held after connect. Kill via `taskkill /PID <pid> /T /F` (tree, so `serial-bridge.ps1` children die too) and confirm ports free with a final `stepper_cli.js --check`.
+Healthy: `boardCount=4`, motors M1–M8 on the right boards/ports/corners, 8/8 `online` (all 4 boards UART_OK), held after connect. Kill via `taskkill /PID <pid> /T /F` (tree, so `serial-bridge.ps1` children die too) and confirm ports free with a final `stepper_cli.js --check`.
 
 ### 6. Subset regression test (proves IDs survive a missing board)
 
