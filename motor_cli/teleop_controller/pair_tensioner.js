@@ -209,6 +209,8 @@ function createInitialPairState() {
     stepMm: 3.0,             // Smooth steady pull step so stopping with Enter is super accurate
     feedMmS: 24,             // Comfortable speed for watching the cradle approach the hook
     backoffMm: 3.0,          // Gentle backoff right after marking 0.0 mm at hook (booked as +3.0 mm!)
+    preSlackMm: 70,          // Active initial slack paid out on unzeroed cables before pulling so nothing starts taut!
+    maxUnzeroedPayoutMm: 260,// Safe cap per unzeroed cable so spools never bird's-nest
     maxTravelMm: 650,        // High cap so it never cuts off prematurely while you watch
     centerAfterPair: true,   // After both hooks in a pair are marked, move pair back to midpoint
     activePairIndex: null,
@@ -276,6 +278,52 @@ async function ensureZeroedClearance({
   }
 }
 
+// Actively pre-pay out slack on ALL UNZEROED non-pulling cables before pulling a cable to its hook
+// so cables that started taut at center immediately go loose (zero NEMA17 cogging/friction drag!).
+async function preSlackUnzeroedCables({
+  rig,
+  pullId,
+  getBookedMotor,
+  unzeroedPaidOut,
+  preSlackMm = 70,
+  maxUnzeroedPayoutMm = 260,
+  feedMmS = 28,
+  onProgress,
+  onLog,
+  signal,
+}) {
+  const moves = [];
+  for (const m of MOTOR_SPECS) {
+    if (m.id === pullId) continue;
+    const bm = getBookedMotor ? getBookedMotor(m.id) : null;
+    if (bm && bm.zeroed) continue; // Already-zeroed cables are handled by exact cube clearance!
+    const paid = unzeroedPaidOut[m.id] || 0;
+    const need = Math.min(preSlackMm - paid, maxUnzeroedPayoutMm - paid);
+    if (need > 4) {
+      moves.push({ motorId: m.id, mmSigned: -Number(need.toFixed(1)) });
+    }
+  }
+  if (!moves.length) return;
+
+  if (onLog) {
+    onLog('info', `Actively giving ${preSlackMm} mm initial slack to ${moves.length} unzeroed cable(s) so nothing fights M${pullId}...`);
+  }
+  const maxAbs = Math.max(...moves.map((mv) => Math.abs(mv.mmSigned)));
+  const chunks = Math.max(1, Math.ceil(maxAbs / 14));
+  for (let c = 0; c < chunks; c++) {
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+    const stepMoves = moves.map((mv) => ({
+      motorId: mv.motorId,
+      mmSigned: Number((mv.mmSigned / chunks).toFixed(3)),
+    }));
+    await rig.reelCables({ moves: stepMoves, feedMmS: Math.min(38, feedMmS + 10), sampleSg: false }, { signal });
+    for (const sm of stepMoves) {
+      unzeroedPaidOut[sm.motorId] = (unzeroedPaidOut[sm.motorId] || 0) + Math.abs(sm.mmSigned);
+    }
+    if (onProgress) onProgress({ activeMoves: stepMoves });
+  }
+}
+
 async function pullCableToHook({
   rig,
   mode,
@@ -283,6 +331,8 @@ async function pullCableToHook({
   pullCorner,
   partnerId,
   payOutPartner,
+  getBookedMotor,
+  unzeroedPaidOut,
   opts,
   pairState,
   isUserStopRequested,
@@ -297,6 +347,7 @@ async function pullCableToHook({
   const feedMmS = clamp(Number(opts.feedMmS ?? 24), 10, 45);
   const maxTravelMm = clamp(Number(opts.maxTravelMm ?? 650), 20, 900);
   const backoffMm = clamp(Number(opts.backoffMm ?? 3.0), 0, 12);
+  const maxUnz = clamp(Number(opts.maxUnzeroedPayoutMm ?? 260), 80, 480);
 
   if (clearUserStop) clearUserStop();
 
@@ -344,9 +395,27 @@ async function pullCableToHook({
 
     stepIdx += 1;
     const moves = [{ motorId: pullId, mmSigned: +stepMm }];
-    // Pay out partner cable slightly faster (1.12x) so off-axis geometry NEVER lets the partner
-    // pull tight and block the active cable from reaching its hook! (Still 100% booked!)
-    if (payOutPartner && partnerId) moves.push({ motorId: partnerId, mmSigned: -Number((stepMm * 1.12).toFixed(2)) });
+    // 1. Pay out partner cable 1.15x faster (fully booked if zeroed, counted in budget if unzeroed)
+    if (payOutPartner && partnerId) {
+      moves.push({ motorId: partnerId, mmSigned: -Number((stepMm * 1.15).toFixed(2)) });
+    }
+    // 2. Actively co-pay out ALL OTHER UNZEROED cables simultaneously (up to safe budget)
+    //    so NEMA17 detent torque / spool friction NEVER restricts pulling toward the hook!
+    if (opts.otherMotors !== 'hold' && unzeroedPaidOut) {
+      for (const m of MOTOR_SPECS) {
+        if (m.id === pullId || m.id === partnerId) continue;
+        const bm = getBookedMotor ? getBookedMotor(m.id) : null;
+        if (bm && bm.zeroed) continue; // Already-zeroed cables already got exact cube clearance!
+        const paid = unzeroedPaidOut[m.id] || 0;
+        if (paid < maxUnz) {
+          const coMm = Number(Math.min(stepMm * 1.1, maxUnz - paid).toFixed(2));
+          if (coMm > 0.1) {
+            moves.push({ motorId: m.id, mmSigned: -coMm });
+            unzeroedPaidOut[m.id] = paid + coMm;
+          }
+        }
+      }
+    }
 
     const res = await rig.reelCables({ moves, feedMmS, sampleSg: true }, { signal });
     const actualPull = Math.abs(Number(res?.actualMmByMotor?.[pullId] ?? stepMm));
@@ -468,6 +537,7 @@ async function runPairTensionSequence({
 
   const log = (lvl, msg) => { if (onLog) onLog(lvl, msg); };
   const notify = (extra = {}) => { if (onProgress) onProgress(extra); };
+  const unzeroedPaidOut = {};
 
   try {
     for (const pair of selected) {
@@ -481,26 +551,23 @@ async function runPairTensionSequence({
         aHit: null, bHit: null, spanMm: 0, done: false,
       };
 
-      // Smart hold map: active pair ALWAYS held; already-zeroed motors ALWAYS stay held
-      // (so their booked cable lengths NEVER slip!), unzeroed non-pair motors freewheel.
-      const holdMap = {};
-      for (const m of MOTOR_SPECS) {
-        const isPair = (m.id === pair.aId || m.id === pair.bId);
-        const alreadyZeroed = Boolean(getBookedMotor && getBookedMotor(m.id)?.zeroed);
-        if (pairState.otherMotors === 'hold') holdMap[m.id] = true;
-        else if (pairState.otherMotors === 'release') holdMap[m.id] = isPair;
-        else holdMap[m.id] = isPair || alreadyZeroed;
-      }
-      await rig.holdMotors(holdMap);
-      log('info', `Starting ${pair.name} — press ENTER when M${pair.aId} ${pair.aCorner} hits its hook!`);
+      // Keep all motors energized during active slack payout & co-payout so every motor
+      // actively unspools slack instead of fighting with passive NEMA17 detent torque!
+      await rig.holdAll(true);
+      log('info', `Starting ${pair.name} — giving slack to other cables, then press ENTER when M${pair.aId} ${pair.aCorner} hits its hook!`);
       notify();
 
-      // Pay out any already-zeroed cables to clearance before pulling Cable A
-      if (pairState.otherMotors === 'smart') {
+      // 0a. Pay out already-zeroed cables to exact cube clearance + pre-slack unzeroed cables!
+      if (pairState.otherMotors !== 'hold') {
         pairState.phase = 'CLEARANCE';
         notify();
         await ensureZeroedClearance({
           rig, pair, targetCorner: pair.aCorner, getBookedMotor,
+          feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
+        });
+        await preSlackUnzeroedCables({
+          rig, pullId: pair.aId, getBookedMotor, unzeroedPaidOut,
+          preSlackMm: pairState.preSlackMm, maxUnzeroedPayoutMm: pairState.maxUnzeroedPayoutMm,
           feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
         });
       }
@@ -511,6 +578,7 @@ async function runPairTensionSequence({
       const hitA = await pullCableToHook({
         rig, mode, pullId: pair.aId, pullCorner: pair.aCorner,
         partnerId: pair.bId, payOutPartner: true,
+        getBookedMotor, unzeroedPaidOut,
         opts: pairState, pairState, isUserStopRequested, clearUserStop,
         onHookZeroed, onProgress: notify, onLog: log, signal,
       });
@@ -518,12 +586,17 @@ async function runPairTensionSequence({
       log('ok', `ZEROED M${pair.aId} ${pair.aCorner} = 0.0 mm at hook! Now pulling partner M${pair.bId} ${pair.bCorner} — press ENTER at its hook!`);
       notify();
 
-      // Pay out any already-zeroed non-pair cables to clearance for Hook B
-      if (pairState.otherMotors === 'smart') {
+      // 0b. Pay out already-zeroed non-pair cables to exact cube clearance for Hook B + pre-slack unzeroed!
+      if (pairState.otherMotors !== 'hold') {
         pairState.phase = 'CLEARANCE';
         notify();
         await ensureZeroedClearance({
           rig, pair, targetCorner: pair.bCorner, getBookedMotor,
+          feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
+        });
+        await preSlackUnzeroedCables({
+          rig, pullId: pair.bId, getBookedMotor, unzeroedPaidOut,
+          preSlackMm: pairState.preSlackMm, maxUnzeroedPayoutMm: pairState.maxUnzeroedPayoutMm,
           feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
         });
       }
@@ -534,6 +607,7 @@ async function runPairTensionSequence({
       const hitB = await pullCableToHook({
         rig, mode, pullId: pair.bId, pullCorner: pair.bCorner,
         partnerId: pair.aId, payOutPartner: true,
+        getBookedMotor, unzeroedPaidOut,
         opts: pairState, pairState, isUserStopRequested, clearUserStop,
         onHookZeroed, onProgress: notify, onLog: log, signal,
       });

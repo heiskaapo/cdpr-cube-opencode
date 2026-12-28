@@ -1058,6 +1058,29 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, bookkeeping: state.bookkeeping });
     }
 
+    if (req.method === 'POST' && p === '/api/book/slack-unzeroed') {
+      const body = await readJsonBody(req);
+      const mm = clamp(Number(body.mm ?? 50), 10, 180);
+      if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+      await rig.holdAll(true);
+      const moves = state.motors.filter((m) => !m.zeroed).map((m) => ({ motorId: m.id, mmSigned: -mm }));
+      if (moves.length) {
+        const chunks = Math.max(1, Math.ceil(mm / 14));
+        for (let c = 0; c < chunks; c++) {
+          await rig.reelCables({
+            moves: moves.map((mv) => ({ motorId: mv.motorId, mmSigned: Number((mv.mmSigned / chunks).toFixed(3)) })),
+            feedMmS: 34,
+            sampleSg: false,
+          });
+        }
+        await rig.freshStatus().catch(() => {});
+        syncMotorDriversFromRig();
+        addLog('info', `Actively paid out -${mm} mm slack on ${moves.length} unzeroed cable(s).`);
+        emitState();
+      }
+      return sendJson(res, 200, { ok: true, count: moves.length, mm });
+    }
+
     if (req.method === 'POST' && p === '/api/pair/config') {
       const body = await readJsonBody(req);
       if (body.stopMode === 'manual' || body.stopMode === 'auto') state.pairCal.stopMode = body.stopMode;

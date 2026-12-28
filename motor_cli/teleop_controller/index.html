@@ -287,8 +287,9 @@
         </select>
       </div>
       <div class="pair-ctrl-row">
-        <button id="btnMoveCenter" class="btn accent" style="flex:1" disabled>Move to Booked Center</button>
-        <button id="btnResetBook" class="btn ghost">Reset Book</button>
+        <button id="btnSlackUnz" class="btn" title="Actively pay out 50mm slack on all unzeroed cables">Slack Unzeroed (-50mm)</button>
+        <button id="btnMoveCenter" class="btn accent" style="flex:1" disabled>Move to Center</button>
+        <button id="btnResetBook" class="btn ghost">Reset</button>
       </div>
       <canvas id="jumpCanvas" class="jump-canvas" width="300" height="52"></canvas>
       <div id="hitBanner" class="hit-banner mono">Idle · Click 1↔5 (or Run All 4) and press Enter when cable hits hook</div>
@@ -1031,6 +1032,7 @@
     document.getElementById('btnPairAll').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...pairOpts(), pairIndices: [1, 2, 3, 4] }); };
     document.getElementById('btnPairStop').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/stop', {}); };
     document.getElementById('btnMarkHook').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/mark-stop', {}); };
+    document.getElementById('btnSlackUnz').onclick = (e) => { e.currentTarget.blur(); api('/api/book/slack-unzeroed', { mm: 50 }); };
     document.getElementById('btnMoveCenter').onclick = (e) => { e.currentTarget.blur(); api('/api/book/move-center', {}); };
     document.getElementById('btnResetBook').onclick = (e) => { e.currentTarget.blur(); api('/api/book/reset', {}); };
     document.querySelectorAll('[data-pair]').forEach((b) => {
