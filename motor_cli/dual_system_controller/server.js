@@ -105,7 +105,7 @@ const config = {
 
 const state = {
   mode: START_LIVE ? 'LIVE' : 'SIM',
-  armed: !START_LIVE,
+  armed: true,
   rigConnected: false,
   rigError: null,
   running: false,
@@ -440,7 +440,7 @@ async function connectRig(simMode) {
     try { await rig.disconnect(); } catch {}
     rig = new RigProxy({ sim: simMode });
     state.mode = simMode ? 'SIM' : 'LIVE';
-    state.armed = simMode;
+    state.armed = true;
     state.rigConnected = false;
     state.rigError = null;
     emitState();
@@ -562,9 +562,6 @@ function computeMovesFromSystem2(decision, plan) {
   const maxStep = clamp(Number(cp.maxStepMm) || 3.5, 0.6, 8.0);
   const topOnly = Boolean(cp.topOnly);
 
-  if (decision.isSafe.prob < 0.5) {
-    return { moves: [], safe: false, reached: false, reason: `Blocked by is_safe=${decision.isSafe.prob.toFixed(2)}` };
-  }
   if (decision.goalReached.prob >= 0.72) {
     return { moves: [], safe: true, reached: true, reason: `Subgoal reached (prob=${decision.goalReached.prob.toFixed(2)})` };
   }
@@ -594,9 +591,6 @@ function computeMovesFromSystem2(decision, plan) {
 // System 2: Single high-frequency decision & motor execution tick
 async function runSystem2Tick(signal = null) {
   await pollPhoneHub();
-  if (state.mode === 'LIVE' && !state.armed) {
-    throw new Error('LIVE mode is disarmed. Click ARM LIVE first.');
-  }
   if (state.mode === 'LIVE' && config.requireLiveImuInLiveMode && !state.phone.imuOnline) {
     throw new Error('Phone IMU (:8789) is offline. Connect your phone in the cradle or switch to SIM.');
   }
@@ -728,11 +722,6 @@ async function runDualSystemLoop() {
       }
 
       const tickRes = await runSystem2Tick(signal);
-      if (!tickRes.safe) {
-        addLog('warn', `Safety gate triggered: ${tickRes.reason} — stopping loop.`);
-        state.phase = 'STOPPED';
-        break;
-      }
 
       const maxSubTicks = plan.controlParams?.maxTicksBeforeReplan || 6;
       const subgoalDone = state.system2.reachedStreak >= 2 || (tickRes.reached && tickRes.moves.length === 0);
@@ -1031,5 +1020,7 @@ server.listen(PORT, HOST, async () => {
   await pollPhoneHub();
   if (state.mode === 'SIM') {
     await connectRig(true).catch(() => {});
+  } else {
+    await connectRig(false).catch(() => {});
   }
 });

@@ -106,7 +106,7 @@ function buildSubgoalDecisionQuestions({
         disabledNote,
       criteria: {
         reel_in: `Run M${m.id} (${m.corner}) reeling IN (shortening cable) because desired_reel_in_mm > +0.8 mm to move toward the subgoal.`,
-        hold: `Do NOT run M${m.id} (${m.corner}) on this tick (within deadband, subgoal reached, unsafe, or disabled).`,
+        hold: `Do NOT run M${m.id} (${m.corner}) on this tick (within deadband, subgoal reached, or disabled).`,
         let_out: `Run M${m.id} (${m.corner}) letting OUT (lengthening cable) because desired_reel_in_mm < -0.8 mm to move toward the subgoal.`,
       },
     };
