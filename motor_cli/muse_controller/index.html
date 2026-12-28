@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CDPR Muse Ember 1.1 Direct Robot Controller</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="dot" id="statusDot"></div>
+      <div>
+        <h1>CDPR Muse Ember 1.1 Direct Controller</h1>
+        <p class="sub">Single-model autonomous control (`meta/muse-ember-1.1`) · Live Camera + IMU + 8× TMC2209 Drivers &amp; StallGuard4 Tension</p>
+      </div>
+    </div>
+    <div class="actions">
+      <div class="seg">
+        <button id="btnSim" class="seg-btn">SIM</button>
+        <button id="btnLive" class="seg-btn active">LIVE</button>
+      </div>
+      <button id="btnFree" class="btn btn-ghost">Free (Hand Tension)</button>
+      <button id="btnMarkCenter" class="btn btn-accent">Mark Tensioned Center</button>
+      <button id="btnEstop" class="btn btn-estop" title="Shortcut: Spacebar">EMERGENCY STOP</button>
+    </div>
+  </header>
+
+  <section class="banner">
+    <span id="phasePill" class="pill">IDLE</span>
+    <span id="uniformPill" class="pill">Checking 8 drivers...</span>
+    <span id="imuPill" class="pill">IMU: Roll 0.0° · Pitch 0.0°</span>
+    <span id="costPill" class="pill mono cost-pill">Session: $0.00000</span>
+    <span id="phoneLink" class="phone-link"></span>
+  </section>
+
+  <main class="grid">
+    <!-- LEFT: MUSE EMBER 1.1 CONTROL & CAMERA -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Muse Ember 1.1 Control Loop</h2>
+        <span id="agentMeta" class="badge">0 steps</span>
+      </div>
+
+      <label class="field-label">Robot Goal
+        <textarea id="goalInput" rows="2">Level the phone flat facing straight down, center the camera on the blue ring with cross, and equalize all 8 cable tensions to the target slider</textarea>
+      </label>
+
+      <div class="presets">
+        <button class="chip" data-goal="Level the phone flat facing straight down, center the camera on the blue ring with cross, and equalize all 8 cable tensions to the target slider">Level + Blue Cross + Tension</button>
+        <button class="chip" data-goal="Level the phone flat facing straight down (roll 0, pitch 0) and equalize all 8 cable tensions">Level + Tension</button>
+        <button class="chip" data-goal="Equalize all 8 cable tensions to the target slider while holding level">Equalize Tension Only</button>
+        <button class="chip" data-goal="Tilt +8 deg roll then return flat while keeping balanced tension">Tilt +8° → Flat</button>
+      </div>
+
+      <div class="ctrl-row">
+        <label>Max Step / Turn
+          <select id="selMaxStep">
+            <option value="2.0">2.0 mm (gentle)</option>
+            <option value="3.5">3.5 mm (brisk)</option>
+            <option value="5.0" selected>5.0 mm (fast)</option>
+            <option value="8.0">8.0 mm (turbo)</option>
+          </select>
+        </label>
+        <label>Motor Speed
+          <select id="selFeed">
+            <option value="16">16 mm/s</option>
+            <option value="28" selected>28 mm/s</option>
+            <option value="40">40 mm/s</option>
+          </select>
+        </label>
+        <label class="chk-wrap"><input id="chkCam" type="checkbox" checked /> Send live camera JPEG</label>
+      </div>
+
+      <div class="tension-box">
+        <div class="ts-head">
+          <span>Target Cable Tension (StallGuard4)</span>
+          <b id="tensionTargetLabel" class="mono">50% · SG 130 (Snug)</b>
+          <button id="btnProbe" class="btn btn-ghost btn-sm">Probe All 8 Tensions</button>
+        </div>
+        <input id="sldTension" type="range" min="0" max="100" step="5" value="50" />
+        <div class="ts-scale"><span>0% Soft (SG 200)</span><span>50% Snug (SG 130)</span><span>100% Tight (SG 60)</span></div>
+      </div>
+
+      <div class="run-row">
+        <button id="btnStart" class="btn btn-primary">Start Muse Ember Loop</button>
+        <button id="btnStep" class="btn btn-secondary">1 Step</button>
+        <button id="btnStop" class="btn btn-ghost" disabled>Stop</button>
+      </div>
+
+      <div class="thought-box">
+        <div class="t-row"><span class="k">Latest Thought:</span> <span id="lastThought">—</span></div>
+        <div class="t-row mono"><span class="k">Latest Command:</span> <b id="lastCmd">—</b></div>
+      </div>
+
+      <div class="cam-strip">
+        <div class="cam-wrap">
+          <img id="camImg" src="/api/frame.jpg" alt="Downward phone camera" />
+          <div id="camCap" class="cam-cap">Camera</div>
+        </div>
+        <div class="key-wrap">
+          <h3>OpenRouter API Key</h3>
+          <div id="keyBadge" class="kbadge">OpenRouter: —</div>
+          <input id="inpOrKey" type="password" placeholder="OPENROUTER_API_KEY (saved to local .env)" />
+          <button id="btnSaveKey" class="btn btn-secondary btn-sm">Save Key</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: ALL 8 MOTOR DRIVERS & KEYBOARD JOG -->
+    <section class="card">
+      <div class="card-head">
+        <h2>All 8× TMC2209 Drivers &amp; Tension</h2>
+        <div class="manual-bar">
+          <span class="kbd-hint">Keys: <b>1–8</b> IN · <b>Shift+1–8</b> OUT</span>
+          <select id="selManualFeed">
+            <option value="12">12 mm/s</option>
+            <option value="18" selected>18 mm/s</option>
+            <option value="28">28 mm/s</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="gauges">
+        <div class="gauge"><div class="g-label">Avg Tension</div><div class="g-val" id="gAvgT">—</div></div>
+        <div class="gauge"><div class="g-label">Tension Spread</div><div class="g-val" id="gSpread">—</div></div>
+        <div class="gauge"><div class="g-label">Muse Latency</div><div class="g-val" id="gLat">—</div></div>
+        <div class="gauge"><div class="g-label">Camera Sent</div><div class="g-val" id="gCam">—</div></div>
+      </div>
+
+      <div id="motorsGrid" class="motors-grid"></div>
+    </section>
+
+    <!-- SESSION COST TIMELINE -->
+    <section class="card full">
+      <div class="card-head">
+        <h2>Session Model Usage &amp; Cost Timeline (`meta/muse-ember-1.1`)</h2>
+        <div class="cost-actions">
+          <span id="costTotals" class="mono muted">0 calls · 0 tok · $0.00000</span>
+          <button id="btnResetCost" class="btn btn-ghost btn-sm">Reset Session Cost</button>
+        </div>
+      </div>
+      <canvas id="costChart" width="1200" height="110"></canvas>
+      <div id="costTimeline" class="cost-timeline"></div>
+    </section>
+
+    <!-- LOG -->
+    <section class="card full">
+      <div class="card-head">
+        <h2>Execution Trace</h2>
+        <span class="muted">Keys: 1–8 Reel IN · Shift+1–8 Let OUT · Spacebar = Emergency Stop</span>
+      </div>
+      <div id="logBox" class="log-box"></div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -62,7 +62,7 @@
           "reelDir": -1,
           "dirVerified": true,
           "fixedMres": null,
-          "sgThresh": 70,
+          "sgThresh": 80,
           "corner": "BOT_FR"
         },
         {

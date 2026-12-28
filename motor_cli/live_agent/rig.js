@@ -534,6 +534,15 @@ class Rig {
       if (d.connected) {
         if (d.mres && !m.fixedMres) m.mres = d.mres;
         if (d.irun != null) m.irun = d.irun;
+        if (d.ihold != null) m.ihold = d.ihold;
+        if (typeof d.intpol === 'boolean') m.intpol = d.intpol;
+        if (d.version != null) m.version = d.version;
+        if (typeof d.otpw === 'boolean') m.otpw = d.otpw;
+        if (typeof d.ot === 'boolean') m.ot = d.ot;
+        if (typeof d.s2ga === 'boolean') m.s2ga = d.s2ga;
+        if (typeof d.s2gb === 'boolean') m.s2gb = d.s2gb;
+        if (typeof d.ola === 'boolean') m.ola = d.ola;
+        if (typeof d.olb === 'boolean') m.olb = d.olb;
         if (typeof d.sg_result === 'number' && Number.isFinite(d.sg_result)) {
           const v = clamp(Math.round(d.sg_result), 0, 510);
           const isStandstillZero = Boolean(d.standstill) && v === 0;
@@ -650,11 +659,17 @@ class Rig {
         for (const id of b.motorIds) {
           const m = this.motors[id];
           if (m.online) {
+            // Enforce identical TMC2209 driver settings across ALL 8 motors (StealthChop2, 1/8, intpol=1, IRUN=16, IHOLD=16)
+            try { await b.client.command(`TMC_MODE ${m.ch} stealth`, (l) => l.startsWith('TMC_OK '), 2500); } catch {}
+            try { await b.client.command(`TMC_MRES ${m.ch} 8`, (l) => l.startsWith('TMC_OK '), 2500); } catch {}
+            try { await b.client.command(`TMC_INTPOL ${m.ch} 1`, (l) => l.startsWith('TMC_OK '), 2500); } catch {}
             try { await b.client.command(`TMC_CURRENT ${m.ch} 16 16 20`, (l) => l.startsWith('TMC_OK '), 2500); } catch {}
           }
           try { await b.client.command(`TMC_HOLD ${m.ch} on`, (l) => l.startsWith('TMC_OK '), 2500); m.held = true; } catch {}
         }
-        await sleep(120);
+        const postScan = await b.client.command('TMC_SCAN', (l) => l.startsWith('TMC_SCAN '), 4000).catch(() => null);
+        if (postScan && b.client.onLine) b.client.onLine(postScan);
+        await sleep(100);
       }
     }
 
@@ -1380,6 +1395,10 @@ class Rig {
           uart: m.online ? 'UART_OK' : 'STEP/DIR',
           mres: m.mres, reelDir: m.reelDir, held: m.held, lastHz: m.lastHz || 0,
           cableMm: lengths[m.pulley] ? Number(lengths[m.pulley].toFixed(1)) : null,
+          irun: m.irun ?? 16,
+          ihold: m.ihold ?? 16,
+          intpol: m.intpol ?? true,
+          version: m.version ?? null,
           sgResult: m.sgResult,
           sgMin: m.sgMin,
           sgMax: m.sgMax,
@@ -1387,6 +1406,12 @@ class Rig {
           csActual: m.csActual,
           stealth: m.stealth,
           standstill: m.standstill,
+          otpw: Boolean(m.otpw),
+          ot: Boolean(m.ot),
+          s2ga: Boolean(m.s2ga),
+          s2gb: Boolean(m.s2gb),
+          ola: Boolean(m.ola),
+          olb: Boolean(m.olb),
           sgUpdatedAt: m.sgUpdatedAt,
         };
       }),
