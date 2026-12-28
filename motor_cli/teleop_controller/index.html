@@ -244,7 +244,7 @@
     <div class="pill-bar">
       <button id="btnLevelOnce" class="btn primary">Level Flat (L)</button>
       <button id="btnLevelCont" class="btn accent">Auto-Level: OFF</button>
-      <button id="btnSenseCont" class="btn accent on" title="Exact-step ±12 microstep (±0.47mm) zero-drift hardware wiggle (~5-7 Hz)">Live Sense: ON</button>
+      <button id="btnSenseCont" class="btn accent" title="Optional: exact-step ±0.39mm zero-drift wiggle sensing (OFF by default)">Live Sense: OFF</button>
       <button id="btnZeroSlack" class="btn" title="Set current loose cable SG as 0% slack baseline (15V)">Zero Slack 0%</button>
       <button id="btnEqualize" class="btn accent">Equalize (T)</button>
       <button id="btnToggleTelem" class="btn accent on">Motor Data Stream</button>
@@ -256,18 +256,18 @@
   <div id="errBanner" class="err-banner mono"></div>
 
   <div class="side-panel">
-    <!-- Card 1: Pair Auto Hook-Stop Tensioner -->
+    <!-- Card 1: Manual Pair Hook Zeroing & Cable Roll-Out Bookkeeping -->
     <div class="card">
       <div class="card-head">
-        <h2>Pair Hook-Collision Tensioner</h2>
-        <span id="lblPairPhase" class="mono dim">IDLE</span>
+        <h2>Pair Hook Zeroing &amp; Bookkeeping</h2>
+        <span id="lblPairPhase" class="mono dim">0/8 ZEROED</span>
       </div>
       <div class="pair-ctrl-row">
         <button id="btnPairAll" class="btn primary" style="flex:1">Run All 4 Pairs</button>
         <button id="btnPairStop" class="btn danger">Abort</button>
       </div>
       <div class="pair-ctrl-row">
-        <button id="btnMarkHook" class="btn accent" style="flex:1;padding:6px 8px;font-weight:700" disabled>✓ Stop Cable / Next (Enter)</button>
+        <button id="btnMarkHook" class="btn accent" style="flex:1;padding:7px 8px;font-weight:800;font-size:12px" disabled>✓ Hit Hook! Mark 0mm &amp; Next (Enter)</button>
       </div>
       <div class="pair-btns">
         <button id="btnP1" data-pair="1">1 ↔ 5</button>
@@ -276,29 +276,30 @@
         <button id="btnP4" data-pair="4">4 ↔ 8</button>
       </div>
       <div class="pair-ctrl-row">
-        <select id="selStopMode" class="sel" title="Automatic hook stop or manual Enter stop">
-          <option value="auto">Auto Hook Stop</option>
-          <option value="manual">Manual Stop (Enter)</option>
+        <select id="selStopMode" class="sel" title="Manual Enter stop (default) or Auto">
+          <option value="manual">Stop: I Press Enter</option>
+          <option value="auto">Stop: Auto Jump</option>
         </select>
-        <select id="selPairOther" class="sel" title="Non-active 6 motors">
-          <option value="release">Other 6: Release</option>
-          <option value="hold">Other 6: Hold</option>
+        <select id="selPairOther" class="sel" title="How non-active 6 motors behave">
+          <option value="smart">Other 6: Keep Zeroed Held</option>
+          <option value="release">Other 6: Release All</option>
+          <option value="hold">Other 6: Hold All</option>
         </select>
       </div>
-      <div class="t-legend">
-        <span>Auto-Stop Sensitivity</span>
-        <strong class="mono" style="color:#fbbf24">ΔT ≥ +<span id="lblJumpThr">18</span> · SG -<span id="lblSgDrop">32</span>%</strong>
+      <div class="pair-ctrl-row">
+        <button id="btnMoveCenter" class="btn accent" style="flex:1" disabled>Move to Booked Center</button>
+        <button id="btnResetBook" class="btn ghost">Reset Book</button>
       </div>
-      <input id="rngJumpThr" type="range" min="8" max="40" step="2" value="18" style="width:100%;margin-bottom:5px;accent-color:#fbbf24" />
-      <canvas id="jumpCanvas" class="jump-canvas" width="300" height="60"></canvas>
-      <div id="hitBanner" class="hit-banner mono">Ready · Pulls 1 opposing pair at a time &amp; auto-stops on hook collision</div>
+      <canvas id="jumpCanvas" class="jump-canvas" width="300" height="52"></canvas>
+      <div id="hitBanner" class="hit-banner mono">Idle · Click 1↔5 (or Run All 4) and press Enter when cable hits hook</div>
+      <div id="fkBanner" class="hit-banner mono" style="margin-top:4px">Bookkeeping: 0/8 cables zeroed — zero all 8 for exact 6-DOF FK position</div>
     </div>
 
-    <!-- Card 2: Live 0-100 Motor Tensions -->
+    <!-- Card 2: Live 0-100 Motor Tensions & Rolled-Out Cable Book -->
     <div class="card grow">
       <div class="card-head">
-        <h2>Motor Tensions (0–100)</h2>
-        <label class="chk"><input id="chkActT" type="checkbox" checked /> Active T</label>
+        <h2>Cables: Rolled-Out mm &amp; Tension</h2>
+        <label class="chk"><input id="chkActT" type="checkbox" /> Active T</label>
       </div>
       <div class="t-legend">
         <span id="lblTSum" class="mono">Avg — · Spr —</span>
@@ -745,9 +746,9 @@
         entry.hook.scale.setScalar(hookHitGlow ? 1.45 : (isPulling ? 1.3 : 1.0));
 
         const mTag = m ? `M${m.id} ${corner}` : corner;
-        const tTag = pct == null ? '—' : `${pct}/100`;
-        const hitStr = hookHitGlow ? ` HIT+${Math.round(mHit.deltaT || 0)}` : '';
-        updateSprite(entry.lbl, `${mTag} · ${tTag}${hitStr}`, hookHitGlow ? '#fde68a' : css, isPulling ? '#38bdf8' : (hookHitGlow ? '#f59e0b' : css), 20, pct);
+        const outTag = (m && m.zeroed && m.rolledOutMm != null) ? `${m.rolledOutMm.toFixed(0)}mm` : (pct == null ? '—' : `${pct}/100`);
+        const zMark = (m && m.zeroed) ? '✓' : '';
+        updateSprite(entry.lbl, `${mTag} · ${outTag}${zMark}`, (m && m.zeroed) ? '#4ade80' : css, isPulling ? '#38bdf8' : (hookHitGlow ? '#f59e0b' : css), 20, pct);
       }
 
       const ad = st.config?.adAxis || 'yaw';
@@ -776,7 +777,7 @@
 
       document.getElementById('miniCamLbl').textContent = st.phone?.camOnline ? `CAM ${st.phone.camFps} FPS` : 'CAM OFF';
 
-      renderPairTensionPanel(pc);
+      renderPairTensionPanel(pc, st.bookkeeping || {});
       renderMotorRows(st.motors || [], tgt);
       renderTelemetryTable(st.motors || [], st.tmcStream || {});
     }
@@ -800,7 +801,9 @@
         const stStr = `${m.standstill ? 'STST' : (m.running ? 'RUN' : 'ACT')} · ${m.held ? 'HOLD' : 'FREE'}`;
         const hzVal = m.fwRate || m.lastHz || 0;
         const tstepStr = m.tstep != null ? m.tstep : '—';
-        const cabStr = m.cableMm != null ? `${m.cableMm.toFixed(1)}` : '—';
+        const cabStr = (m.zeroed && m.rolledOutMm != null)
+          ? `<span class="pill-ok">${m.rolledOutMm.toFixed(1)}✓</span>`
+          : (m.cableMm != null ? `${m.cableMm.toFixed(1)}` : '—');
         const odoStr = `${(m.odometerMm || 0) >= 0 ? '+' : ''}${(m.odometerMm || 0).toFixed(1)}`;
         const grsStr = `${(m.grossTravelMm || 0).toFixed(1)}`;
         const pinsStr = `${m.enn ?? '—'}·${m.ms1 ?? '—'}·${m.ms2 ?? '—'}`;
@@ -832,25 +835,24 @@
       }).join('');
     }
 
-    function renderPairTensionPanel(pc) {
+    function renderPairTensionPanel(pc, bk = {}) {
+      const zCnt = bk.zeroedCount || 0;
       document.getElementById('lblPairPhase').textContent = pc.running
         ? `${pc.phase} · M${pc.activeMotorId || ''} ${pc.activeCorner || ''}`
-        : (pc.phase || 'IDLE');
+        : `${zCnt}/8 ZEROED`;
       if (pc.stopMode && document.activeElement !== document.getElementById('selStopMode')) document.getElementById('selStopMode').value = pc.stopMode;
       if (pc.otherMotors && document.activeElement !== document.getElementById('selPairOther')) document.getElementById('selPairOther').value = pc.otherMotors;
-      if (pc.jumpThreshold != null && document.activeElement !== document.getElementById('rngJumpThr')) {
-        document.getElementById('rngJumpThr').value = pc.jumpThreshold;
-        document.getElementById('lblJumpThr').textContent = pc.jumpThreshold;
-        document.getElementById('lblSgDrop').textContent = Math.round((pc.sgDropRatio ?? 0.32) * 100);
-      }
 
       const btnMark = document.getElementById('btnMarkHook');
-      const canMark = Boolean(pc.running && (pc.phase === 'PULL_A' || pc.phase === 'PULL_B' || pc.phase === 'TENSION_PAIR'));
+      const canMark = Boolean(pc.running && (pc.phase === 'PULL_A' || pc.phase === 'PULL_B'));
       btnMark.disabled = !canMark;
       btnMark.classList.toggle('on', canMark);
       btnMark.textContent = canMark
-        ? `✓ Stop M${pc.activeMotorId} ${pc.activeCorner || ''} / Next (Enter)`
-        : '✓ Stop Cable / Next (Enter)';
+        ? `✓ HIT HOOK! Mark M${pc.activeMotorId} ${pc.activeCorner || ''} = 0mm (Enter)`
+        : '✓ Hit Hook! Mark 0mm & Next (Enter)';
+
+      const btnCtr = document.getElementById('btnMoveCenter');
+      btnCtr.disabled = !bk.allZeroed || Boolean(pc.running);
 
       for (let i = 1; i <= 4; i++) {
         const b = document.getElementById(`btnP${i}`);
@@ -862,13 +864,23 @@
       const banner = document.getElementById('hitBanner');
       if (pc.running) {
         banner.className = 'hit-banner mono' + (pc.jumpNoticed ? ' hit' : '');
-        banner.textContent = `${pc.activePairName}: T=${pc.currentT ?? '—'} (base ${pc.baselineT ?? '—'}, Δ${pc.deltaT >= 0 ? '+' : ''}${pc.deltaT ?? 0}) · SG=${pc.currentSg ?? '—'} (-${pc.sgDropPct || 0}%) @ ${pc.travelMm || 0}mm`;
+        const jmp = pc.jumpNoticed ? ' · SG jump noticed!' : '';
+        banner.textContent = `${pc.activePairName} [${pc.phase}]: M${pc.activeMotorId || ''} pulled ${pc.travelMm || 0}mm · T=${pc.currentT ?? '—'}${jmp}`;
       } else if (pc.lastHit && pc.lastHit.hit) {
         banner.className = 'hit-banner mono hit';
-        banner.textContent = `HOOK STOP M${pc.lastHit.motorId} ${pc.lastHit.corner}: ${pc.lastHit.reason} @ ${pc.lastHit.travelMm}mm`;
+        banner.textContent = `ZEROED M${pc.lastHit.motorId} ${pc.lastHit.corner} = 0.0 mm at hook (pulled ${pc.lastHit.travelMm}mm)`;
       } else {
         banner.className = 'hit-banner mono';
-        banner.textContent = 'Ready · Pulls 1 opposing pair at a time & auto-stops on hook collision';
+        banner.textContent = 'Idle · Click 1↔5 (or Run All 4) and press Enter when cable hits hook';
+      }
+
+      const fkEl = document.getElementById('fkBanner');
+      if (bk.allZeroed && Array.isArray(bk.fkPosMm)) {
+        fkEl.className = 'hit-banner mono hit';
+        fkEl.textContent = `8/8 BOOKED · FK Pos: [${bk.fkPosMm.map((v) => v.toFixed(1)).join(', ')}] mm (RMS ${bk.fkRmsErrorMm} mm)`;
+      } else {
+        fkEl.className = 'hit-banner mono';
+        fkEl.textContent = `Bookkeeping: ${zCnt}/8 cables zeroed — zero all 8 for exact 6-DOF FK position`;
       }
 
       const cvs = document.getElementById('jumpCanvas');
@@ -929,14 +941,18 @@
               <div class="bar-tgt" id="mbt-${m.id}" style="left:${tgtPct}%"></div>
             </div>
             <div class="m-meta mono">
-              <span id="mmt-${m.id}">SG — · dir=${m.reelDir > 0 ? '+1' : '-1'}</span>
+              <span id="mmt-${m.id}">Out: — · SG —</span>
               <div class="m-mini-btns">
+                <button type="button" data-zero="${m.id}" title="Mark this cable at 0.0 mm (at hook) now">0mm</button>
                 <button type="button" data-test="${m.id}">+3mm</button>
                 <button type="button" data-flip="${m.id}">Flip</button>
               </div>
             </div>
           </div>
         `).join('');
+        box.querySelectorAll('[data-zero]').forEach((b) => {
+          b.onclick = (e) => { e.currentTarget.blur(); api('/api/book/mark-zero', { motorId: Number(b.dataset.zero) }); };
+        });
         box.querySelectorAll('[data-test]').forEach((b) => {
           b.onclick = (e) => { e.currentTarget.blur(); api('/api/motor/test-in', { motorId: Number(b.dataset.test), mm: 3.0 }); };
         });
@@ -953,17 +969,22 @@
         const pct = m.tensionPct;
         const css = tensionColorCss(pct);
         const tv = document.getElementById(`mtv-${m.id}`);
-        tv.textContent = pct == null ? '— / 100' : `${pct} / 100`;
-        tv.style.color = css;
+        if (m.zeroed && m.rolledOutMm != null) {
+          tv.textContent = `${m.rolledOutMm.toFixed(1)} mm ✓`;
+          tv.style.color = '#4ade80';
+        } else {
+          tv.textContent = pct == null ? 'unzeroed' : `${pct} / 100`;
+          tv.style.color = css;
+        }
 
         const fill = document.getElementById(`mbf-${m.id}`);
         fill.style.width = `${pct == null ? 0 : pct}%`;
         fill.style.background = css;
         document.getElementById(`mbt-${m.id}`).style.left = `${tgtPct}%`;
 
-        const dStr = (m.lastMm || 0) !== 0 ? ` Δ${m.lastMm > 0 ? '+' : ''}${m.lastMm.toFixed(1)}` : '';
+        const tStr = pct == null ? 'T—' : `T${pct}`;
         document.getElementById(`mmt-${m.id}`).textContent =
-          `SG ${m.sgResult ?? '—'} · dir=${m.reelDir > 0 ? '+1' : '-1'}${dStr}`;
+          `${tStr} SG${m.sgResult ?? '—'} dir=${m.reelDir > 0 ? '+1' : '-1'}`;
       }
     }
 
@@ -999,31 +1020,24 @@
     document.getElementById('rngTgt').oninput = (e) => { document.getElementById('lblTgt').textContent = e.target.value; };
     document.getElementById('rngTgt').onchange = (e) => api('/api/config', { targetTensionPct: Number(e.target.value) });
 
-    // Pair tensioner buttons
+    // Pair hook-zeroing & bookkeeping controls
     function pairOpts() {
-      const jt = Number(document.getElementById('rngJumpThr').value);
       return {
         stopMode: document.getElementById('selStopMode').value,
         mode: 'diagonal',
         otherMotors: document.getElementById('selPairOther').value,
-        jumpThreshold: jt,
-        sgDropRatio: Math.max(0.20, Math.min(0.50, jt / 56)),
       };
     }
     document.getElementById('btnPairAll').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...pairOpts(), pairIndices: [1, 2, 3, 4] }); };
     document.getElementById('btnPairStop').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/stop', {}); };
     document.getElementById('btnMarkHook').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/mark-stop', {}); };
+    document.getElementById('btnMoveCenter').onclick = (e) => { e.currentTarget.blur(); api('/api/book/move-center', {}); };
+    document.getElementById('btnResetBook').onclick = (e) => { e.currentTarget.blur(); api('/api/book/reset', {}); };
     document.querySelectorAll('[data-pair]').forEach((b) => {
       b.onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...pairOpts(), pairIndices: [Number(b.dataset.pair)] }); };
     });
     document.getElementById('selStopMode').onchange = () => api('/api/pair/config', pairOpts());
     document.getElementById('selPairOther').onchange = () => api('/api/pair/config', pairOpts());
-    document.getElementById('rngJumpThr').oninput = (e) => {
-      const v = Number(e.target.value);
-      document.getElementById('lblJumpThr').textContent = v;
-      document.getElementById('lblSgDrop').textContent = Math.round(Math.max(20, Math.min(50, (v / 56) * 100)));
-    };
-    document.getElementById('rngJumpThr').onchange = () => api('/api/pair/config', pairOpts());
 
     // Keyboard & clickable pad teleop
     const heldKeys = new Set();

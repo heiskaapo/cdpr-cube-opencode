@@ -13,7 +13,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { RigProxy, sleep } = require('../live_agent/rig_proxy');
-const { loadKinematicsConfig } = require('../cdpr_kinematics');
+const { loadKinematicsConfig, inverseKinematics, forwardKinematics } = require('../cdpr_kinematics');
 const { MOTOR_SPECS } = require('../decision_leveler/decision_client');
 const {
   clamp,
@@ -93,14 +93,15 @@ const config = {
   levelKp: 0.55,
   levelMaxStepDeg: 4.5,
   levelDeadbandDeg: 0.7,
-  activeTensionOn: true,   // Active null-space + slack-rescue tensioning on every move & level tick
-  continuousSenseOn: true, // Continuous exact-step hardware micro-wiggle (+N/-N steps = 0 net drift!)
-  senseSteps: 10,          // Exact hardware microsteps (±0.39mm @ 1/8) per wiggle half
-  senseRateHz: 600,        // Hardware MOVE target rate
-  sensePulseMm: 0.39,      // Displayed equivalent mm (10 / 25.465)
-  senseFeedMmS: 38,        // Fallback feed for explicit probe
-  senseIntervalMs: 10,     // Minimal pause between continuous exact-step cycles (~4-5 Hz!)
-  psuVolts: 15,            // Current PSU voltage
+  activeTensionOn: false,  // Off by default so tensioning never runs independently
+  continuousSenseOn: false, // Off by default so the robot never wiggles/moves independently!
+  senseSteps: 10,          // Exact hardware microsteps (±0.39mm @ 1/8) if user enables Live Sense
+  senseRateHz: 600,
+  sensePulseMm: 0.39,
+  senseFeedMmS: 38,
+  senseIntervalMs: 10,
+  psuVolts: 15,
+  hookOffsetMm: 0.0,       // Cable length at hook contact (0.0 mm = exact zero at hook)
   targetTensionPct: 50,
   tensionGain: 0.048,
   tensionDeadbandPct: 8,
@@ -180,6 +181,9 @@ const state = {
     tensionPct: null,
     wrenchTensionN: null,
     cableMm: null,
+    zeroed: false,         // True once user pressed Enter at this motor's hook
+    hookZeroOdoMm: null,   // Rig odometerMm snapshot at the exact instant of hook contact
+    rolledOutMm: null,     // Exact booked cable rolled out from hook (mm) = hookOffset + (hookZeroOdo - odo)
     odometerMm: 0,
     grossTravelMm: 0,
     lastMm: 0,
@@ -187,6 +191,15 @@ const state = {
     manualDir: 0,
     otpw: false, ot: false, s2ga: false, s2gb: false, ola: false, olb: false,
   })),
+  bookkeeping: {
+    zeroedCount: 0,
+    allZeroed: false,
+    fkPosMm: null,         // Exact 3D position [X, Y, Z] solved from the 8 booked cable lengths!
+    fkRotDeg: null,        // Exact 3D orientation [kinRoll, kinPitch, yaw] from 8 booked lengths!
+    fkRmsErrorMm: null,    // Forward-kinematics residual RMS error (mm)
+    hookOffsetMm: 0.0,
+    updatedAt: null,
+  },
   tmcStream: {
     scans: 0,
     lastScanAt: null,
@@ -348,6 +361,9 @@ function syncMotorDriversFromRig(sgOverride = null, lastTrimByMotorId = null) {
     ? 'All 8/8 identical: UART_OK · 1/8 · intpol=1 · StealthChop2 · IRUN=16 · IHOLD=16 · sgThresh=80'
     : (state.rigConnected ? 'Driver mismatch detected — inspect motor cards' : 'Disconnected');
 
+  // Update exact cable roll-out bookkeeping for every zeroed motor and solve 6-DOF FK when 8/8 zeroed!
+  updateCableBookkeepingAndFk();
+
   const targetPct = Math.round(config.targetTensionPct);
   const targetSg = tensionPctToTargetSg(targetPct);
   const vals = state.motors.map((m) => m.tensionPct).filter((v) => v != null);
@@ -473,6 +489,94 @@ async function connectRig(simMode) {
     }
   })();
   try { return await connectInFlight; } finally { connectInFlight = null; }
+}
+
+function markMotorZeroAtHook(motorId) {
+  const m = state.motors.find((x) => x.id === Number(motorId));
+  if (!m) return null;
+  m.zeroed = true;
+  m.hookZeroOdoMm = Number(m.odometerMm || 0);
+  m.rolledOutMm = Number((config.hookOffsetMm || 0).toFixed(2));
+  updateCableBookkeepingAndFk();
+  return m;
+}
+
+function updateCableBookkeepingAndFk() {
+  let zCount = 0;
+  const lengthsByPulley = {};
+  for (const m of state.motors) {
+    if (m.zeroed && m.hookZeroOdoMm != null) {
+      zCount += 1;
+      // Paying cable OUT decreases odometerMm => increases rolledOutMm!
+      const len = Math.max(0, (Number(config.hookOffsetMm) || 0) + (m.hookZeroOdoMm - Number(m.odometerMm || 0)));
+      m.rolledOutMm = Number(len.toFixed(2));
+      m.cableMm = m.rolledOutMm;
+      lengthsByPulley[m.corner] = m.rolledOutMm;
+    } else {
+      m.rolledOutMm = null;
+    }
+  }
+  state.bookkeeping.zeroedCount = zCount;
+  state.bookkeeping.allZeroed = zCount === 8;
+  state.bookkeeping.hookOffsetMm = Number(config.hookOffsetMm || 0);
+
+  if (zCount === 8) {
+    try {
+      const seed = { pos: state.poseMm.slice(), rot: state.kinRotDeg.slice() };
+      const fk = forwardKinematics(lengthsByPulley, KIN_CFG, seed, 35);
+      if (fk && Array.isArray(fk.pos) && fk.pos.every(Number.isFinite)) {
+        state.bookkeeping.fkPosMm = fk.pos.map((v) => Number(v.toFixed(2)));
+        state.bookkeeping.fkRotDeg = fk.rot.map((v) => Number(v.toFixed(2)));
+        state.bookkeeping.fkRmsErrorMm = Number(fk.rmsErrorMm.toFixed(2));
+        state.bookkeeping.updatedAt = new Date().toISOString();
+        // Drive the live 3D simulation pose directly from the exact 8-cable FK!
+        state.poseMm = state.bookkeeping.fkPosMm.slice();
+      }
+    } catch {}
+  } else {
+    state.bookkeeping.fkPosMm = null;
+    state.bookkeeping.fkRotDeg = null;
+    state.bookkeeping.fkRmsErrorMm = null;
+  }
+}
+
+async function moveToBookedCenter(signal = null) {
+  if (!state.bookkeeping.allZeroed) {
+    throw new Error(`Only ${state.bookkeeping.zeroedCount}/8 cables are zeroed — zero all 4 pairs first.`);
+  }
+  if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+  await rig.holdAll(true);
+  const homePos = (KIN_CFG.homePos || [0, 0, 132.5]).slice();
+  const ikHome = inverseKinematics({ pos: homePos, rot: [0, 0, 0] }, KIN_CFG);
+
+  // Build exact cable deltas from booked rolledOutMm -> target center IK lengths
+  const totalMoves = [];
+  for (const m of state.motors) {
+    const tgtLen = ikHome[m.corner].lengthMm;
+    const curLen = m.rolledOutMm;
+    // Positive mmSigned = reel IN (shorten cable)
+    const reelInMm = curLen - tgtLen;
+    totalMoves.push({ motorId: m.id, mmSigned: Number(reelInMm.toFixed(2)) });
+  }
+  const maxAbs = Math.max(...totalMoves.map((mv) => Math.abs(mv.mmSigned)));
+  const chunks = Math.max(1, Math.ceil(maxAbs / 10));
+  addLog('info', `Moving cradle from booked lengths to exact center [${homePos.join(', ')}] mm (max Δ=${maxAbs.toFixed(1)} mm)...`);
+  for (let c = 0; c < chunks; c++) {
+    if (signal?.aborted) break;
+    const stepMoves = totalMoves.map((mv) => ({
+      motorId: mv.motorId,
+      mmSigned: Number((mv.mmSigned / chunks).toFixed(3)),
+    }));
+    await rig.reelCables({ moves: stepMoves, feedMmS: 26, sampleSg: true }, { signal });
+    await rig.freshStatus().catch(() => {});
+    syncMotorDriversFromRig();
+    emitState();
+  }
+  // Sync calibrated digital twin into rig worker too!
+  const lengthsByPulley = Object.fromEntries(state.motors.map((m) => [m.corner, m.rolledOutMm]));
+  await rig.applyCalibratedLengths(lengthsByPulley, { markHomed: true }).catch(() => {});
+  addLog('ok', `At booked center! FK pos=[${(state.bookkeeping.fkPosMm || homePos).join(', ')}] mm (RMS=${state.bookkeeping.fkRmsErrorMm ?? '—'} mm).`);
+  emitState();
 }
 
 async function probeAllTensions(signal = null, { quiet = false } = {}) {
@@ -923,14 +1027,47 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, targetTensionPct: config.targetTensionPct });
     }
 
+    if (req.method === 'POST' && p === '/api/book/reset') {
+      for (const m of state.motors) {
+        m.zeroed = false;
+        m.hookZeroOdoMm = null;
+        m.rolledOutMm = null;
+      }
+      state.pairCal.pairResults = {};
+      state.pairCal.motorHits = {};
+      updateCableBookkeepingAndFk();
+      addLog('info', 'Cable roll-out bookkeeping reset (0/8 zeroed).');
+      emitState();
+      return sendJson(res, 200, { ok: true, bookkeeping: state.bookkeeping });
+    }
+
+    if (req.method === 'POST' && p === '/api/book/mark-zero') {
+      const body = await readJsonBody(req);
+      const id = Number(body.motorId);
+      if (!(id >= 1 && id <= 8)) return sendJson(res, 400, { ok: false, error: 'motorId must be 1..8' });
+      if (state.rigConnected) await rig.freshStatus().catch(() => {});
+      syncMotorDriversFromRig();
+      const m = markMotorZeroAtHook(id);
+      addLog('ok', `Manually marked M${id} ${m.corner} = ${m.rolledOutMm} mm at hook (${state.bookkeeping.zeroedCount}/8 zeroed).`);
+      emitState();
+      return sendJson(res, 200, { ok: true, motor: m, bookkeeping: state.bookkeeping });
+    }
+
+    if (req.method === 'POST' && p === '/api/book/move-center') {
+      await moveToBookedCenter();
+      return sendJson(res, 200, { ok: true, bookkeeping: state.bookkeeping });
+    }
+
     if (req.method === 'POST' && p === '/api/pair/config') {
       const body = await readJsonBody(req);
       if (body.stopMode === 'manual' || body.stopMode === 'auto') state.pairCal.stopMode = body.stopMode;
       if (body.mode === 'diagonal' || body.mode === 'corner') state.pairCal.mode = body.mode;
-      if (body.otherMotors === 'release' || body.otherMotors === 'hold') state.pairCal.otherMotors = body.otherMotors;
+      if (body.otherMotors === 'smart' || body.otherMotors === 'release' || body.otherMotors === 'hold') {
+        state.pairCal.otherMotors = body.otherMotors;
+      }
       if (body.jumpThreshold != null) state.pairCal.jumpThreshold = clamp(Number(body.jumpThreshold) || 18, 6, 45);
       if (body.sgDropRatio != null) state.pairCal.sgDropRatio = clamp(Number(body.sgDropRatio) || 0.32, 0.15, 0.65);
-      if (body.stepMm != null) state.pairCal.stepMm = clamp(Number(body.stepMm) || 4.0, 1.5, 8.0);
+      if (body.stepMm != null) state.pairCal.stepMm = clamp(Number(body.stepMm) || 3.0, 1.0, 8.0);
       if (body.centerAfterPair != null) state.pairCal.centerAfterPair = Boolean(body.centerAfterPair);
       emitState();
       return sendJson(res, 200, { ok: true, pairCal: state.pairCal });
@@ -975,8 +1112,20 @@ const server = http.createServer(async (req, res) => {
         mode: state.mode,
         pairIndices,
         opts: body,
-        targetTensionPct: config.targetTensionPct,
         pairState: state.pairCal,
+        getBookedMotor: (id) => state.motors.find((x) => x.id === Number(id)),
+        onHookZeroed: async (motorId, corner) => {
+          if (state.rigConnected) await rig.freshStatus().catch(() => {});
+          syncMotorDriversFromRig();
+          markMotorZeroAtHook(motorId);
+          // If all 8 cables are now zeroed, sync the calibrated lengths into the rig worker too!
+          if (state.bookkeeping.allZeroed && state.rigConnected) {
+            const lMap = Object.fromEntries(state.motors.map((m) => [m.corner, m.rolledOutMm]));
+            await rig.applyCalibratedLengths(lMap, { markHomed: true }).catch(() => {});
+            addLog('ok', `ALL 8/8 CABLES ZEROED! Exact FK position = [${(state.bookkeeping.fkPosMm || []).join(', ')}] mm (RMS=${state.bookkeeping.fkRmsErrorMm} mm).`);
+          }
+          emitState();
+        },
         isUserStopRequested: () => pairUserStopRequested,
         clearUserStop: () => { pairUserStopRequested = false; },
         signal: pairAbort.signal,
@@ -989,15 +1138,15 @@ const server = http.createServer(async (req, res) => {
               if (m) m.lastMm = Number((mv.mmSigned || 0).toFixed(2));
             }
           }
-          if (sgPatch) syncMotorDriversFromRig(sgPatch);
-          state.loopState = state.pairCal.running ? 'PAIR_TENSION' : 'IDLE';
+          syncMotorDriversFromRig(sgPatch || null);
+          state.loopState = state.pairCal.running ? 'PAIR_ZERO' : 'IDLE';
           emitState();
         },
       }).finally(() => {
         pairAbort = null;
         pairUserStopRequested = false;
         for (const m of state.motors) m.lastMm = 0;
-        if (state.loopState === 'PAIR_TENSION') state.loopState = 'IDLE';
+        if (state.loopState === 'PAIR_ZERO') state.loopState = 'IDLE';
         emitState();
       });
 

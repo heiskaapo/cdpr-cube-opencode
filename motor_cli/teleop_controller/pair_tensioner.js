@@ -1,19 +1,26 @@
 'use strict';
 
-// Pair-by-Pair Automatic Hook-Collision Cable Tensioning Engine
-// Pulls one opposing line pair at a time (1<->5, 2<->6, 3<->7, 4<->8), learns each
-// cable's live free-travel StallGuard4 baseline (both raw SG and 0-100 tension), and
-// automatically stops the instant tension jumps / SG drops when colliding with the hook.
+// Pair-by-Pair User-Confirmed Hook-Zeroing & Cable Roll-Out Bookkeeping Engine
+// Runs ONLY when explicitly started by the operator (never independently):
+//   - Goes one opposing pair at a time: 1<->5, 2<->6, 3<->7, 4<->8
+//   - Operator presses Enter (or clicks "Hit Hook!") when each cable reaches its hook
+//   - Marks that cable at 0.0 mm the exact moment Enter is pressed and starts exact
+//     roll-out bookkeeping (every mm paid out / reeled in afterward is tracked)
+//   - Already-zeroed cables stay HELD and are paid out under stepper control to generous
+//     clearance so they NEVER slip and NEVER restrict the next pair!
 
 const { MOTOR_SPECS } = require('../decision_leveler/decision_client');
+const { loadKinematicsConfig, inverseKinematics } = require('../cdpr_kinematics');
 const { clamp, sgToTensionPct, tensionPctToTargetSg } = require('./teleop_control');
+
+const KIN_CFG = loadKinematicsConfig();
 
 const PAIR_SETS = {
   diagonal: [
-    { index: 1, name: 'Pair 1 (M1 TOP_BR ↔ M5 BOT_FL)', aCorner: 'TOP_BR', bCorner: 'BOT_FL' },
-    { index: 2, name: 'Pair 2 (M2 BOT_BR ↔ M6 TOP_FL)', aCorner: 'BOT_BR', bCorner: 'TOP_FL' },
-    { index: 3, name: 'Pair 3 (M3 BOT_BL ↔ M7 TOP_FR)', aCorner: 'BOT_BL', bCorner: 'TOP_FR' },
-    { index: 4, name: 'Pair 4 (M4 TOP_BL ↔ M8 BOT_FR)', aCorner: 'TOP_BL', bCorner: 'BOT_FR' },
+    { index: 1, name: 'Pair 1 (1 ↔ 5 · TOP_BR ↔ BOT_FL)', aCorner: 'TOP_BR', bCorner: 'BOT_FL' },
+    { index: 2, name: 'Pair 2 (2 ↔ 6 · BOT_BR ↔ TOP_FL)', aCorner: 'BOT_BR', bCorner: 'TOP_FL' },
+    { index: 3, name: 'Pair 3 (3 ↔ 7 · BOT_BL ↔ TOP_FR)', aCorner: 'BOT_BL', bCorner: 'TOP_FR' },
+    { index: 4, name: 'Pair 4 (4 ↔ 8 · TOP_BL ↔ BOT_FR)', aCorner: 'TOP_BL', bCorner: 'BOT_FR' },
   ],
   corner: [
     { index: 1, name: 'Pair 1 BR (TOP_BR ↔ BOT_BR)', aCorner: 'TOP_BR', bCorner: 'BOT_BR' },
@@ -36,20 +43,31 @@ function getPairs(mode = 'diagonal') {
   });
 }
 
-// Dual-signal adaptive hook-collision detector (raw SG_RESULT drop + 0-100 tension jump).
-// Learns each cable's true free-travel baseline during warmup so it never false-triggers
-// on step 1, yet stops instantaneously when colliding with a hook at ANY baseline load!
+// Compute safe generous clearance length (mm) for an already-zeroed cable so it stays
+// HELD (never loses step bookkeeping!) while never restricting the active pair from reaching its hook.
+function computeSafeClearanceMm(otherCorner, targetCorner, slackMarginMm = 55) {
+  const spO = KIN_CFG.pulleys?.[otherCorner];
+  const spT = KIN_CFG.pulleys?.[targetCorner];
+  if (!spO || !spT) return 310;
+  // Worst-case diagonal distance between otherCorner anchor and targetCorner anchor + margin
+  const dAnchors = Math.hypot(
+    spO.anchor[0] - spT.anchor[0],
+    spO.anchor[1] - spT.anchor[1],
+    spO.anchor[2] - spT.anchor[2]
+  );
+  return Math.round(clamp(dAnchors + slackMarginMm, 220, 420));
+}
+
+// Optional StallGuard4 jump observer (notices & displays jumps without stopping in manual mode)
 class HookJumpDetector {
   constructor(opts = {}) {
     this.jumpThreshold = clamp(Number(opts.jumpThreshold ?? 18), 6, 45);
     this.sgDropRatio = clamp(Number(opts.sgDropRatio ?? 0.32), 0.15, 0.65);
-    this.stallSg = clamp(Number(opts.stallSg ?? 14), 4, 35);
     this.warmupSamples = clamp(Number(opts.warmupSamples ?? 3), 2, 5);
     this.samples = [];
     this.baseline = null;
     this.baselineSg = null;
     this.consecJump = 0;
-    this.consecStall = 0;
   }
 
   push({ step, mm, sg, tension }) {
@@ -64,75 +82,23 @@ class HookJumpDetector {
         hit: false, reason: null,
         baseline: this.baseline != null ? Number(this.baseline.toFixed(1)) : null,
         baselineSg: this.baselineSg != null ? Math.round(this.baselineSg) : null,
-        deltaT: 0, stepJump: 0, sgDropPct: 0, tension: null, sg: sgVal,
+        deltaT: 0, sgDropPct: 0, tension: null, sg: sgVal,
       };
     }
 
-    // Always initialize baselines on first valid sample so baseline is NEVER null
     if (this.baseline == null) this.baseline = t;
     if (this.baselineSg == null && sgVal != null) this.baselineSg = sgVal;
 
-    // Immediate hard mechanical stall protection (SG <= 6 = completely stalled into hook)
-    if (sgVal != null && sgVal <= 6) {
-      return {
-        hit: true,
-        reason: `hard_stall (SG=${sgVal}, T=${t})`,
-        baseline: Number(this.baseline.toFixed(1)),
-        baselineSg: this.baselineSg != null ? Math.round(this.baselineSg) : sgVal,
-        deltaT: Number((t - this.baseline).toFixed(1)),
-        stepJump: prev?.tension != null ? Number((t - prev.tension).toFixed(1)) : 0,
-        sgDropPct: this.baselineSg ? Math.round(((this.baselineSg - sgVal) / this.baselineSg) * 100) : 100,
-        tension: t,
-        sg: sgVal,
-      };
-    }
-
     const valid = this.samples.filter((s) => s.tension != null);
     if (valid.length <= this.warmupSamples) {
-      // Check for an abrupt huge jump even inside warmup (e.g., already 5 mm from hook!)
-      const warmDelta = valid.length >= 2 ? (t - this.baseline) : 0;
-      const warmSgDrop = (valid.length >= 2 && this.baselineSg && sgVal != null)
-        ? (this.baselineSg - sgVal) / this.baselineSg
-        : 0;
-      if (valid.length >= 2 && (warmDelta >= this.jumpThreshold + 10 || warmSgDrop >= this.sgDropRatio + 0.14)) {
-        return {
-          hit: true,
-          reason: `early_hook_jump (T ${Math.round(this.baseline)}→${t}, SG ${Math.round(this.baselineSg || 0)}→${sgVal ?? '—'})`,
-          baseline: Number(this.baseline.toFixed(1)),
-          baselineSg: this.baselineSg != null ? Math.round(this.baselineSg) : sgVal,
-          deltaT: Number(warmDelta.toFixed(1)),
-          stepJump: prev?.tension != null ? Number((t - prev.tension).toFixed(1)) : 0,
-          sgDropPct: Math.round(warmSgDrop * 100),
-          tension: t,
-          sg: sgVal,
-        };
-      }
-      // Update warmup baseline cleanly
       this.baseline = valid.reduce((a, s) => a + s.tension, 0) / valid.length;
       const sgList = valid.filter((s) => s.sg != null);
       if (sgList.length) this.baselineSg = sgList.reduce((a, s) => a + s.sg, 0) / sgList.length;
-
-      if (sgVal != null && sgVal <= this.stallSg) {
-        this.consecStall += 1;
-        if (this.consecStall >= 2) {
-          return {
-            hit: true,
-            reason: `at_hook_start (SG=${sgVal}, T=${t})`,
-            baseline: Number(this.baseline.toFixed(1)),
-            baselineSg: Math.round(this.baselineSg || sgVal),
-            deltaT: Number((t - this.baseline).toFixed(1)),
-            stepJump: 0,
-            sgDropPct: 0,
-            tension: t,
-            sg: sgVal,
-          };
-        }
-      }
       return {
         hit: false, reason: 'warmup',
         baseline: Number(this.baseline.toFixed(1)),
         baselineSg: this.baselineSg != null ? Math.round(this.baselineSg) : sgVal,
-        deltaT: 0, stepJump: 0, sgDropPct: 0, tension: t, sg: sgVal,
+        deltaT: 0, sgDropPct: 0, tension: t, sg: sgVal,
       };
     }
 
@@ -143,79 +109,41 @@ class HookJumpDetector {
       : 0;
     const sgDropPct = Math.round(sgDropFrac * 100);
 
-    // 1. Instant sharp hook collision (big single-step jump or large drop from baseline)
-    const sharpTensionJump = deltaT >= this.jumpThreshold + 8 || (stepJump >= this.jumpThreshold && deltaT >= this.jumpThreshold * 0.75);
-    const sharpSgDrop = sgDropFrac >= this.sgDropRatio + 0.13;
-    if (sharpTensionJump || sharpSgDrop) {
+    const sharp = deltaT >= this.jumpThreshold + 8 || (stepJump >= this.jumpThreshold && deltaT >= this.jumpThreshold * 0.75) || sgDropFrac >= this.sgDropRatio + 0.13;
+    if (sharp) {
       return {
         hit: true,
-        reason: `hook_jump (T ${Math.round(this.baseline)}→${t} +${Math.round(deltaT)}, SG ${Math.round(this.baselineSg || 0)}→${sgVal ?? '—'} -${sgDropPct}%)`,
+        reason: `jump (T ${Math.round(this.baseline)}→${t} +${Math.round(deltaT)}, SG -${sgDropPct}%)`,
         baseline: Number(this.baseline.toFixed(1)),
         baselineSg: this.baselineSg != null ? Math.round(this.baselineSg) : sgVal,
-        deltaT: Number(deltaT.toFixed(1)),
-        stepJump: Number(stepJump.toFixed(1)),
-        sgDropPct,
-        tension: t,
-        sg: sgVal,
+        deltaT: Number(deltaT.toFixed(1)), sgDropPct, tension: t, sg: sgVal,
       };
     }
 
-    // 2. Confirmed 2-step hook contact (moderate jump or SG drop sustained across 2 steps)
     if (deltaT >= this.jumpThreshold || sgDropFrac >= this.sgDropRatio) {
       this.consecJump += 1;
       if (this.consecJump >= 2) {
         return {
           hit: true,
-          reason: `confirmed_hook (T ${Math.round(this.baseline)}→${t} +${Math.round(deltaT)}, SG -${sgDropPct}%)`,
+          reason: `jump (T ${Math.round(this.baseline)}→${t} +${Math.round(deltaT)}, SG -${sgDropPct}%)`,
           baseline: Number(this.baseline.toFixed(1)),
           baselineSg: this.baselineSg != null ? Math.round(this.baselineSg) : sgVal,
-          deltaT: Number(deltaT.toFixed(1)),
-          stepJump: Number(stepJump.toFixed(1)),
-          sgDropPct,
-          tension: t,
-          sg: sgVal,
+          deltaT: Number(deltaT.toFixed(1)), sgDropPct, tension: t, sg: sgVal,
         };
       }
     } else {
       this.consecJump = 0;
-      // Gently track free-travel baseline only when clearly NOT spiking
       if (deltaT < this.jumpThreshold * 0.45 && sgDropFrac < this.sgDropRatio * 0.45) {
         this.baseline = this.baseline * 0.85 + t * 0.15;
-        if (sgVal != null && this.baselineSg != null) {
-          this.baselineSg = this.baselineSg * 0.85 + sgVal * 0.15;
-        }
+        if (sgVal != null && this.baselineSg != null) this.baselineSg = this.baselineSg * 0.85 + sgVal * 0.15;
       }
-    }
-
-    // 3. Sustained low-SG stall protection
-    if (sgVal != null && sgVal <= this.stallSg) {
-      this.consecStall += 1;
-      if (this.consecStall >= 2) {
-        return {
-          hit: true,
-          reason: `stall_limit (SG=${sgVal}, T=${t})`,
-          baseline: Number(this.baseline.toFixed(1)),
-          baselineSg: this.baselineSg != null ? Math.round(this.baselineSg) : sgVal,
-          deltaT: Number(deltaT.toFixed(1)),
-          stepJump: Number(stepJump.toFixed(1)),
-          sgDropPct,
-          tension: t,
-          sg: sgVal,
-        };
-      }
-    } else {
-      this.consecStall = 0;
     }
 
     return {
       hit: false, reason: null,
       baseline: Number(this.baseline.toFixed(1)),
       baselineSg: this.baselineSg != null ? Math.round(this.baselineSg) : sgVal,
-      deltaT: Number(deltaT.toFixed(1)),
-      stepJump: Number(stepJump.toFixed(1)),
-      sgDropPct,
-      tension: t,
-      sg: sgVal,
+      deltaT: Number(deltaT.toFixed(1)), sgDropPct, tension: t, sg: sgVal,
     };
   }
 }
@@ -223,22 +151,22 @@ class HookJumpDetector {
 function createInitialPairState() {
   return {
     running: false,
-    stopMode: 'auto',        // 'auto' (automatic hook-collision stop!) | 'manual' (user presses Enter)
+    stopMode: 'manual',      // 'manual' (YOU press Enter when it hits hook!) | 'auto'
     mode: 'diagonal',        // 'diagonal' (1<->5, 2<->6, 3<->7, 4<->8) | 'corner'
-    otherMotors: 'release',  // 'release' (freewheel other 6) | 'hold' (keep other 6 locked)
-    jumpThreshold: 18,       // +ΔT on 0-100 scale
-    sgDropRatio: 0.32,       // 32% raw SG_RESULT drop from learned free-travel baseline
-    stepMm: 4.0,             // Clean 4mm cruise step so mid-move TMC_SCAN lands in steady velocity
-    feedMmS: 28,             // Strong back-EMF speed for crisp StallGuard4 signal
-    backoffMm: 3.0,          // Gentle backoff right after hook contact
-    maxTravelMm: 360,        // Generous travel limit
-    centerAfterPair: true,   // Move pair to midpoint & tension both after both hooks hit
+    otherMotors: 'smart',    // 'smart' (already-zeroed stay HELD + paid out to clearance; unzeroed freewheel!) | 'release' | 'hold'
+    jumpThreshold: 18,
+    sgDropRatio: 0.32,
+    stepMm: 3.0,             // Smooth steady pull step so stopping with Enter is super accurate
+    feedMmS: 24,             // Comfortable speed for watching the cradle approach the hook
+    backoffMm: 3.0,          // Gentle backoff right after marking 0.0 mm at hook (booked as +3.0 mm!)
+    maxTravelMm: 650,        // High cap so it never cuts off prematurely while you watch
+    centerAfterPair: true,   // After both hooks in a pair are marked, move pair back to midpoint
     activePairIndex: null,
     activePairName: '',
     activeMotorId: null,
     activeCorner: null,
     partnerMotorId: null,
-    phase: 'IDLE',           // IDLE | PULL_A | PULL_B | CENTER_PAIR | TENSION_PAIR | DONE | STOPPED | ERROR
+    phase: 'IDLE',           // IDLE | CLEARANCE | PULL_A | PULL_B | CENTER_PAIR | DONE | STOPPED | ERROR
     baselineT: null,
     baselineSg: null,
     currentT: null,
@@ -255,6 +183,47 @@ function createInitialPairState() {
   };
 }
 
+// Smoothly pay out any ALREADY-ZEROED non-pair cables to generous clearance while keeping
+// them HELD (so their booked cable length stays 100% accurate and never slips!).
+async function ensureZeroedClearance({
+  rig,
+  pair,
+  targetCorner,
+  getBookedMotor,
+  feedMmS,
+  onProgress,
+  onLog,
+  signal,
+}) {
+  const payoutMoves = [];
+  for (const m of MOTOR_SPECS) {
+    if (m.id === pair.aId || m.id === pair.bId) continue;
+    const bm = getBookedMotor ? getBookedMotor(m.id) : null;
+    if (!bm || !bm.zeroed || bm.rolledOutMm == null) continue;
+    const neededMm = computeSafeClearanceMm(m.corner, targetCorner, 45);
+    const extraOut = neededMm - bm.rolledOutMm;
+    if (extraOut > 4) {
+      payoutMoves.push({ motorId: m.id, mmSigned: -Number(extraOut.toFixed(1)) });
+    }
+  }
+  if (!payoutMoves.length) return;
+
+  if (onLog) {
+    onLog('info', `Paying out ${payoutMoves.length} already-zeroed cable(s) to clearance (keeping them HELD so bookkeeping stays exact)...`);
+  }
+  const maxAbs = Math.max(...payoutMoves.map((mv) => Math.abs(mv.mmSigned)));
+  const chunks = Math.max(1, Math.ceil(maxAbs / 12));
+  for (let c = 0; c < chunks; c++) {
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
+    const stepMoves = payoutMoves.map((mv) => ({
+      motorId: mv.motorId,
+      mmSigned: Number((mv.mmSigned / chunks).toFixed(3)),
+    }));
+    await rig.reelCables({ moves: stepMoves, feedMmS: Math.min(34, feedMmS + 8), sampleSg: false }, { signal });
+    if (onProgress) onProgress({ activeMoves: stepMoves });
+  }
+}
+
 async function pullCableToHook({
   rig,
   mode,
@@ -266,14 +235,15 @@ async function pullCableToHook({
   pairState,
   isUserStopRequested,
   clearUserStop,
+  onHookZeroed,
   onProgress,
   onLog,
   signal,
 }) {
-  const manualStop = (opts.stopMode || 'auto') === 'manual';
-  const stepMm = clamp(Number(opts.stepMm ?? 4.0), 1.5, 8.0);
-  const feedMmS = clamp(Number(opts.feedMmS ?? 28), 14, 45);
-  const maxTravelMm = clamp(Number(opts.maxTravelMm ?? 360), 20, 800);
+  const manualStop = (opts.stopMode || 'manual') === 'manual';
+  const stepMm = clamp(Number(opts.stepMm ?? 3.0), 1.0, 8.0);
+  const feedMmS = clamp(Number(opts.feedMmS ?? 24), 10, 45);
+  const maxTravelMm = clamp(Number(opts.maxTravelMm ?? 650), 20, 900);
   const backoffMm = clamp(Number(opts.backoffMm ?? 3.0), 0, 12);
 
   if (clearUserStop) clearUserStop();
@@ -298,9 +268,8 @@ async function pullCableToHook({
   pairState.travelMm = 0;
   pairState.trace = [];
 
-  // Realistic SIM hook collision distance & free-travel SG so SIM faithfully models real hardware
   const simHookDistMm = 28 + ((pullId * 9) % 24);
-  const simBaseSg = 135 + ((pullId * 11) % 35); // realistic free-travel SG (135..170 => T ~24..40)
+  const simBaseSg = 95 + ((pullId * 9) % 30);
 
   let traveled = 0;
   let stepIdx = 0;
@@ -316,7 +285,7 @@ async function pullCableToHook({
         baselineT: pairState.baselineT, peakT: Math.max(peakT, pairState.currentT ?? 0),
         deltaT: pairState.jumpNoticeInfo?.deltaT ?? pairState.deltaT,
         travelMm: Number(traveled.toFixed(1)),
-        reason: 'user_stop', at: new Date().toISOString(),
+        reason: 'user_enter', at: new Date().toISOString(),
       };
       break;
     }
@@ -326,17 +295,15 @@ async function pullCableToHook({
     if (payOutPartner && partnerId) moves.push({ motorId: partnerId, mmSigned: -stepMm });
 
     const res = await rig.reelCables({ moves, feedMmS, sampleSg: true }, { signal });
-    traveled += stepMm;
+    const actualPull = Math.abs(Number(res?.actualMmByMotor?.[pullId] ?? stepMm));
+    traveled += actualPull;
 
     let sg = res?.sgByMotor?.[pullId] ?? res?.sgByMotor?.[String(pullId)] ?? null;
     if (mode === 'SIM') {
       const over = traveled - simHookDistMm;
-      if (over < 0) {
-        sg = Math.round(clamp(simBaseSg + Math.sin(stepIdx * 0.8) * 5 - (traveled / simHookDistMm) * 8, 90, 200));
-      } else {
-        // Sharp StallGuard4 drop upon colliding with pulley hook!
-        sg = Math.round(clamp(simBaseSg * 0.38 - over * 4, 14, 70));
-      }
+      sg = over < 0
+        ? Math.round(clamp(simBaseSg + Math.sin(stepIdx * 0.8) * 4, 50, 180))
+        : Math.round(clamp(simBaseSg * 0.35 - over * 3, 10, 50));
     }
     const tension = sgToTensionPct(sg);
 
@@ -349,12 +316,7 @@ async function pullCableToHook({
     pairState.deltaT = check.deltaT;
     pairState.sgDropPct = check.sgDropPct;
     pairState.travelMm = Number(traveled.toFixed(1));
-    pairState.trace.push({
-      mm: Number(traveled.toFixed(1)),
-      tension: check.tension,
-      baseline: check.baseline,
-      sg: check.sg,
-    });
+    pairState.trace.push({ mm: Number(traveled.toFixed(1)), tension: check.tension, baseline: check.baseline, sg: check.sg });
     if (pairState.trace.length > 90) pairState.trace.shift();
 
     if (check.hit && !pairState.jumpNoticed) {
@@ -364,9 +326,6 @@ async function pullCableToHook({
         deltaT: check.deltaT, sgDropPct: check.sgDropPct,
         travelMm: Number(traveled.toFixed(1)), reason: check.reason,
       };
-      if (manualStop && onLog) {
-        onLog('warn', `Jump noticed on M${pullId} ${pullCorner}: ${check.reason} — press Enter to stop.`);
-      }
     }
 
     const sgPatch = sg != null ? { [pullId]: sg } : null;
@@ -379,7 +338,7 @@ async function pullCableToHook({
         baselineT: check.baseline, peakT: Math.max(peakT, check.tension ?? 0),
         deltaT: pairState.jumpNoticeInfo?.deltaT ?? check.deltaT,
         travelMm: Number(traveled.toFixed(1)), sgResult: sg,
-        reason: 'user_stop', at: new Date().toISOString(),
+        reason: 'user_enter', at: new Date().toISOString(),
       };
       break;
     }
@@ -405,12 +364,17 @@ async function pullCableToHook({
     };
   }
 
+  // BOOKKEEPING STARTS RIGHT HERE AT THE EXACT HOOK CONTACT POINT (0.0 mm rolled out)!
+  if (hitResult.hit && onHookZeroed) {
+    await onHookZeroed(pullId, pullCorner, hitResult);
+  }
+
+  // Gentle backoff right after marking 0.0 mm -> immediately booked as +backoffMm rolled out!
   if (backoffMm > 0 && !signal?.aborted) {
     const backMoves = [{ motorId: pullId, mmSigned: -backoffMm }];
     if (payOutPartner && partnerId) backMoves.push({ motorId: partnerId, mmSigned: +backoffMm * 0.5 });
     await rig.reelCables({ moves: backMoves, feedMmS, sampleSg: false }, { signal });
-    traveled = Math.max(0, traveled - backoffMm);
-    hitResult.travelMm = Number(traveled.toFixed(1));
+    if (onProgress) onProgress({ activeMoves: backMoves });
   }
 
   pairState.lastHit = hitResult;
@@ -423,8 +387,9 @@ async function runPairTensionSequence({
   mode,
   pairIndices = [1, 2, 3, 4],
   opts = {},
-  targetTensionPct = 50,
   pairState,
+  getBookedMotor,
+  onHookZeroed,
   isUserStopRequested,
   clearUserStop,
   onProgress,
@@ -436,15 +401,15 @@ async function runPairTensionSequence({
   if (!selected.length) throw new Error('No valid line pairs selected');
 
   pairState.running = true;
-  pairState.stopMode = (opts.stopMode === 'auto' || opts.stopMode === 'manual') ? opts.stopMode : (pairState.stopMode || 'auto');
+  pairState.stopMode = (opts.stopMode === 'auto' || opts.stopMode === 'manual') ? opts.stopMode : (pairState.stopMode || 'manual');
   pairState.mode = opts.mode || pairState.mode || 'diagonal';
-  pairState.otherMotors = opts.otherMotors || pairState.otherMotors || 'release';
+  pairState.otherMotors = opts.otherMotors || pairState.otherMotors || 'smart';
   pairState.jumpThreshold = clamp(Number(opts.jumpThreshold ?? pairState.jumpThreshold ?? 18), 6, 45);
   pairState.sgDropRatio = clamp(Number(opts.sgDropRatio ?? pairState.sgDropRatio ?? 0.32), 0.15, 0.65);
-  pairState.stepMm = clamp(Number(opts.stepMm ?? pairState.stepMm ?? 4.0), 1.5, 8.0);
-  pairState.feedMmS = clamp(Number(opts.feedMmS ?? pairState.feedMmS ?? 28), 14, 45);
+  pairState.stepMm = clamp(Number(opts.stepMm ?? pairState.stepMm ?? 3.0), 1.0, 8.0);
+  pairState.feedMmS = clamp(Number(opts.feedMmS ?? pairState.feedMmS ?? 24), 10, 45);
   pairState.backoffMm = clamp(Number(opts.backoffMm ?? pairState.backoffMm ?? 3.0), 0, 12);
-  pairState.maxTravelMm = clamp(Number(opts.maxTravelMm ?? pairState.maxTravelMm ?? 360), 20, 800);
+  pairState.maxTravelMm = clamp(Number(opts.maxTravelMm ?? pairState.maxTravelMm ?? 650), 20, 900);
   pairState.centerAfterPair = opts.centerAfterPair !== undefined ? Boolean(opts.centerAfterPair) : pairState.centerAfterPair;
 
   const log = (lvl, msg) => { if (onLog) onLog(lvl, msg); };
@@ -462,53 +427,75 @@ async function runPairTensionSequence({
         aHit: null, bHit: null, spanMm: 0, done: false,
       };
 
+      // Smart hold map: active pair ALWAYS held; already-zeroed motors ALWAYS stay held
+      // (so their booked cable lengths NEVER slip!), unzeroed non-pair motors freewheel.
       const holdMap = {};
       for (const m of MOTOR_SPECS) {
-        holdMap[m.id] = pairState.otherMotors === 'hold' ? true : (m.id === pair.aId || m.id === pair.bId);
+        const isPair = (m.id === pair.aId || m.id === pair.bId);
+        const alreadyZeroed = Boolean(getBookedMotor && getBookedMotor(m.id)?.zeroed);
+        if (pairState.otherMotors === 'hold') holdMap[m.id] = true;
+        else if (pairState.otherMotors === 'release') holdMap[m.id] = isPair;
+        else holdMap[m.id] = isPair || alreadyZeroed;
       }
       await rig.holdMotors(holdMap);
-      log('info', `Starting ${pair.name} [stop=${pairState.stopMode.toUpperCase()}, other 6=${pairState.otherMotors}]`);
+      log('info', `Starting ${pair.name} — press ENTER when M${pair.aId} ${pair.aCorner} hits its hook!`);
       notify();
 
+      // Pay out any already-zeroed cables to clearance before pulling Cable A
+      if (pairState.otherMotors === 'smart') {
+        pairState.phase = 'CLEARANCE';
+        notify();
+        await ensureZeroedClearance({
+          rig, pair, targetCorner: pair.aCorner, getBookedMotor,
+          feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
+        });
+      }
+
+      // 1. Pull Cable A until YOU press Enter (marks M_A = 0.0 mm and starts bookkeeping!)
       pairState.phase = 'PULL_A';
       notify();
       const hitA = await pullCableToHook({
         rig, mode, pullId: pair.aId, pullCorner: pair.aCorner,
         partnerId: pair.bId, payOutPartner: true,
         opts: pairState, pairState, isUserStopRequested, clearUserStop,
-        onProgress: notify, onLog: log, signal,
+        onHookZeroed, onProgress: notify, onLog: log, signal,
       });
       pairState.pairResults[pair.index].aHit = hitA;
-      log(hitA.hit ? 'ok' : 'warn',
-        hitA.hit
-          ? `AUTO HOOK STOP M${pair.aId} ${pair.aCorner} [${hitA.reason}] @ ${hitA.travelMm} mm`
-          : `M${pair.aId} ${pair.aCorner} ended: ${hitA.reason}`
-      );
+      log('ok', `ZEROED M${pair.aId} ${pair.aCorner} = 0.0 mm at hook! Now pulling partner M${pair.bId} ${pair.bCorner} — press ENTER at its hook!`);
       notify();
 
+      // Pay out any already-zeroed non-pair cables to clearance for Hook B
+      if (pairState.otherMotors === 'smart') {
+        pairState.phase = 'CLEARANCE';
+        notify();
+        await ensureZeroedClearance({
+          rig, pair, targetCorner: pair.bCorner, getBookedMotor,
+          feedMmS: pairState.feedMmS, onProgress: notify, onLog: log, signal,
+        });
+      }
+
+      // 2. Pull Cable B until YOU press Enter (Cable A pays out and counts exact rolled-out mm!)
       pairState.phase = 'PULL_B';
       notify();
       const hitB = await pullCableToHook({
         rig, mode, pullId: pair.bId, pullCorner: pair.bCorner,
         partnerId: pair.aId, payOutPartner: true,
         opts: pairState, pairState, isUserStopRequested, clearUserStop,
-        onProgress: notify, onLog: log, signal,
+        onHookZeroed, onProgress: notify, onLog: log, signal,
       });
       pairState.pairResults[pair.index].bHit = hitB;
-      const spanMm = Number(hitB.travelMm.toFixed(1));
+      const aBookNow = getBookedMotor ? getBookedMotor(pair.aId) : null;
+      const spanMm = Number((aBookNow?.rolledOutMm ?? hitB.travelMm).toFixed(1));
       pairState.pairResults[pair.index].spanMm = spanMm;
-      log(hitB.hit ? 'ok' : 'warn',
-        hitB.hit
-          ? `AUTO HOOK STOP M${pair.bId} ${pair.bCorner} [${hitB.reason}] · span=${spanMm} mm`
-          : `M${pair.bId} ${pair.bCorner} ended: ${hitB.reason}`
-      );
+      log('ok', `ZEROED M${pair.bId} ${pair.bCorner} = 0.0 mm at hook! Measured pair span = ${spanMm} mm (M${pair.aId} rolled out ${aBookNow?.rolledOutMm?.toFixed(1) ?? '—'} mm).`);
       notify();
 
-      if (pairState.centerAfterPair && spanMm > 4) {
+      // 3. Move pair smoothly back to midpoint (keeping both booked lengths 100% exact!)
+      if (pairState.centerAfterPair && spanMm > 6) {
         pairState.phase = 'CENTER_PAIR';
         notify();
-        const halfSpan = spanMm / 2;
-        const chunks = Math.max(1, Math.ceil(halfSpan / 8));
+        const halfSpan = Math.max(0, (spanMm / 2) - pairState.backoffMm);
+        const chunks = Math.max(1, Math.ceil(halfSpan / 10));
         const dChunk = halfSpan / chunks;
         for (let c = 0; c < chunks; c++) {
           if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
@@ -516,38 +503,12 @@ async function runPairTensionSequence({
             { motorId: pair.aId, mmSigned: +dChunk },
             { motorId: pair.bId, mmSigned: -dChunk },
           ];
-          const rC = await rig.reelCables({ moves: mv, feedMmS: Math.min(34, pairState.feedMmS + 6), sampleSg: true }, { signal });
+          const rC = await rig.reelCables({ moves: mv, feedMmS: Math.min(34, pairState.feedMmS + 8), sampleSg: true }, { signal });
           notify({ sgPatch: rC?.sgByMotor, activeMoves: mv });
         }
-
-        pairState.phase = 'TENSION_PAIR';
-        if (clearUserStop) clearUserStop();
-        notify();
-        let lastTA = 0, lastTB = 0;
-        for (let k = 0; k < 8; k++) {
-          if (signal?.aborted) throw Object.assign(new Error('aborted'), { aborted: true });
-          if (isUserStopRequested && isUserStopRequested()) { if (clearUserStop) clearUserStop(); break; }
-          const mv = [
-            { motorId: pair.aId, mmSigned: lastTA < targetTensionPct ? +1.5 : 0 },
-            { motorId: pair.bId, mmSigned: lastTB < targetTensionPct ? +1.5 : 0 },
-          ].filter((x) => x.mmSigned !== 0);
-          if (!mv.length) break;
-          const rT = await rig.reelCables({ moves: mv, feedMmS: pairState.feedMmS, sampleSg: true }, { signal });
-          let sgA = rT?.sgByMotor?.[pair.aId] ?? rT?.sgByMotor?.[String(pair.aId)];
-          let sgB = rT?.sgByMotor?.[pair.bId] ?? rT?.sgByMotor?.[String(pair.bId)];
-          if (mode === 'SIM') {
-            lastTA = Math.min(targetTensionPct, 28 + (k + 1) * 9);
-            lastTB = Math.min(targetTensionPct, 28 + (k + 1) * 9);
-            sgA = tensionPctToTargetSg(lastTA);
-            sgB = tensionPctToTargetSg(lastTB);
-          } else {
-            if (sgA != null) lastTA = sgToTensionPct(sgA) ?? lastTA;
-            if (sgB != null) lastTB = sgToTensionPct(sgB) ?? lastTB;
-          }
-          notify({ sgPatch: { ...(sgA ? { [pair.aId]: sgA } : {}), ...(sgB ? { [pair.bId]: sgB } : {}) }, activeMoves: mv });
-          if (lastTA >= targetTensionPct - 4 && lastTB >= targetTensionPct - 4) break;
-        }
-        log('ok', `${pair.name} centered (${(spanMm / 2).toFixed(1)} mm) & tensioned -> M${pair.aId}=${lastTA}, M${pair.bId}=${lastTB}`);
+        const bA = getBookedMotor ? getBookedMotor(pair.aId) : null;
+        const bB = getBookedMotor ? getBookedMotor(pair.bId) : null;
+        log('ok', `${pair.name} centered! Booked lengths: M${pair.aId}=${bA?.rolledOutMm?.toFixed(1) ?? '—'}mm, M${pair.bId}=${bB?.rolledOutMm?.toFixed(1) ?? '—'}mm`);
       }
 
       pairState.pairResults[pair.index].done = true;
@@ -556,14 +517,14 @@ async function runPairTensionSequence({
 
     await rig.holdAll(true);
     pairState.phase = 'DONE';
-    log('ok', `Pair hook-collision tensioning complete (${selected.length} pair${selected.length > 1 ? 's' : ''}, all 8 holding).`);
+    log('ok', `Pair zeroing complete (${selected.length} pair${selected.length > 1 ? 's' : ''}).`);
   } catch (err) {
     if (err.aborted || signal?.aborted) {
       pairState.phase = 'STOPPED';
-      log('warn', 'Pair tensioning stopped.');
+      log('warn', 'Pair zeroing stopped.');
     } else {
       pairState.phase = 'ERROR';
-      log('error', `Pair tensioning failed: ${err.message}`);
+      log('error', `Pair zeroing failed: ${err.message}`);
     }
     try { await rig.holdAll(true); } catch {}
   } finally {
@@ -579,6 +540,7 @@ async function runPairTensionSequence({
 module.exports = {
   PAIR_SETS,
   getPairs,
+  computeSafeClearanceMm,
   HookJumpDetector,
   createInitialPairState,
   pullCableToHook,
