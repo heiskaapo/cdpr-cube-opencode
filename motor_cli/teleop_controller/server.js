@@ -25,6 +25,10 @@ const {
   computeActiveTensionTrimMm,
   computeTeleopStepMovesMm,
 } = require('./teleop_control');
+const {
+  createInitialPairState,
+  runPairTensionSequence,
+} = require('./pair_tensioner');
 
 const PORT = Number(process.env.CDPR_TELEOP_PORT || 8796);
 const HOST = '127.0.0.1';
@@ -68,6 +72,7 @@ let manualWatchdog = null;
 let manualActive = false;
 let controlLoopRunning = false;
 let loopAbort = null;
+let pairAbort = null;
 let lastLiveImuMs = 0;
 let levelSettledTicks = 0;
 let equalizeTicksRemaining = 0;
@@ -175,6 +180,7 @@ const state = {
     lastTickMs: 0,
   },
   manualFeedMmS: 18,
+  pairCal: createInitialPairState(),
   logs: [],
   config,
 };
@@ -453,7 +459,7 @@ function hasActiveTeleopInput() {
 }
 
 function shouldControlLoopWork() {
-  if (manualActive) return false;
+  if (manualActive || state.pairCal.running) return false;
   if (hasActiveTeleopInput()) return true;
   if (config.autoLevelMode === 'continuous' || config.autoLevelMode === 'once') return true;
   if (equalizeTicksRemaining > 0) return true;
@@ -653,6 +659,7 @@ function emergencyStop(release = false) {
   if (manualWatchdog) { clearTimeout(manualWatchdog); manualWatchdog = null; }
   for (const m of state.motors) { m.manualDir = 0; m.lastMm = 0; }
   if (loopAbort) { try { loopAbort.abort(); } catch {} }
+  if (pairAbort) { try { pairAbort.abort(); } catch {} }
   if (state.rigConnected) {
     if (release) rig.freeze(true);
     else rig.stopMotion();
@@ -813,6 +820,74 @@ const server = http.createServer(async (req, res) => {
       emitState();
       ensureControlLoop();
       return sendJson(res, 200, { ok: true, targetTensionPct: config.targetTensionPct });
+    }
+
+    if (req.method === 'POST' && p === '/api/pair/config') {
+      const body = await readJsonBody(req);
+      if (body.mode === 'diagonal' || body.mode === 'corner') state.pairCal.mode = body.mode;
+      if (body.otherMotors === 'release' || body.otherMotors === 'hold') state.pairCal.otherMotors = body.otherMotors;
+      if (body.jumpThreshold != null) state.pairCal.jumpThreshold = clamp(Number(body.jumpThreshold) || 20, 6, 50);
+      if (body.hardCeiling != null) state.pairCal.hardCeiling = clamp(Number(body.hardCeiling) || 84, 55, 98);
+      if (body.stepMm != null) state.pairCal.stepMm = clamp(Number(body.stepMm) || 2.5, 0.8, 6.0);
+      if (body.centerAfterPair != null) state.pairCal.centerAfterPair = Boolean(body.centerAfterPair);
+      emitState();
+      return sendJson(res, 200, { ok: true, pairCal: state.pairCal });
+    }
+
+    if (req.method === 'POST' && p === '/api/pair/stop') {
+      if (pairAbort) { try { pairAbort.abort(); } catch {} }
+      if (state.rigConnected) rig.stopMotion();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && p === '/api/pair/start') {
+      const body = await readJsonBody(req);
+      if (state.pairCal.running) {
+        return sendJson(res, 409, { ok: false, error: 'Pair tensioning is already running' });
+      }
+      // Pause normal teleop/auto-level loop cleanly
+      config.autoLevelMode = 'off';
+      equalizeTicksRemaining = 0;
+      if (loopAbort) { try { loopAbort.abort(); } catch {} }
+      if (!state.rigConnected) await connectRig(state.mode === 'SIM');
+
+      const pairIndices = Array.isArray(body.pairIndices) && body.pairIndices.length
+        ? body.pairIndices.map(Number).filter((n) => n >= 1 && n <= 4)
+        : [1, 2, 3, 4];
+
+      pairAbort = new AbortController();
+      state.loopState = 'PAIR_TENSION';
+      emitState();
+
+      runPairTensionSequence({
+        rig,
+        mode: state.mode,
+        pairIndices,
+        opts: body,
+        targetTensionPct: config.targetTensionPct,
+        pairState: state.pairCal,
+        signal: pairAbort.signal,
+        onLog: (lvl, msg) => addLog(lvl, msg),
+        onProgress: ({ sgPatch, activeMoves } = {}) => {
+          if (Array.isArray(activeMoves)) {
+            for (const m of state.motors) m.lastMm = 0;
+            for (const mv of activeMoves) {
+              const m = state.motors.find((x) => x.id === mv.motorId);
+              if (m) m.lastMm = Number((mv.mmSigned || 0).toFixed(2));
+            }
+          }
+          if (sgPatch) syncMotorDriversFromRig(sgPatch);
+          state.loopState = state.pairCal.running ? 'PAIR_TENSION' : 'IDLE';
+          emitState();
+        },
+      }).finally(() => {
+        pairAbort = null;
+        for (const m of state.motors) m.lastMm = 0;
+        if (state.loopState === 'PAIR_TENSION') state.loopState = 'IDLE';
+        emitState();
+      });
+
+      return sendJson(res, 200, { ok: true, started: true, pairIndices });
     }
 
     if (req.method === 'POST' && p === '/api/anchor/mark') {

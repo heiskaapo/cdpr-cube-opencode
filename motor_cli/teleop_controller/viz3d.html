@@ -89,7 +89,35 @@
       background: linear-gradient(90deg, #facc15 0%, #22c55e 40%, #38bdf8 65%, #f97316 82%, #ef4444 100%);
     }
 
-    .motor-rows { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; max-height: calc(100vh - 330px); }
+    .motor-rows { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; max-height: calc(100vh - 485px); }
+    .pair-card { pointer-events: auto; }
+    .pair-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 6px 0; }
+    .pair-btns button {
+      font-size: 10px; padding: 4px 3px; border-radius: 5px;
+      border: 1px solid rgba(148, 163, 184, 0.28); background: #132033; color: #dbeafe;
+      cursor: pointer; font-weight: 600;
+    }
+    .pair-btns button:hover { border-color: #38bdf8; background: #1d3250; }
+    .pair-btns button.active { background: #0284c7; border-color: #7dd3fc; color: #fff; }
+    .pair-btns button.done { border-color: #4ade80; color: #4ade80; }
+    .pair-ctrl-row { display: flex; gap: 5px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+    .pair-sel {
+      background: #0b1322; color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 5px; font-size: 10px; padding: 3px 5px; flex: 1;
+    }
+    .jump-canvas {
+      width: 100%; height: 64px; display: block;
+      background: #050911; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 6px;
+      margin-bottom: 5px;
+    }
+    .hit-banner {
+      font-size: 10px; padding: 4px 6px; border-radius: 5px;
+      background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(148, 163, 184, 0.18);
+      color: #cbd5e1;
+    }
+    .hit-banner.hit {
+      background: rgba(245, 158, 11, 0.18); border-color: #fbbf24; color: #fde68a; font-weight: 700;
+    }
     .m-row {
       background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.16);
       border-radius: 7px; padding: 6px 8px;
@@ -190,6 +218,40 @@
       <div class="t-grad"></div>
       <input id="rngTgt" type="range" min="0" max="100" step="2" value="50" style="width:100%;margin-bottom:8px;accent-color:#38bdf8" />
       <div id="motorRows" class="motor-rows"></div>
+    </div>
+
+    <div class="card pair-card">
+      <div class="card-head">
+        <h2>Pair Hook-Collision Tensioner</h2>
+        <span id="lblPairPhase" class="mono dim">IDLE</span>
+      </div>
+      <div class="pair-ctrl-row">
+        <button id="btnPairAll" class="btn primary" style="flex:1">Run All 4 Pairs</button>
+        <button id="btnPairStop" class="btn danger">Stop</button>
+      </div>
+      <div class="pair-btns">
+        <button id="btnP1" data-pair="1">Pair 1</button>
+        <button id="btnP2" data-pair="2">Pair 2</button>
+        <button id="btnP3" data-pair="3">Pair 3</button>
+        <button id="btnP4" data-pair="4">Pair 4</button>
+      </div>
+      <div class="pair-ctrl-row">
+        <select id="selPairMode" class="pair-sel" title="Line pair grouping">
+          <option value="diagonal">Opposing 3D Pairs</option>
+          <option value="corner">Corner Top↔Bot Pairs</option>
+        </select>
+        <select id="selPairOther" class="pair-sel" title="Non-active 6 motors">
+          <option value="release">Other 6: Release</option>
+          <option value="hold">Other 6: Hold</option>
+        </select>
+      </div>
+      <div class="t-legend" style="margin-bottom:3px">
+        <span>Hook Jump Detect</span>
+        <strong class="mono" style="color:#fbbf24">+<span id="lblJumpThr">20</span> / 100</strong>
+      </div>
+      <input id="rngJumpThr" type="range" min="8" max="42" step="2" value="20" style="width:100%;margin-bottom:5px;accent-color:#fbbf24" />
+      <canvas id="jumpCanvas" class="jump-canvas" width="292" height="64"></canvas>
+      <div id="hitBanner" class="hit-banner mono">Ready · Pulls 1 pair at a time &amp; detects hook collision jump</div>
     </div>
 
     <div class="card">
@@ -586,25 +648,33 @@
 
         const m = motorByCorner[corner];
         const pct = m?.tensionPct;
+        const pc = st.pairCal || {};
+        const isPairActive = pc.running && m && (pc.activeMotorId === m.id || pc.partnerMotorId === m.id);
+        const isPulling = pc.running && m && pc.activeMotorId === m.id;
+        const mHit = m && pc.motorHits ? pc.motorHits[m.id] : null;
         const moving = Boolean(m && (Math.abs(m.lastMm || 0) >= 0.05 || (m.manualDir || 0) !== 0));
-        const hex = tensionColorHex(pct);
-        const css = tensionColorCss(pct);
+        const hex = isPulling ? 0xfacc15 : tensionColorHex(pct);
+        const css = isPulling ? '#fde047' : tensionColorCss(pct);
 
-        // Thicker cable tube when tension is higher or moving!
-        const radius = pct == null ? 0.0014 : (0.0013 + (pct / 100) * 0.0018 + (moving ? 0.0008 : 0));
+        // Thicker cable tube when tension is higher or actively pulling in pair tensioner!
+        const radius = pct == null ? 0.0014 : (0.0013 + (pct / 100) * 0.0018 + (moving || isPulling ? 0.0010 : 0));
         positionCableTube(entry.tube, anchor3, lug3, radius);
         entry.mat.color.setHex(hex);
-        entry.mat.emissive.setHex(moving ? 0x38bdf8 : hex);
-        entry.mat.emissiveIntensity = moving ? 0.85 : 0.35;
-        entry.hookMat.color.setHex(hex);
-        entry.hookMat.emissive.setHex(hex);
-        entry.hookMat.emissiveIntensity = 0.4;
+        entry.mat.emissive.setHex(isPulling ? 0x38bdf8 : (moving ? 0x38bdf8 : hex));
+        entry.mat.emissiveIntensity = isPulling ? 0.95 : (moving ? 0.85 : (pc.running && !isPairActive ? 0.1 : 0.35));
+        const hookHitGlow = Boolean(mHit && mHit.hit);
+        entry.hookMat.color.setHex(hookHitGlow ? 0xf59e0b : hex);
+        entry.hookMat.emissive.setHex(hookHitGlow ? 0xf59e0b : hex);
+        entry.hookMat.emissiveIntensity = hookHitGlow ? 0.95 : 0.4;
+        entry.hook.scale.setScalar(hookHitGlow ? 1.45 : (isPulling ? 1.3 : 1.0));
 
         const mTag = m ? `M${m.id} ${corner}` : corner;
         const tTag = pct == null ? '—' : `${pct}/100`;
-        const dirTag = m ? (m.reelDir > 0 ? '+1' : '-1') : '';
-        updateSprite(entry.lbl, `${mTag} · ${tTag}`, css, moving ? '#38bdf8' : css, 21, pct);
+        const hitStr = hookHitGlow ? ` HIT+${Math.round(mHit.deltaT)}` : '';
+        updateSprite(entry.lbl, `${mTag} · ${tTag}${hitStr}`, hookHitGlow ? '#fde68a' : css, isPulling ? '#38bdf8' : (hookHitGlow ? '#f59e0b' : css), 20, pct);
       }
+
+      renderPairTensionPanel(st.pairCal || {});
 
       // Update tension summary & side panel rows
       const ts = st.tensionSummary || {};
@@ -692,6 +762,113 @@
     document.getElementById('btnStop').onclick = () => { heldKeys.clear(); heldMotors.clear(); sendTeleop(); api('/api/rig/stop', {}); };
     document.getElementById('rngTgt').oninput = (e) => { document.getElementById('lblTgt').textContent = e.target.value; };
     document.getElementById('rngTgt').onchange = (e) => api('/api/config', { targetTensionPct: Number(e.target.value) });
+
+    // Pair hook-collision tensioner controls & live jump sparkline
+    function pairOpts() {
+      return {
+        mode: document.getElementById('selPairMode').value,
+        otherMotors: document.getElementById('selPairOther').value,
+        jumpThreshold: Number(document.getElementById('rngJumpThr').value),
+      };
+    }
+    document.getElementById('btnPairAll').onclick = () => api('/api/pair/start', { ...pairOpts(), pairIndices: [1, 2, 3, 4] });
+    document.getElementById('btnPairStop').onclick = () => api('/api/pair/stop', {});
+    document.querySelectorAll('[data-pair]').forEach((b) => {
+      b.onclick = () => api('/api/pair/start', { ...pairOpts(), pairIndices: [Number(b.dataset.pair)] });
+    });
+    document.getElementById('selPairMode').onchange = () => api('/api/pair/config', pairOpts());
+    document.getElementById('selPairOther').onchange = () => api('/api/pair/config', pairOpts());
+    document.getElementById('rngJumpThr').oninput = (e) => { document.getElementById('lblJumpThr').textContent = e.target.value; };
+    document.getElementById('rngJumpThr').onchange = () => api('/api/pair/config', pairOpts());
+
+    function renderPairTensionPanel(pc) {
+      document.getElementById('lblPairPhase').textContent = pc.running
+        ? `${pc.phase} · M${pc.activeMotorId || ''} ${pc.activeCorner || ''}`
+        : (pc.phase || 'IDLE');
+      if (pc.mode && document.activeElement !== document.getElementById('selPairMode')) {
+        document.getElementById('selPairMode').value = pc.mode;
+      }
+      if (pc.otherMotors && document.activeElement !== document.getElementById('selPairOther')) {
+        document.getElementById('selPairOther').value = pc.otherMotors;
+      }
+      if (pc.jumpThreshold != null && document.activeElement !== document.getElementById('rngJumpThr')) {
+        document.getElementById('rngJumpThr').value = pc.jumpThreshold;
+        document.getElementById('lblJumpThr').textContent = pc.jumpThreshold;
+      }
+
+      for (let i = 1; i <= 4; i++) {
+        const b = document.getElementById(`btnP${i}`);
+        if (!b) continue;
+        b.classList.toggle('active', Boolean(pc.running && pc.activePairIndex === i));
+        b.classList.toggle('done', Boolean(pc.pairResults && pc.pairResults[i]?.done));
+      }
+
+      const banner = document.getElementById('hitBanner');
+      if (pc.running) {
+        banner.className = 'hit-banner mono';
+        banner.textContent = `${pc.activePairName}: base=${pc.baselineT ?? '—'} · now=${pc.currentT ?? '—'} · Δ=${pc.deltaT >= 0 ? '+' : ''}${pc.deltaT ?? 0} (${pc.travelMm || 0}mm)`;
+      } else if (pc.lastHit && pc.lastHit.hit) {
+        banner.className = 'hit-banner mono hit';
+        banner.textContent = `HOOK HIT M${pc.lastHit.motorId} ${pc.lastHit.corner}: ${pc.lastHit.baselineT}→${pc.lastHit.peakT} (+${pc.lastHit.deltaT}) @ ${pc.lastHit.travelMm}mm`;
+      } else {
+        banner.className = 'hit-banner mono';
+        banner.textContent = 'Ready · Pulls 1 pair at a time & detects hook collision jump';
+      }
+
+      // Draw live 0-100 tension-jump sparkline
+      const cvs = document.getElementById('jumpCanvas');
+      const ctx = cvs.getContext('2d');
+      const w = cvs.width, h = cvs.height;
+      ctx.clearRect(0, 0, w, h);
+
+      // 0 / 50 / 100 gridlines
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      for (const pct of [25, 50, 75]) {
+        const y = h - (pct / 100) * (h - 8) - 4;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+
+      const trace = Array.isArray(pc.trace) ? pc.trace : [];
+      if (!trace.length) return;
+
+      const yOf = (val) => h - (Math.max(0, Math.min(100, val)) / 100) * (h - 8) - 4;
+      const xOf = (idx) => trace.length === 1 ? w / 2 : (idx / (trace.length - 1)) * (w - 12) + 6;
+
+      // Baseline dashed green & jump threshold dashed amber
+      const lastBase = pc.baselineT;
+      if (lastBase != null) {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = '#22c55e';
+        ctx.beginPath(); ctx.moveTo(0, yOf(lastBase)); ctx.lineTo(w, yOf(lastBase)); ctx.stroke();
+
+        const thrY = yOf(lastBase + (pc.jumpThreshold || 20));
+        ctx.strokeStyle = '#f59e0b';
+        ctx.beginPath(); ctx.moveTo(0, thrY); ctx.lineTo(w, thrY); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Live tension curve
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      trace.forEach((pt, idx) => {
+        if (pt.tension == null) return;
+        const x = xOf(idx), y = yOf(pt.tension);
+        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // Highlight final point (amber/red if above jump threshold)
+      const lastPt = trace[trace.length - 1];
+      if (lastPt && lastPt.tension != null) {
+        const jumped = lastBase != null && (lastPt.tension - lastBase) >= (pc.jumpThreshold || 20);
+        ctx.fillStyle = jumped ? '#ef4444' : '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(xOf(trace.length - 1), yOf(lastPt.tension), 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Full Keyboard Teleop works directly inside 3D viewer!
     const heldKeys = new Set();

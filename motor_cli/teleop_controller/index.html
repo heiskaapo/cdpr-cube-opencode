@@ -155,6 +155,35 @@
         </div>
       </div>
 
+      <div class="card">
+        <div class="card-head">
+          <h2>Pair-by-Pair Hook-Collision Tensioning</h2>
+          <span id="badgePair" class="badge off">IDLE</span>
+        </div>
+        <p class="hint">Pulls one line pair at a time, tracks live 0–100 tension baseline, and stops the instant tension jumps upon colliding with the hook.</p>
+        <div class="btn-row">
+          <button id="btnPairAll" class="btn primary">Run All 4 Pairs</button>
+          <button class="btn sm" data-pair="1">Pair 1</button>
+          <button class="btn sm" data-pair="2">Pair 2</button>
+          <button class="btn sm" data-pair="3">Pair 3</button>
+          <button class="btn sm" data-pair="4">Pair 4</button>
+          <button id="btnPairStop" class="btn danger sm">Stop Pair</button>
+        </div>
+        <div class="btn-row" style="align-items:center">
+          <select id="selPairMode" class="mini-sel">
+            <option value="diagonal">Opposing 3D Pairs</option>
+            <option value="corner">Corner Top↔Bot Pairs</option>
+          </select>
+          <select id="selPairOther" class="mini-sel">
+            <option value="release">Other 6: Release (Freewheel)</option>
+            <option value="hold">Other 6: Hold Locked</option>
+          </select>
+          <span class="dim sm-txt">Jump ≥ <strong id="valJumpThr" style="color:#fbbf24">+20</strong></span>
+          <input id="rngJumpThr" type="range" min="8" max="42" step="2" value="20" style="width:95px" />
+        </div>
+        <div id="pairStatusLine" class="mono sm-txt dim">Ready — select Run All 4 Pairs or Pair 1–4.</div>
+      </div>
+
       <div class="card log-card">
         <div class="card-head">
           <h2>Control Log</h2>

@@ -209,6 +209,23 @@ $('btnMarkCenter').onclick = () => api('/api/anchor/mark', {});
 $('btnEqualize').onclick = () => api('/api/tension/equalize', {});
 $('btnProbe').onclick = () => api('/api/tension/probe', {});
 
+function getPairOpts() {
+  return {
+    mode: $('selPairMode').value,
+    otherMotors: $('selPairOther').value,
+    jumpThreshold: Number($('rngJumpThr').value),
+  };
+}
+$('btnPairAll').onclick = () => api('/api/pair/start', { ...getPairOpts(), pairIndices: [1, 2, 3, 4] });
+$('btnPairStop').onclick = () => api('/api/pair/stop', {});
+document.querySelectorAll('[data-pair]').forEach((b) => {
+  b.onclick = () => api('/api/pair/start', { ...getPairOpts(), pairIndices: [Number(b.dataset.pair)] });
+});
+$('selPairMode').onchange = () => api('/api/pair/config', getPairOpts());
+$('selPairOther').onchange = () => api('/api/pair/config', getPairOpts());
+$('rngJumpThr').oninput = () => { $('valJumpThr').textContent = `+${$('rngJumpThr').value}`; };
+$('rngJumpThr').onchange = () => api('/api/pair/config', getPairOpts());
+
 $('selAdAxis').onchange = () => api('/api/config', { adAxis: $('selAdAxis').value });
 $('selXyFrame').onchange = () => api('/api/config', { xyFrame: $('selXyFrame').value });
 $('chkImuYaw').onchange = () => api('/api/config', { useImuYaw: $('chkImuYaw').checked });
@@ -397,6 +414,28 @@ function renderState(st) {
   $('valProbed').textContent = `${ts.probedCount}/8`;
   $('valNullNorm').textContent = `${(ts.lastNullSpaceNorm || 0).toFixed(2)} mm`;
   $('valUniform').textContent = st.uniformSummary;
+
+  const pc = st.pairCal || {};
+  const bPair = $('badgePair');
+  bPair.textContent = pc.running ? `${pc.phase} · M${pc.activeMotorId || ''}` : (pc.phase || 'IDLE');
+  bPair.className = 'badge ' + (pc.running ? 'active' : (pc.phase === 'DONE' ? 'ok' : (pc.phase === 'ERROR' ? 'err' : '')));
+  if (pc.mode && document.activeElement !== $('selPairMode')) $('selPairMode').value = pc.mode;
+  if (pc.otherMotors && document.activeElement !== $('selPairOther')) $('selPairOther').value = pc.otherMotors;
+  if (pc.jumpThreshold != null && document.activeElement !== $('rngJumpThr')) {
+    $('rngJumpThr').value = pc.jumpThreshold;
+    $('valJumpThr').textContent = `+${pc.jumpThreshold}`;
+  }
+  const pLine = $('pairStatusLine');
+  if (pc.running) {
+    pLine.textContent = `${pc.activePairName}: M${pc.activeMotorId} ${pc.activeCorner || ''} · base=${pc.baselineT ?? '—'} → now=${pc.currentT ?? '—'} (Δ=${pc.deltaT >= 0 ? '+' : ''}${pc.deltaT ?? 0}) @ ${pc.travelMm || 0}mm`;
+    pLine.style.color = '#7dd3fc';
+  } else if (pc.lastHit && pc.lastHit.hit) {
+    pLine.textContent = `HOOK HIT M${pc.lastHit.motorId} ${pc.lastHit.corner}: jumped ${pc.lastHit.baselineT} → ${pc.lastHit.peakT} (+${pc.lastHit.deltaT}) @ ${pc.lastHit.travelMm}mm`;
+    pLine.style.color = '#fde68a';
+  } else {
+    pLine.textContent = 'Ready — select Run All 4 Pairs or Pair 1–4.';
+    pLine.style.color = '';
+  }
 
   renderMotors(st.motors || []);
   renderLogs(st.logs || []);
