@@ -223,11 +223,11 @@ function getPairOpts() {
     jumpThreshold: Number($('rngJumpThr').value),
   };
 }
-$('btnPairAll').onclick = () => api('/api/pair/start', { ...getPairOpts(), pairIndices: [1, 2, 3, 4] });
-$('btnPairStop').onclick = () => api('/api/pair/stop', {});
-$('btnMarkHook').onclick = () => api('/api/pair/mark-stop', {});
+$('btnPairAll').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...getPairOpts(), pairIndices: [1, 2, 3, 4] }); };
+$('btnPairStop').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/stop', {}); };
+$('btnMarkHook').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/mark-stop', {}); };
 document.querySelectorAll('[data-pair]').forEach((b) => {
-  b.onclick = () => api('/api/pair/start', { ...getPairOpts(), pairIndices: [Number(b.dataset.pair)] });
+  b.onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...getPairOpts(), pairIndices: [Number(b.dataset.pair)] }); };
 });
 $('selStopMode').onchange = () => api('/api/pair/config', getPairOpts());
 $('selPairMode').onchange = () => api('/api/pair/config', getPairOpts());

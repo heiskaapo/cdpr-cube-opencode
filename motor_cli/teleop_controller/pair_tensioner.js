@@ -63,9 +63,14 @@ class HookJumpDetector {
       return { hit: false, reason: null, baseline: this.baseline, deltaT: 0, stepJump: 0, tension: null };
     }
 
+    // Always ensure baseline is initialized even if initial samples start high
+    if (this.baseline == null) {
+      this.baseline = t;
+    }
+
     // Immediate hard safety ceiling (already jammed into hook)
     if (t >= Math.min(96, this.hardCeiling + 10)) {
-      const base = this.baseline ?? t;
+      const base = this.baseline;
       return {
         hit: true,
         reason: `hard_ceiling (${t}/100)`,
@@ -175,7 +180,7 @@ function createInitialPairState() {
     jumpThreshold: 20,       // +ΔT on 0-100 scale to notice/flag hook collision
     hardCeiling: 84,         // Absolute 0-100 ceiling (auto mode only)
     stepMm: 2.5,             // Pull increment per sample step
-    feedMmS: 20,             // Smooth steady pull speed for clean StallGuard4 & easy visual stopping
+    feedMmS: 28,             // Steady pull speed with strong TMC2209 StallGuard4 back-EMF range
     backoffMm: 3.0,          // Gentle backoff right after hook contact
     maxTravelMm: 600,        // Generous travel cap in manual-stop mode
     centerAfterPair: true,   // Move pair to midpoint & tension both after both hooks hit
@@ -217,7 +222,7 @@ async function pullCableToHook({
 }) {
   const manualStop = (opts.stopMode || 'manual') === 'manual';
   const stepMm = clamp(Number(opts.stepMm ?? 2.5), 0.8, 6.0);
-  const feedMmS = clamp(Number(opts.feedMmS ?? 20), 8, 40);
+  const feedMmS = clamp(Number(opts.feedMmS ?? 28), 8, 45);
   const maxTravelMm = clamp(Number(opts.maxTravelMm ?? (manualStop ? 600 : 160)), 15, 800);
   const backoffMm = clamp(Number(opts.backoffMm ?? 3.0), 0, 12);
 
@@ -418,7 +423,7 @@ async function runPairTensionSequence({
   pairState.jumpThreshold = clamp(Number(opts.jumpThreshold ?? pairState.jumpThreshold ?? 20), 6, 50);
   pairState.hardCeiling = clamp(Number(opts.hardCeiling ?? pairState.hardCeiling ?? 84), 55, 98);
   pairState.stepMm = clamp(Number(opts.stepMm ?? pairState.stepMm ?? 2.5), 0.8, 6.0);
-  pairState.feedMmS = clamp(Number(opts.feedMmS ?? pairState.feedMmS ?? 20), 8, 40);
+  pairState.feedMmS = clamp(Number(opts.feedMmS ?? pairState.feedMmS ?? 28), 8, 45);
   pairState.backoffMm = clamp(Number(opts.backoffMm ?? pairState.backoffMm ?? 3.0), 0, 12);
   pairState.maxTravelMm = clamp(Number(opts.maxTravelMm ?? (pairState.stopMode === 'manual' ? 600 : 160)), 15, 800);
   pairState.centerAfterPair = opts.centerAfterPair !== undefined ? Boolean(opts.centerAfterPair) : pairState.centerAfterPair;

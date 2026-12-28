@@ -779,11 +779,11 @@
         jumpThreshold: Number(document.getElementById('rngJumpThr').value),
       };
     }
-    document.getElementById('btnPairAll').onclick = () => api('/api/pair/start', { ...pairOpts(), pairIndices: [1, 2, 3, 4] });
-    document.getElementById('btnPairStop').onclick = () => api('/api/pair/stop', {});
-    document.getElementById('btnMarkHook').onclick = () => api('/api/pair/mark-stop', {});
+    document.getElementById('btnPairAll').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...pairOpts(), pairIndices: [1, 2, 3, 4] }); };
+    document.getElementById('btnPairStop').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/stop', {}); };
+    document.getElementById('btnMarkHook').onclick = (e) => { e.currentTarget.blur(); api('/api/pair/mark-stop', {}); };
     document.querySelectorAll('[data-pair]').forEach((b) => {
-      b.onclick = () => api('/api/pair/start', { ...pairOpts(), pairIndices: [Number(b.dataset.pair)] });
+      b.onclick = (e) => { e.currentTarget.blur(); api('/api/pair/start', { ...pairOpts(), pairIndices: [Number(b.dataset.pair)] }); };
     });
     document.getElementById('selStopMode').onchange = () => api('/api/pair/config', pairOpts());
     document.getElementById('selPairMode').onchange = () => api('/api/pair/config', pairOpts());
