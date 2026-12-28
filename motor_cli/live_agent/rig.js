@@ -1076,7 +1076,7 @@ class Rig {
       this.sync.zeroRates();
       this.sendBoardSpeeds({});
       if (sampleSg && sgSampled && !this.sim) {
-        await sleep(35);
+        await sleep(22);
       }
     }
 
