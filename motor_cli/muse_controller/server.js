@@ -73,6 +73,7 @@ const sseClients = new Set();
 
 const config = {
   model: resolveOpenRouterModel(),
+  reasoningEffort: 'low',
   targetTensionPct: 50,
   maxStepMm: 5.0,
   feedMmS: 28,
@@ -518,6 +519,7 @@ async function runSingleMuseStep(signal = null) {
     stepNum: nextStep,
     apiKey: runtimeOpenRouterKey,
     model: config.model,
+    reasoningEffort: config.reasoningEffort,
     signal,
   });
 
@@ -745,6 +747,9 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       if (b.userGoal != null) state.userGoal = String(b.userGoal).trim() || state.userGoal;
       if (b.model) config.model = String(b.model).trim();
+      if (b.reasoningEffort && ['none', 'minimal', 'low', 'medium', 'high'].includes(String(b.reasoningEffort).toLowerCase())) {
+        config.reasoningEffort = String(b.reasoningEffort).toLowerCase();
+      }
       if (b.targetTensionPct != null) {
         config.targetTensionPct = clamp(Math.round(Number(b.targetTensionPct)), 0, 100);
         syncMotorDriversFromRig();

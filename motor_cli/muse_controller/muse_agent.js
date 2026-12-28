@@ -299,6 +299,10 @@ async function callMuseEmberStep(params) {
     throw err;
   }
 
+  const effort = ['none', 'minimal', 'low', 'medium', 'high'].includes(String(params.reasoningEffort || '').toLowerCase())
+    ? String(params.reasoningEffort).toLowerCase()
+    : 'low';
+
   let includeImage = Boolean(params.imageBase64);
   let res, rawText, json, latencyMs;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -317,7 +321,7 @@ async function callMuseEmberStep(params) {
         messages,
         max_tokens: 4000,
         response_format: { type: 'json_object' },
-        reasoning: { effort: 'low' },
+        reasoning: { effort },
         usage: { include: true },
       }),
       signal: params.signal ? AbortSignal.any([params.signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000),
