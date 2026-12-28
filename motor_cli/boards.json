@@ -68,7 +68,7 @@
         {
           "ch": 2,
           "fullSteps": 200,
-          "reelDir": 1,
+          "reelDir": -1,
           "dirVerified": true,
           "fixedMres": null,
           "sgThresh": 80,
