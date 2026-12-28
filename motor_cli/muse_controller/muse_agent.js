@@ -299,12 +299,13 @@ async function callMuseEmberStep(params) {
     throw err;
   }
 
-  const effort = ['none', 'minimal', 'low', 'medium', 'high'].includes(String(params.reasoningEffort || '').toLowerCase())
+  let effort = ['none', 'minimal', 'low', 'medium', 'high'].includes(String(params.reasoningEffort || '').toLowerCase())
     ? String(params.reasoningEffort).toLowerCase()
     : 'low';
+  const tokenBudgetFor = (eff) => (eff === 'high' ? 16384 : eff === 'medium' ? 8192 : 4096);
 
   let includeImage = Boolean(params.imageBase64);
-  let res, rawText, json, latencyMs;
+  let res, rawText, json, latencyMs, parsed;
   for (let attempt = 0; attempt < 3; attempt++) {
     const messages = buildMessages({ ...params, imageBase64: includeImage ? params.imageBase64 : null });
     const t0 = Date.now();
@@ -319,35 +320,51 @@ async function callMuseEmberStep(params) {
       body: JSON.stringify({
         model,
         messages,
-        max_tokens: 4000,
+        max_tokens: tokenBudgetFor(effort),
         response_format: { type: 'json_object' },
         reasoning: { effort },
         usage: { include: true },
       }),
-      signal: params.signal ? AbortSignal.any([params.signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000),
+      signal: params.signal ? AbortSignal.any([params.signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000),
     });
     latencyMs = Date.now() - t0;
     rawText = await res.text();
     json = null;
     try { json = JSON.parse(rawText); } catch {}
-    if (res.ok) break;
+    if (!res.ok) {
+      const msg = json?.error?.message || rawText.slice(0, 300) || `HTTP ${res.status}`;
+      if (/:free$/i.test(model) && /unavailable for free/i.test(msg)) {
+        model = model.replace(/:free$/i, '');
+        continue;
+      }
+      if (includeImage && /image|vision|multimodal|content|invalid|support|media/i.test(msg)) {
+        includeImage = false;
+        continue;
+      }
+      const err = new Error(`OpenRouter (${model}): ${msg}`);
+      err.status = res.status;
+      throw err;
+    }
 
-    const msg = json?.error?.message || rawText.slice(0, 300) || `HTTP ${res.status}`;
-    if (/:free$/i.test(model) && /unavailable for free/i.test(msg)) {
-      model = model.replace(/:free$/i, '');
-      continue;
+    const choice0 = json?.choices?.[0];
+    const content = choice0?.message?.content || '';
+    const finish = choice0?.finish_reason || '';
+    try {
+      if (!content.trim()) throw new Error(`empty content (finish_reason=${finish || 'unknown'})`);
+      parsed = extractJsonObject(content);
+      break;
+    } catch (parseErr) {
+      if (attempt < 2) {
+        // If thinking tokens exhausted max_tokens (finish_reason=length) or truncated JSON, step down effort and retry once
+        if (finish === 'length' && effort === 'high') effort = 'medium';
+        else if (finish === 'length' && effort === 'medium') effort = 'low';
+        else if (effort === 'low' && finish === 'length') effort = 'minimal';
+        continue;
+      }
+      throw new Error(`Model (${model}) returned invalid/truncated JSON (${parseErr.message}; finish=${finish}; len=${content.length})`);
     }
-    if (includeImage && /image|vision|multimodal|content|invalid|support|media/i.test(msg)) {
-      includeImage = false;
-      continue;
-    }
-    const err = new Error(`OpenRouter (${model}): ${msg}`);
-    err.status = res.status;
-    throw err;
   }
 
-  const content = json?.choices?.[0]?.message?.content || '';
-  const parsed = extractJsonObject(content);
   const decision = sanitizeDecision(parsed, params.maxStepMm || 5.0, params.feedMmS || 28);
 
   const u = json?.usage || {};
