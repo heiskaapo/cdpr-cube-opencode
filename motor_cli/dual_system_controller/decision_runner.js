@@ -55,11 +55,16 @@ function buildFastDecisionInput({
   const rz = Number(imu?.rz ?? 0);
 
   const curPose = poseMm || [0, 0, 132.5];
-  const curRot = [roll, pitch, 0];
+  // HARDWARE-VERIFIED IMU -> cdpr_kinematics.js sign conversion:
+  //   Phone IMU rollDeg < 0 (gx < 0) means RIGHT side (+X: FR, BR) is HIGHER.
+  //   cdpr_kinematics.js +rot[0] means RIGHT side (+X) is HIGHER -> kinRoll = -imu.roll!
+  //   Phone IMU pitchDeg > 0 (gy > 0) means BACK side (+Y: BL, BR) is HIGHER -> kinPitch = +imu.pitch!
+  const curRotKin = [-roll, pitch, 0];
   const tgtPose = plan.targetPoseMm || [0, 0, 132.5];
-  const tgtRot = plan.targetRotDeg || [0, 0, 0];
-  const deltas = computeSubgoalCableDeltas(curPose, curRot, tgtPose, tgtRot);
-  const cornerZ = cornerHeightDeltaMm(roll, pitch);
+  const tgtRotImu = plan.targetRotDeg || [0, 0, 0];
+  const tgtRotKin = [-(Number(tgtRotImu[0]) || 0), Number(tgtRotImu[1]) || 0, Number(tgtRotImu[2]) || 0];
+  const deltas = computeSubgoalCableDeltas(curPose, curRotKin, tgtPose, tgtRotKin);
+  const cornerZ = cornerHeightDeltaMm(-roll, pitch);
 
   const posErrMm = [
     Number((tgtPose[0] - curPose[0]).toFixed(2)),
@@ -67,14 +72,14 @@ function buildFastDecisionInput({
     Number((tgtPose[2] - curPose[2]).toFixed(2)),
   ];
   const rotErrDeg = [
-    Number((tgtRot[0] - roll).toFixed(2)),
-    Number((tgtRot[1] - pitch).toFixed(2)),
-    Number((tgtRot[2] - 0).toFixed(2)),
+    Number(((Number(tgtRotImu[0]) || 0) - roll).toFixed(2)),
+    Number(((Number(tgtRotImu[1]) || 0) - pitch).toFixed(2)),
+    Number(((Number(tgtRotImu[2]) || 0) - 0).toFixed(2)),
   ];
 
   const motorLines = MOTOR_SPECS.map((m) => {
     const d = deltas[m.corner];
-    const hint = d.desiredReelInMm > 0.8 ? 'wants reel_in' : d.desiredReelInMm < -0.8 ? 'wants let_out' : 'near target -> hold';
+    const hint = d.desiredReelInMm > 0.6 ? 'wants reel_in' : d.desiredReelInMm < -0.6 ? 'wants let_out' : 'near target -> hold';
     return `  M${m.id} (${m.corner}, ${m.layer}): cur=${d.curLenMm}mm target=${d.targetLenMm}mm desired_reel_in_mm=${d.desiredReelInMm >= 0 ? '+' : ''}${d.desiredReelInMm}mm (${hint})`;
   }).join('\n');
 
@@ -84,21 +89,22 @@ function buildFastDecisionInput({
 
   const textContext = [
     'CDPR SYSTEM 2 FAST MOTOR DECISION TICK (executing multiple-choice questions authored by System 1 Muse Ember).',
+    'OBJECTIVE: Keep phone flat (camera facing straight DOWN -Z, roll->0°, pitch->0°) and centered over the blue ring with cross.',
     `ACTIVE SUBGOAL (${plan.subgoalId}): ${plan.subgoalDescription}`,
-    `TARGET POSE: [${tgtPose.join(', ')}] mm | TARGET ROT: [roll=${tgtRot[0]}°, pitch=${tgtRot[1]}°, yaw=${tgtRot[2]}°]`,
+    `TARGET POSE: [${tgtPose.join(', ')}] mm | TARGET IMU ROT: [roll=${tgtRotImu[0]}°, pitch=${tgtRotImu[1]}°, yaw=${tgtRotImu[2]}°]`,
     `CURRENT POSE: [${curPose.map((v) => Number(v).toFixed(1)).join(', ')}] mm`,
     `POSE ERROR (target - cur): [${posErrMm.join(', ')}] mm (norm=${Math.hypot(...posErrMm).toFixed(2)} mm)`,
-    `ROT ERROR (target - cur): [dRoll=${rotErrDeg[0]}°, dPitch=${rotErrDeg[1]}°]`,
+    `IMU ROT ERROR (target - cur): [dRoll=${rotErrDeg[0]}°, dPitch=${rotErrDeg[1]}°]`,
     '',
-    'LIVE IMU TELEMETRY:',
+    'LIVE IMU TELEMETRY (roll<0 => RIGHT higher; pitch>0 => BACK higher):',
     `  rollDeg=${roll.toFixed(2)}°, pitchDeg=${pitch.toFixed(2)}°, yawDeg=${yaw.toFixed(1)}°`,
     `  gravity=(${gx.toFixed(3)}, ${gy.toFixed(3)}, ${gz.toFixed(3)}) m/s^2 | gyro=(${rx.toFixed(2)}, ${ry.toFixed(2)}, ${rz.toFixed(2)}) deg/s`,
-    `  cornerZ vs center (mm): FL=${cornerZ.FL}, FR=${cornerZ.FR}, BL=${cornerZ.BL}, BR=${cornerZ.BR}`,
+    `  PHYSICAL corner Z vs center (mm, + = HIGH, - = LOW): FL=${cornerZ.FL >= 0 ? '+' : ''}${cornerZ.FL}, FR=${cornerZ.FR >= 0 ? '+' : ''}${cornerZ.FR}, BL=${cornerZ.BL >= 0 ? '+' : ''}${cornerZ.BL}, BR=${cornerZ.BR >= 0 ? '+' : ''}${cornerZ.BR}`,
     vision && vision.ok
-      ? `  downward CV tracker: angleDeg=${Number(vision.angleDeg || 0).toFixed(2)}, centerY=${Number(vision.centerY || 0.5).toFixed(3)}, widthPx=${Math.round(vision.widthPx || 0)}`
-      : '  downward camera: inspect attached JPEG image if present.',
+      ? `  downward CV tracker: angleDeg=${Number(vision.angleDeg || 0).toFixed(2)}, centerY=${Number(vision.centerY || 0.5).toFixed(3)}, crossOk=${Boolean(vision.cross?.ok)} crossXY=(${Number(vision.cross?.x ?? 0.5).toFixed(3)},${Number(vision.cross?.y ?? 0.5).toFixed(3)})`
+      : '  downward camera: inspect attached JPEG image for the blue ring with cross.',
     '',
-    'PER-MOTOR EXACT CABLE DELTAS (+desired_reel_in_mm = reel_in, - = let_out, |val|<=0.8 = hold):',
+    'PER-MOTOR EXACT CABLE DELTAS (+desired_reel_in_mm = reel_in, - = let_out, |val|<=0.6 = hold):',
     motorLines,
     hist ? `\nRECENT TICKS:\n${hist}` : '',
   ].filter(Boolean).join('\n');

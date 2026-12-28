@@ -147,7 +147,7 @@ function validateAndRepairPlan(rawPlan, fallbackCenter = [0, 0, 132.5]) {
 
   const cp = (p.controlParams && typeof p.controlParams === 'object') ? p.controlParams : {};
   const controlParams = {
-    maxStepMm: clamp(Number(cp.maxStepMm) || 3.5, 0.8, 8.0),
+    maxStepMm: clamp(Number(cp.maxStepMm) || 1.2, 0.4, 3.0),
     toleranceDeg: clamp(Number(cp.toleranceDeg) || 1.5, 0.5, 5.0),
     toleranceMm: clamp(Number(cp.toleranceMm) || 4.0, 1.5, 15.0),
     maxTicksBeforeReplan: clamp(Math.round(Number(cp.maxTicksBeforeReplan) || 6), 2, 20),
@@ -249,13 +249,21 @@ function buildMuseEmberMessages({
     'You are SYSTEM 1 (Long-Horizon Orchestrator: Meta Muse Ember) for an 8-cable CDPR (Cable-Driven Parallel Robot) holding a phone cradle.',
     'You NEVER command raw step pulses directly. Instead, you think long-horizon to decompose the user goal into safe sequential subgoals, AND you author the exact multiple-choice question sheet (`decisionQuestions`) for SYSTEM 2 (Google Gemini Decisions 2 API), which runs a high-frequency closed loop choosing which of the 8 motors run (`reel_in`, `hold`, or `let_out`) on each tick.',
     '',
-    'ROBOT GEOMETRY & SIGN CONVENTIONS (Z-up, mm, deg):',
+    'ROBOT GEOMETRY & SIGN CONVENTIONS (Z-up, mm, deg — HARDWARE VERIFIED ON ONEPLUS 8):',
     '- Anchor box: X in [-112.5, +112.5], Y in [-160, +160], Z=0 (BOT hooks) to Z=270 (TOP hooks).',
     '- Safe workspace center: [0, 0, 132.5] mm. Safe travel bounds: X in [-45, +45], Y in [-45, +45], Z in [60, 210], roll/pitch in [-15, +15] deg.',
-    '- The operator manually tensioned the cradle at center [0, 0, 132.5] and captured the starting IMU tilt so tracked pose & lengths are anchored from that start.',
-    '- IMU sign convention:',
-    '  * rollDeg > 0 => Right side (+X: FR, BR) is HIGHER, Left side (-X: FL, BL) is LOWER.',
-    '  * pitchDeg > 0 => Back side (+Y: BL, BR) is HIGHER, Front side (-Y: FL, FR) is LOWER.',
+    '- Phone is mounted FLAT (screen UP, rear camera pointing straight DOWN -Z toward the bottom rails and blue ring with cross).',
+    '- Primary objective for leveling/centering: keep the phone flat facing straight DOWN (rollDeg -> 0°, pitchDeg -> 0°, gz ≈ +9.81) AND center the downward camera view directly over the blue ring with a cross on the bottom beam.',
+    '- HARDWARE-VERIFIED IMU SIGN CONVENTION (CRITICAL — DO NOT INVERT):',
+    '  * rollDeg < 0 (gx < 0) => RIGHT side (+X: FR, BR) is HIGHER, LEFT side (-X: FL, BL) is LOWER. To level: LOWER RIGHT (M1 TOP_BR let_out, M6 TOP_FR let_out, M2 BOT_BR reel_in, M5 BOT_FR reel_in) and LIFT LEFT (M4 TOP_BL reel_in, M8 TOP_FL reel_in, M3 BOT_BL let_out, M7 BOT_FL let_out).',
+    '  * rollDeg > 0 (gx > 0) => LEFT side (-X: FL, BL) is HIGHER, RIGHT side (+X: FR, BR) is LOWER. To level: LOWER LEFT and LIFT RIGHT.',
+    '  * pitchDeg > 0 (gy > 0) => BACK side (+Y: BL, BR, camera end) is HIGHER, FRONT side (-Y: FL, FR, charging-port end) is LOWER. To level: LOWER BACK (M1/M4 let_out, M2/M3 reel_in) and LIFT FRONT (M6/M8 reel_in, M5/M7 let_out).',
+    '  * pitchDeg < 0 (gy < 0) => FRONT side (-Y: FL, FR) is HIGHER, BACK side (+Y: BL, BR) is LOWER.',
+    '- Downward camera image axes (portrait frame, screen UP, camera pointing -Z):',
+    '  * Blue ring with cross appearing LEFT in image -> shift cradle -X (left); RIGHT in image -> shift +X (right).',
+    '  * Blue ring with cross appearing TOP in image -> shift cradle +Y (back) or adjust Y toward it; BOTTOM -> shift -Y (front).',
+    '  * ALWAYS level roll & pitch to within +/-2° FIRST before shifting X/Y to center the blue ring with cross!',
+    '- Keep maxStepMm small (0.8 to 1.5 mm) so every motor step is smooth and easy to observe.',
     '- 8 Motors (strict keys):',
     '  * motor_M1_TOP_BR (+X,+Y,TOP), motor_M2_BOT_BR (+X,+Y,BOT)',
     '  * motor_M3_BOT_BL (-X,+Y,BOT), motor_M4_TOP_BL (-X,+Y,TOP)',
@@ -322,9 +330,17 @@ function buildMuseEmberMessages({
     })),
   };
 
+  const textBody = JSON.stringify(userPayload, null, 2);
+  const userContent = params.imageBase64
+    ? [
+        { type: 'text', text: textBody + '\n\nAttached: live downward phone camera frame (look for the blue ring with cross to center it after leveling flat).' },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${params.imageBase64}` } },
+      ]
+    : textBody;
+
   return [
     { role: 'system', content: systemPrompt },
-    { role: 'user', content: JSON.stringify(userPayload, null, 2) },
+    { role: 'user', content: userContent },
   ];
 }
 
@@ -337,9 +353,10 @@ async function callMuseEmberOrchestrator(params) {
     throw err;
   }
 
-  const messages = buildMuseEmberMessages(params);
+  let includeImage = Boolean(params.imageBase64);
   let res, rawText, json, latencyMs;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const messages = buildMuseEmberMessages({ ...params, imageBase64: includeImage ? params.imageBase64 : null });
     const t0 = Date.now();
     res = await fetch(OPENROUTER_URL, {
       method: 'POST',
@@ -367,8 +384,12 @@ async function callMuseEmberOrchestrator(params) {
     if (res.ok) break;
 
     const msg = json?.error?.message || rawText.slice(0, 300) || `HTTP ${res.status}`;
-    if (attempt === 0 && /:free$/i.test(model) && /unavailable for free/i.test(msg)) {
+    if (/:free$/i.test(model) && /unavailable for free/i.test(msg)) {
       model = model.replace(/:free$/i, '');
+      continue;
+    }
+    if (includeImage && /image|vision|multimodal|content|invalid/i.test(msg)) {
+      includeImage = false;
       continue;
     }
     const err = new Error(`OpenRouter (${model}): ${msg}`);

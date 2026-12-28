@@ -110,7 +110,7 @@ textarea, select, input {
 }
 .chip:hover { border-color: var(--accent); color: #fff; }
 
-.engine-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.engine-row { display: grid; grid-template-columns: 1fr 1fr 0.85fr; gap: 8px; margin-bottom: 10px; }
 .engine-row label { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); }
 .run-buttons { display: grid; grid-template-columns: 1.5fr 1fr 0.9fr 0.7fr; gap: 7px; margin-bottom: 12px; }
 

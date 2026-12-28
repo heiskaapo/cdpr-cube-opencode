@@ -45,15 +45,15 @@
       </div>
 
       <label class="field-label">High-Level Robot Goal
-        <textarea id="goalInput" rows="2">Level the cradle flat and hold center</textarea>
+        <textarea id="goalInput" rows="2">Level the phone flat facing straight down and center the camera over the blue ring with cross</textarea>
       </label>
 
       <div class="presets">
-        <button class="chip" data-goal="Level the cradle flat and hold center">Level Flat</button>
+        <button class="chip" data-goal="Level the phone flat facing straight down and center the camera over the blue ring with cross">Level Down + Blue Cross</button>
+        <button class="chip" data-goal="Level the phone flat facing straight down (roll 0, pitch 0)">Level Flat Only</button>
         <button class="chip" data-goal="Move 25 mm right while keeping level">Move +25mm Right</button>
         <button class="chip" data-goal="Lift 25 mm up and keep level">Lift +25mm Up</button>
         <button class="chip" data-goal="Tilt +8 deg roll then return flat">Tilt +8° Roll → Flat</button>
-        <button class="chip" data-goal="Trace a small 20 mm square while keeping level">20mm Square</button>
       </div>
 
       <div class="engine-row">
@@ -67,6 +67,14 @@
           <select id="selS2">
             <option value="gemini-decision-2">Gemini Decisions 2 (Live API)</option>
             <option value="mock-dry-run">Gemini Decisions 2 (Dry-Run Sim)</option>
+          </select>
+        </label>
+        <label>Max Step / Tick
+          <select id="selMaxStep">
+            <option value="0.8">0.8 mm (very gentle)</option>
+            <option value="1.2" selected>1.2 mm (gentle)</option>
+            <option value="2.0">2.0 mm (medium)</option>
+            <option value="3.5">3.5 mm (fast)</option>
           </select>
         </label>
       </div>

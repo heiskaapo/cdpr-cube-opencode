@@ -95,10 +95,11 @@ const config = {
   system1Model: resolveOpenRouterModel(),
   system2Engine: readLocalEnvVar('GEMINI_API_KEY') ? 'gemini-decision-2' : 'mock-dry-run',
   system2Model: 'gemini-decision-2',
-  feedMmS: 16,
-  settleMs: 300,
+  maxStepMm: 1.2,
+  feedMmS: 9,
+  settleMs: 450,
   minConfidence: 0.55,
-  maxTotalTicks: 60,
+  maxTotalTicks: 80,
   requireLiveImuInLiveMode: true,
   centerPosMm: (KIN_CFG.homePos || [0, 0, 132.5]).slice(),
 };
@@ -110,7 +111,7 @@ const state = {
   rigError: null,
   running: false,
   phase: 'IDLE', // IDLE | SYSTEM1_PLANNING | SYSTEM2_LOOP | MOVING | DONE | STOPPED | ERROR
-  userGoal: 'Level the cradle flat and hold center',
+  userGoal: 'Level the phone flat facing straight down and center the camera over the blue ring with cross',
   startAnchor: {
     marked: false,
     markedAt: null,
@@ -297,7 +298,8 @@ function updatePoseEstimateFromMoves(moves) {
     dx += spec.xSign * mv.mmSigned * 0.28;
     dy += spec.ySign * mv.mmSigned * 0.28;
     dz += dzSign * mv.mmSigned * 0.22;
-    dRoll += spec.xSign * (dzSign * mv.mmSigned) * 0.34;
+    // Hardware-verified OnePlus 8 IMU sign: lifting RIGHT (+X) decreases rollDeg (-); lifting BACK (+Y) increases pitchDeg (+).
+    dRoll -= spec.xSign * (dzSign * mv.mmSigned) * 0.34;
     dPitch += spec.ySign * (dzSign * mv.mmSigned) * 0.22;
   }
   state.poseMm = [
@@ -475,12 +477,12 @@ async function markTensionedCenter() {
 
   const startPos = config.centerPosMm.slice();
   const startImu = { ...state.phone.imu };
-  const startRot = [startImu.roll, startImu.pitch, 0];
+  const startRotKin = [-startImu.roll, startImu.pitch, 0];
 
   state.poseMm = startPos.slice();
-  state.rotDeg = startRot.slice();
+  state.rotDeg = [startImu.roll, startImu.pitch, 0];
   if (state.mode === 'SIM') state.simState.pos = startPos.slice();
-  initCableLengthsFromPose(startPos, startRot);
+  initCableLengthsFromPose(startPos, startRotKin);
 
   try {
     await rig.applyCalibratedLengths(state.cableLengthsMm, { markHomed: true });
@@ -511,12 +513,14 @@ async function runSystem1Plan(replanReason = 'initial_plan', signal = null) {
   const useLiveOpenRouter = config.system1Engine === 'muse-ember-openrouter';
   addLog('info', `[System 1 · ${useLiveOpenRouter ? config.system1Model : 'muse-ember-sim'}] Planning (${replanReason}) for goal: "${state.userGoal}"...`);
 
+  const frameForS1 = await fetchCameraFrameBase64();
   const params = {
     userGoal: state.userGoal,
     startAnchor: state.startAnchor,
     poseMm: state.poseMm,
     imu: state.phone.imu,
     cableLengthsMm: state.cableLengthsMm,
+    imageBase64: frameForS1.data,
     previousPlan: state.system1.activePlan,
     completedSubgoals: state.system1.completedSubgoals,
     recentTicks: recentTickHistory,
@@ -559,15 +563,16 @@ const recentTickHistory = [];
 
 function computeMovesFromSystem2(decision, plan) {
   const cp = plan.controlParams || {};
-  const maxStep = clamp(Number(cp.maxStepMm) || 3.5, 0.6, 8.0);
+  // Honor the operator's smaller maxStepMm ceiling so individual moves stay smooth & easy to follow
+  const maxStep = clamp(Math.min(Number(cp.maxStepMm) || config.maxStepMm, config.maxStepMm), 0.4, 3.0);
   const topOnly = Boolean(cp.topOnly);
 
   if (decision.goalReached.prob >= 0.72) {
     return { moves: [], safe: true, reached: true, reason: `Subgoal reached (prob=${decision.goalReached.prob.toFixed(2)})` };
   }
 
-  const scoreFrac = clamp(Number(decision.stepScale.score) / 3.0, 0.15, 1.0);
-  const baseMm = clamp(Number((maxStep * scoreFrac).toFixed(2)), 0.5, maxStep);
+  const scoreFrac = clamp(Number(decision.stepScale.score) / 3.0, 0.2, 1.0);
+  const baseMm = clamp(Number((maxStep * scoreFrac).toFixed(2)), 0.4, maxStep);
   const moves = [];
   for (const m of decision.motors) {
     if (topOnly && m.layer === 'BOT') continue;
@@ -576,7 +581,7 @@ function computeMovesFromSystem2(decision, plan) {
     const sign = m.choice === 'reel_in' ? 1 : m.choice === 'let_out' ? -1 : 0;
     if (!sign) continue;
     const mm = Number((sign * baseMm * clamp(m.choiceProb, 0.5, 1.0)).toFixed(2));
-    if (Math.abs(mm) >= 0.35) {
+    if (Math.abs(mm) >= 0.25) {
       moves.push({ motorId: m.id, corner: m.corner, mmSigned: mm, choice: m.choice, prob: m.choiceProb });
     }
   }
@@ -843,8 +848,9 @@ const server = http.createServer(async (req, res) => {
       if (b.system1Engine) config.system1Engine = String(b.system1Engine);
       if (b.system1Model) config.system1Model = String(b.system1Model).trim();
       if (b.system2Engine) config.system2Engine = String(b.system2Engine);
-      if (b.feedMmS != null) config.feedMmS = clamp(Number(b.feedMmS) || 16, 4, 40);
-      if (b.settleMs != null) config.settleMs = clamp(Number(b.settleMs) || 300, 100, 1500);
+      if (b.maxStepMm != null) config.maxStepMm = clamp(Number(b.maxStepMm) || 1.2, 0.4, 4.0);
+      if (b.feedMmS != null) config.feedMmS = clamp(Number(b.feedMmS) || 9, 4, 40);
+      if (b.settleMs != null) config.settleMs = clamp(Number(b.settleMs) || 450, 100, 1500);
       if (b.minConfidence != null) config.minConfidence = clamp(Number(b.minConfidence) || 0.55, 0.35, 0.95);
       if (b.simTilt && state.mode === 'SIM') {
         state.simState.roll = clamp(Number(b.simTilt.roll ?? state.simState.roll), -25, 25);

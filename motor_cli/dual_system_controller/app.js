@@ -68,6 +68,7 @@ function render(st) {
   if (st.config) {
     $('selS1').value = st.config.system1Engine;
     $('selS2').value = st.config.system2Engine;
+    if ($('selMaxStep') && st.config.maxStepMm != null) $('selMaxStep').value = String(st.config.maxStepMm);
   }
 
   // System 1
@@ -156,6 +157,7 @@ document.querySelectorAll('.chip').forEach((btn) => {
 
 $('selS1').addEventListener('change', () => api('/api/config', { system1Engine: $('selS1').value }).catch((e) => alert(e.message)));
 $('selS2').addEventListener('change', () => api('/api/config', { system2Engine: $('selS2').value }).catch((e) => alert(e.message)));
+$('selMaxStep').addEventListener('change', () => api('/api/config', { maxStepMm: Number($('selMaxStep').value) }).catch((e) => alert(e.message)));
 
 $('btnSim').addEventListener('click', () => api('/api/mode', { mode: 'SIM' }).catch((e) => alert(e.message)));
 $('btnLive').addEventListener('click', () => api('/api/mode', { mode: 'LIVE' }).catch((e) => alert(e.message)));
