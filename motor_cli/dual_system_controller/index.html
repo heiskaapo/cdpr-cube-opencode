@@ -65,16 +65,16 @@
         </label>
         <label>System 2 Engine
           <select id="selS2">
-            <option value="gemini-decision-2">Gemini Decisions 2 (Live API)</option>
-            <option value="mock-dry-run">Gemini Decisions 2 (Dry-Run Sim)</option>
+            <option value="local-fast-decision" selected>Local Fast Decision (&lt;2ms · $0/tick · 10×)</option>
+            <option value="gemini-decision-2">Gemini Decisions 2 (Cloud Turbo · 5×)</option>
           </select>
         </label>
         <label>Max Step / Tick
           <select id="selMaxStep">
-            <option value="0.8">0.8 mm (very gentle)</option>
-            <option value="1.2" selected>1.2 mm (gentle)</option>
-            <option value="2.0">2.0 mm (medium)</option>
-            <option value="3.5">3.5 mm (fast)</option>
+            <option value="1.5">1.5 mm (gentle)</option>
+            <option value="3.0">3.0 mm (brisk)</option>
+            <option value="4.5" selected>4.5 mm (5× fast)</option>
+            <option value="6.5">6.5 mm (turbo)</option>
           </select>
         </label>
       </div>

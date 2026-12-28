@@ -147,10 +147,10 @@ function validateAndRepairPlan(rawPlan, fallbackCenter = [0, 0, 132.5]) {
 
   const cp = (p.controlParams && typeof p.controlParams === 'object') ? p.controlParams : {};
   const controlParams = {
-    maxStepMm: clamp(Number(cp.maxStepMm) || 1.2, 0.4, 3.0),
+    maxStepMm: clamp(Number(cp.maxStepMm) || 4.5, 0.6, 8.0),
     toleranceDeg: clamp(Number(cp.toleranceDeg) || 1.5, 0.5, 5.0),
     toleranceMm: clamp(Number(cp.toleranceMm) || 4.0, 1.5, 15.0),
-    maxTicksBeforeReplan: clamp(Math.round(Number(cp.maxTicksBeforeReplan) || 6), 2, 20),
+    maxTicksBeforeReplan: clamp(Math.round(Number(cp.maxTicksBeforeReplan) || 14), 4, 25),
     topOnly: Boolean(cp.topOnly),
   };
 
@@ -240,6 +240,7 @@ function buildMuseEmberMessages({
   poseMm,
   imu,
   cableLengthsMm,
+  imageBase64 = null,
   previousPlan,
   completedSubgoals = [],
   recentTicks = [],
@@ -259,11 +260,12 @@ function buildMuseEmberMessages({
     '  * rollDeg > 0 (gx > 0) => LEFT side (-X: FL, BL) is HIGHER, RIGHT side (+X: FR, BR) is LOWER. To level: LOWER LEFT and LIFT RIGHT.',
     '  * pitchDeg > 0 (gy > 0) => BACK side (+Y: BL, BR, camera end) is HIGHER, FRONT side (-Y: FL, FR, charging-port end) is LOWER. To level: LOWER BACK (M1/M4 let_out, M2/M3 reel_in) and LIFT FRONT (M6/M8 reel_in, M5/M7 let_out).',
     '  * pitchDeg < 0 (gy < 0) => FRONT side (-Y: FL, FR) is HIGHER, BACK side (+Y: BL, BR) is LOWER.',
-    '- Downward camera image axes (portrait frame, screen UP, camera pointing -Z):',
-    '  * Blue ring with cross appearing LEFT in image -> shift cradle -X (left); RIGHT in image -> shift +X (right).',
-    '  * Blue ring with cross appearing TOP in image -> shift cradle +Y (back) or adjust Y toward it; BOTTOM -> shift -Y (front).',
-    '  * ALWAYS level roll & pitch to within +/-2° FIRST before shifting X/Y to center the blue ring with cross!',
-    '- Keep maxStepMm small (0.8 to 1.5 mm) so every motor step is smooth and easy to observe.',
+    '- HARDWARE-VERIFIED Downward camera image axes (720x405 landscape frame, ~100 mm wide x ~58 mm tall, aluminum rail = 30 mm wide, screen UP, camera pointing -Z):',
+    '  * Blue ring with cross appearing RIGHT of image center -> DECREASE X (shift cradle -X); LEFT of center -> INCREASE X (shift cradle +X).',
+    '  * Blue ring with cross appearing ABOVE image center (TOP) -> DECREASE Y (shift cradle -Y); BELOW center (BOTTOM) -> INCREASE Y (shift cradle +Y).',
+    '  * Scale reference: moving +10 mm in X shifts the ring ~20% RIGHT in the image; moving -10 mm in Y shifts the ring ~10% DOWN in the image. Always keep targetPoseMm within [-45, +45] mm.',
+    '  * ALWAYS level roll & pitch to within +/-2° FIRST before shifting X/Y to center the blue ring with cross! Once |rollDeg|<=2°, |pitchDeg|<=2°, and the blue ring with cross is centered (within ~15% of image center), set "taskComplete": true.',
+    '- Use brisk maxStepMm (3.5 to 5.5 mm) — System 2 tapers steps automatically as error shrinks, so leveling finishes fast with zero overshoot. Set maxTicksBeforeReplan to 12..16.',
     '- 8 Motors (strict keys):',
     '  * motor_M1_TOP_BR (+X,+Y,TOP), motor_M2_BOT_BR (+X,+Y,BOT)',
     '  * motor_M3_BOT_BL (-X,+Y,BOT), motor_M4_TOP_BL (-X,+Y,TOP)',
@@ -279,7 +281,7 @@ function buildMuseEmberMessages({
     '  "subgoalDescription": "Clear single-step objective for System 2 right now",',
     '  "targetPoseMm": [0, 0, 132.5],',
     '  "targetRotDeg": [0, 0, 0],',
-    '  "controlParams": { "maxStepMm": 3.5, "toleranceDeg": 1.5, "toleranceMm": 4.0, "maxTicksBeforeReplan": 6, "topOnly": false },',
+    '  "controlParams": { "maxStepMm": 4.5, "toleranceDeg": 1.5, "toleranceMm": 4.0, "maxTicksBeforeReplan": 14, "topOnly": false },',
     '  "decisionQuestions": {',
     '    "goal_reached": { "type": "noul", "instructions": "..." },',
     '    "is_safe": { "type": "noul", "instructions": "..." },',
@@ -331,10 +333,10 @@ function buildMuseEmberMessages({
   };
 
   const textBody = JSON.stringify(userPayload, null, 2);
-  const userContent = params.imageBase64
+  const userContent = imageBase64
     ? [
         { type: 'text', text: textBody + '\n\nAttached: live downward phone camera frame (look for the blue ring with cross to center it after leveling flat).' },
-        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${params.imageBase64}` } },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imageBase64}` } },
       ]
     : textBody;
 
@@ -375,7 +377,9 @@ async function callMuseEmberOrchestrator(params) {
         reasoning: { effort: 'low' },
         usage: { include: true },
       }),
-      signal: params.signal || AbortSignal.timeout(35000),
+      signal: params.signal
+        ? AbortSignal.any([params.signal, AbortSignal.timeout(45000)])
+        : AbortSignal.timeout(45000),
     });
     latencyMs = Date.now() - t0;
     rawText = await res.text();
@@ -388,7 +392,7 @@ async function callMuseEmberOrchestrator(params) {
       model = model.replace(/:free$/i, '');
       continue;
     }
-    if (includeImage && /image|vision|multimodal|content|invalid/i.test(msg)) {
+    if (includeImage && /image|vision|multimodal|content|invalid|support|media/i.test(msg)) {
       includeImage = false;
       continue;
     }

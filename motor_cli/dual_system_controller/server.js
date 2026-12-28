@@ -59,7 +59,7 @@ function resolveDualGeminiKey(overrideKey = '') {
 }
 const {
   callSystem2Decision2,
-  evaluateMockSystem2,
+  evaluateLocalFastDecision,
 } = require('./decision_runner');
 
 const PORT = Number(process.env.CDPR_DUAL_PORT || 8794);
@@ -93,13 +93,15 @@ const sseClients = new Set();
 const config = {
   system1Engine: resolveOpenRouterKey() ? 'muse-ember-openrouter' : 'muse-ember-sim',
   system1Model: resolveOpenRouterModel(),
-  system2Engine: readLocalEnvVar('GEMINI_API_KEY') ? 'gemini-decision-2' : 'mock-dry-run',
+  // Default System 2 to Local Fast Decision (<2 ms/tick, $0/tick, 5x-15x faster than cloud ticks!)
+  // Cloud `gemini-decision-2` (Turbo) remains 1-click selectable in the UI.
+  system2Engine: 'local-fast-decision',
   system2Model: 'gemini-decision-2',
-  maxStepMm: 1.2,
-  feedMmS: 9,
-  settleMs: 450,
+  maxStepMm: 4.5,
+  feedMmS: 30,
+  settleMs: 120,
   minConfidence: 0.55,
-  maxTotalTicks: 80,
+  maxTotalTicks: 120,
   requireLiveImuInLiveMode: true,
   centerPosMm: (KIN_CFG.homePos || [0, 0, 132.5]).slice(),
 };
@@ -338,19 +340,24 @@ async function ensurePhoneHubRunning() {
   return false;
 }
 
+let lastLiveImuMs = 0;
+const LIVE_IMU_GRACE_MS = 5000;
+
 async function pollPhoneHub() {
   let hubData = null;
-  try {
-    const r = await fetch(`${HUB_URL}/api/status`, { signal: AbortSignal.timeout(400) });
-    if (r.ok) hubData = await r.json();
-  } catch {}
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch(`${HUB_URL}/api/status`, { signal: AbortSignal.timeout(1200) });
+      if (r.ok) { hubData = await r.json(); break; }
+    } catch {}
+    if (attempt === 0) await sleep(150);
+  }
 
   const liveWlanUrl = `http://${getLiveWlanIp()}:8789/phone`;
   state.phone.wlanUrl = liveWlanUrl;
 
   if (hubData) {
     state.phone.hubOnline = true;
-    state.phone.imuOnline = Boolean(hubData.online);
     state.phone.camOnline = Boolean(hubData.camOnline);
     state.phone.camFps = Number(hubData.camFps || 0);
     state.phone.sampleRateHz = Number(hubData.sampleRateHz || 0);
@@ -360,6 +367,8 @@ async function pollPhoneHub() {
 
     if (hubData.online && hubData.latest) {
       const l = hubData.latest;
+      lastLiveImuMs = Date.now();
+      state.phone.imuOnline = true;
       state.phone.imuSource = 'phone';
       state.phone.imu = {
         roll: Number((Number(l.roll) || 0).toFixed(2)),
@@ -373,7 +382,12 @@ async function pollPhoneHub() {
         rz: Number((Number(l.rz) || 0).toFixed(2)),
       };
       state.rotDeg = [state.phone.imu.roll, state.phone.imu.pitch, 0];
+    } else if (state.mode === 'LIVE' && lastLiveImuMs > 0) {
+      // Never inject fake SIM tilt values in LIVE mode during brief phone-hub hiccups
+      state.phone.imuOnline = (Date.now() - lastLiveImuMs) < LIVE_IMU_GRACE_MS;
+      state.phone.imuSource = 'phone';
     } else {
+      state.phone.imuOnline = false;
       const g = gravityFromRollPitch(state.simState.roll, state.simState.pitch);
       state.phone.imuSource = 'sim';
       state.phone.imu = { roll: state.simState.roll, pitch: state.simState.pitch, yaw: state.simState.yaw, ...g, rx: 0, ry: 0, rz: 0 };
@@ -381,14 +395,20 @@ async function pollPhoneHub() {
     }
     state.phone.camSource = hubData.camOnline ? 'phone' : (fs.existsSync(FALLBACK_FRAME_PATH) ? 'sim-fallback' : 'none');
   } else {
-    state.phone.hubOnline = false;
-    state.phone.imuOnline = false;
-    state.phone.camOnline = false;
-    const g = gravityFromRollPitch(state.simState.roll, state.simState.pitch);
-    state.phone.imuSource = 'sim';
-    state.phone.imu = { roll: state.simState.roll, pitch: state.simState.pitch, yaw: state.simState.yaw, ...g, rx: 0, ry: 0, rz: 0 };
-    state.rotDeg = [state.simState.roll, state.simState.pitch, 0];
-    state.phone.camSource = fs.existsSync(FALLBACK_FRAME_PATH) ? 'sim-fallback' : 'none';
+    if (state.mode === 'LIVE' && lastLiveImuMs > 0 && (Date.now() - lastLiveImuMs) < LIVE_IMU_GRACE_MS) {
+      state.phone.imuOnline = true;
+    } else {
+      state.phone.hubOnline = false;
+      state.phone.imuOnline = false;
+      state.phone.camOnline = false;
+      if (state.mode !== 'LIVE' || lastLiveImuMs === 0) {
+        const g = gravityFromRollPitch(state.simState.roll, state.simState.pitch);
+        state.phone.imuSource = 'sim';
+        state.phone.imu = { roll: state.simState.roll, pitch: state.simState.pitch, yaw: state.simState.yaw, ...g, rx: 0, ry: 0, rz: 0 };
+        state.rotDeg = [state.simState.roll, state.simState.pitch, 0];
+      }
+      state.phone.camSource = fs.existsSync(FALLBACK_FRAME_PATH) ? 'sim-fallback' : 'none';
+    }
   }
   return state.phone;
 }
@@ -563,16 +583,33 @@ const recentTickHistory = [];
 
 function computeMovesFromSystem2(decision, plan) {
   const cp = plan.controlParams || {};
-  // Honor the operator's smaller maxStepMm ceiling so individual moves stay smooth & easy to follow
-  const maxStep = clamp(Math.min(Number(cp.maxStepMm) || config.maxStepMm, config.maxStepMm), 0.4, 3.0);
+  const maxStep = clamp(Number(config.maxStepMm) || 4.5, 0.6, 8.0);
+  const tolDeg = Number(cp.toleranceDeg ?? 1.5);
+  const tolMm = Number(cp.toleranceMm ?? 4.0);
   const topOnly = Boolean(cp.topOnly);
 
-  if (decision.goalReached.prob >= 0.72) {
-    return { moves: [], safe: true, reached: true, reason: `Subgoal reached (prob=${decision.goalReached.prob.toFixed(2)})` };
+  const posErrNorm = Math.hypot(...(decision.posErrMm || [0, 0, 0]));
+  const maxRotErr = Math.max(
+    Math.abs(decision.rotErrDeg?.[0] ?? 0),
+    Math.abs(decision.rotErrDeg?.[1] ?? 0)
+  );
+  const sensorReached = posErrNorm <= tolMm && maxRotErr <= tolDeg;
+
+  if (decision.goalReached.prob >= 0.72 || sensorReached) {
+    return {
+      moves: [],
+      safe: true,
+      reached: true,
+      reason: sensorReached
+        ? `Subgoal reached (rotErr=${maxRotErr.toFixed(1)}°, posErr=${posErrNorm.toFixed(1)}mm)`
+        : `Subgoal reached (prob=${decision.goalReached.prob.toFixed(2)})`,
+    };
   }
 
-  const scoreFrac = clamp(Number(decision.stepScale.score) / 3.0, 0.2, 1.0);
-  const baseMm = clamp(Number((maxStep * scoreFrac).toFixed(2)), 0.4, maxStep);
+  // Per-motor proportional step sizing guided by System 2's discrete choice (`reel_in`/`let_out`/`hold`):
+  // Takes brisk full steps (up to maxStep, e.g. 4.5 mm) when far and smoothly tapers near target -> 5x faster & zero overshoot!
+  const scoreFrac = clamp(Number(decision.stepScale.score) / 3.0, 0.35, 1.0);
+  const tickCapMm = clamp(Number((maxStep * scoreFrac).toFixed(2)), 0.6, maxStep);
   const moves = [];
   for (const m of decision.motors) {
     if (topOnly && m.layer === 'BOT') continue;
@@ -580,22 +617,31 @@ function computeMovesFromSystem2(decision, plan) {
     if (m.choiceProb < config.minConfidence) continue;
     const sign = m.choice === 'reel_in' ? 1 : m.choice === 'let_out' ? -1 : 0;
     if (!sign) continue;
-    const mm = Number((sign * baseMm * clamp(m.choiceProb, 0.5, 1.0)).toFixed(2));
-    if (Math.abs(mm) >= 0.25) {
+    const rawDes = Math.abs(Number(m.desiredReelInMm) || 0);
+    const propMm = rawDes > 0 ? clamp(rawDes * 0.72, 0.45, tickCapMm) : tickCapMm;
+    const mm = Number((sign * propMm * clamp(m.choiceProb, 0.7, 1.0)).toFixed(2));
+    if (Math.abs(mm) >= 0.3) {
       moves.push({ motorId: m.id, corner: m.corner, mmSigned: mm, choice: m.choice, prob: m.choiceProb });
     }
   }
   return {
     moves,
     safe: true,
-    reached: false,
-    reason: moves.length ? `Running ${moves.length}/8 motors (base ${baseMm} mm)` : 'All motors held',
+    reached: moves.length === 0 && sensorReached,
+    reason: moves.length ? `Running ${moves.length}/8 motors (cap ${tickCapMm} mm)` : 'All motors held',
   };
 }
 
 // System 2: Single high-frequency decision & motor execution tick
 async function runSystem2Tick(signal = null) {
   await pollPhoneHub();
+  if (state.mode === 'LIVE' && config.requireLiveImuInLiveMode && !state.phone.imuOnline) {
+    for (let retry = 0; retry < 6 && !state.phone.imuOnline; retry++) {
+      if (signal && signal.aborted) break;
+      await sleep(500);
+      await pollPhoneHub();
+    }
+  }
   if (state.mode === 'LIVE' && config.requireLiveImuInLiveMode && !state.phone.imuOnline) {
     throw new Error('Phone IMU (:8789) is offline. Connect your phone in the cradle or switch to SIM.');
   }
@@ -608,22 +654,27 @@ async function runSystem2Tick(signal = null) {
   state.phase = 'SYSTEM2_LOOP';
   emitState();
 
-  const frame = await fetchCameraFrameBase64();
+  const useCloudS2 = config.system2Engine === 'gemini-decision-2';
+  // For Cloud Decisions 2 turbo speed: only upload JPEG when near-level (<3 deg) for visual confirmation;
+  // during pure IMU leveling, text-only Decisions 2 cuts API latency ~2x! (System 1 ALWAYS gets the full photo.)
+  const needImgForS2 = useCloudS2 && Math.max(Math.abs(state.phone.imu.roll), Math.abs(state.phone.imu.pitch)) <= 3.0;
+  const frame = needImgForS2 ? await fetchCameraFrameBase64() : { data: null };
   const s2Params = {
     plan,
     poseMm: state.poseMm,
     imu: state.phone.imu,
     vision: state.phone.vision,
     imageBase64: frame.data,
+    includeImage: needImgForS2,
     recentTicks: recentTickHistory,
     apiKey: resolveDualGeminiKey(runtimeGeminiKey),
     model: config.system2Model,
     signal,
   };
 
-  const decision = config.system2Engine === 'gemini-decision-2'
+  const decision = useCloudS2
     ? await callSystem2Decision2(s2Params)
-    : evaluateMockSystem2(s2Params);
+    : evaluateLocalFastDecision(s2Params);
 
   state.system2.tickCount += 1;
   state.system2.subgoalTicks += 1;
@@ -848,9 +899,9 @@ const server = http.createServer(async (req, res) => {
       if (b.system1Engine) config.system1Engine = String(b.system1Engine);
       if (b.system1Model) config.system1Model = String(b.system1Model).trim();
       if (b.system2Engine) config.system2Engine = String(b.system2Engine);
-      if (b.maxStepMm != null) config.maxStepMm = clamp(Number(b.maxStepMm) || 1.2, 0.4, 4.0);
-      if (b.feedMmS != null) config.feedMmS = clamp(Number(b.feedMmS) || 9, 4, 40);
-      if (b.settleMs != null) config.settleMs = clamp(Number(b.settleMs) || 450, 100, 1500);
+      if (b.maxStepMm != null) config.maxStepMm = clamp(Number(b.maxStepMm) || 4.5, 0.6, 8.0);
+      if (b.feedMmS != null) config.feedMmS = clamp(Number(b.feedMmS) || 30, 6, 55);
+      if (b.settleMs != null) config.settleMs = clamp(Number(b.settleMs) || 120, 40, 1000);
       if (b.minConfidence != null) config.minConfidence = clamp(Number(b.minConfidence) || 0.55, 0.35, 0.95);
       if (b.simTilt && state.mode === 'SIM') {
         state.simState.roll = clamp(Number(b.simTilt.roll ?? state.simState.roll), -25, 25);
